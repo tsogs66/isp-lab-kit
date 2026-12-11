@@ -14,7 +14,7 @@ const api = async (path, body) => {
 const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.classList.remove("hidden"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add("hidden"), ms || 3500); };
 const panel = html => { $("#panelBody").innerHTML = html; $("#panel").classList.remove("hidden"); $("#panel").scrollTop = 0; };
 $("#panelClose").onclick = () => $("#panel").classList.add("hidden");
-var S = {csrf: "", user: "", meta: null, inv: null, rack: null, topo: null, cy: null, zoom: 1, edit: false, loaded: {}, cable: null, preview: null, flowRAF: 0};
+var S = {csrf: "", user: "", meta: null, inv: null, rack: null, topo: null, cy: null, zoom: 1, edit: false, loaded: {}, cable: null, preview: null, flowRAF: 0, topoView: "basic", linkFilter: ""};
 const REDUCE = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function fmtMem(b) { return b ? (b / 1073741824).toFixed(b > 1073741824 ? 1 : 2) + " GB" : "-"; }
@@ -164,7 +164,8 @@ const TOPO_ROWS = [
   ["g:9041", "g:9051", "g:9631", "g:9636", "g:9637", "g:9638", "g:9640", "g:9641"],
   ["br:labpon", "br:labolt", "br:labhome", "br:labcctv", "br:lablan"],
   ["g:9033", "g:9032", "g:9740", "g:9742", "g:9744", "g:9745", "g:9746", "g:9750"],
-  ["br:labjump"]
+  ["br:labjump"],
+  ["g:9650", "br:vmbr1"]
 ];
 function layoutTopo(nodes) {
   const byId = {};
@@ -210,7 +211,7 @@ function topoElements(t, showSetup) {
     ids.add(e.id);
     const k = [e.source, e.target].sort().join("~");
     const i = pair[k] || 0; pair[k] = i + 1;
-    els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label || "", state: e.state || "up", mism: e.mism || 0, vmid: e.vmid || "", idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0, turn: 14 + (i % 6) * 11}});
+    els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label || "", state: e.state || "up", mism: e.mism || 0, vmid: e.vmid || "", idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0, turn: 14 + (i % 6) * 11, role: e.role || "", role_label: e.role_label || "", color: e.color || "", cable: e.cable || "", vlan: e.vlan || "", speed: e.speed || ""}});
   }
   return els;
 }
@@ -220,25 +221,8 @@ function topoZoomBy(f) {
   S.cy.zoom({level: z, renderedPosition: {x: S.cy.width() / 2, y: S.cy.height() / 2}});
 }
 function topoZoomLbl() { const el = $("#topoZoom"); if (el && S.cy) el.textContent = Math.round(S.cy.zoom() * 100) + "%"; }
-async function loadTopo() {
-  clearCableFocus();
-  const box = $("#cy");
-  let t;
-  try { t = await api("topology"); }
-  catch (e) { if (box) box.innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; return; }
-  S.topo = t;
-  // Rack and faceplates only enrich the cable panel. A failure there (bad topology.yaml / ports.json) must not blank the map.
-  try {
-    const jobs = [];
-    if (!S.rack) jobs.push(api("rack").then(r => { S.rack = r; }));
-    jobs.push(api("faceplates").then(f => { if (f) FACEPLATES = f; }));
-    await Promise.all(jobs);
-  } catch (e) {}
-  S.cableIdx = indexCables(S.rack);
-  const els = topoElements(t, $("#topoSetup").checked);
-  try {
-    if (S.cy) { S.cy.destroy(); S.cy = null; }
-    S.cy = cytoscape({container: box, elements: els, layout: {name: "preset"}, wheelSensitivity: 0.32, minZoom: 0.15, maxZoom: 2.8, boxSelectionEnabled: false, autoungrabify: true, autounselectify: true, style: [
+function topoStyle() {
+  const style = [
     {selector: "node", style: {"label": "data(label)", "text-wrap": "wrap", "text-max-width": 130, "font-size": 11, "font-family": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", "color": "#e7f6ff", "text-outline-color": "#070b12", "text-outline-width": 2, "min-zoomed-font-size": 7, "text-valign": "bottom", "text-margin-y": 6, "background-color": ele => TYPE_COL[ele.data("type")] || "#4aa3ff", "width": 28, "height": 28, "border-width": 2, "border-color": "#9af6ff"}},
     {selector: "node[type='switch']", style: {"shape": "round-rectangle", "width": 108, "height": 30, "font-size": 10, "text-valign": "center", "color": "#e8fbff", "text-margin-y": 0, "text-max-width": 100, "background-color": "#102033", "border-color": "#3df0ff"}},
     {selector: "node[type='cloud']", style: {"shape": "ellipse", "width": 86, "height": 42, "text-valign": "center", "color": "#ffd48a", "background-color": "#1a1408", "border-color": "#ffb020"}},
@@ -247,8 +231,15 @@ async function loadTopo() {
     {selector: "node[status='running']", style: {"border-color": "#3dffb0"}},
     {selector: "node[mism > 0]", style: {"border-color": "#ffb020", "border-width": 4}},
     {selector: "edge", style: {"curve-style": "taxi", "taxi-direction": "auto", "taxi-turn": "data(turn)", "taxi-turn-min-distance": 18, "taxi-radius": 8, "width": 2.2, "line-color": "#1ee08a", "source-endpoint": "outside-to-node", "target-endpoint": "outside-to-node", "font-size": 10, "font-family": "ui-monospace, Menlo, Consolas, monospace", "text-rotation": "autorotate", "text-background-color": "#0b1522", "text-background-opacity": .92, "text-background-padding": 2, "color": "#d5f3ff", "opacity": .88, "z-index": 1}},
-    {selector: "edge[trunk = 1]", style: {"width": 3.6, "line-color": "#c084fc"}},
-    {selector: "edge[host = 1]", style: {"width": 4, "line-color": "#59b7ff"}},
+  ];
+  const roles = (S.topo && S.topo.legend) || [];
+  if (S.topoView === "links") {
+    roles.forEach(r => style.push({selector: "edge[role = '" + r.id + "']", style: {"line-color": r.color, width: 2.8}}));
+  } else {
+    style.push({selector: "edge[trunk = 1]", style: {"width": 3.6, "line-color": "#c084fc"}});
+    style.push({selector: "edge[host = 1]", style: {"width": 4, "line-color": "#59b7ff"}});
+  }
+  style.push(
     {selector: "edge[state='down']", style: {"line-color": "#ff5d6c", "line-style": "dashed"}},
     {selector: "edge[state='off']", style: {"line-color": "#8b9bb0"}},
     {selector: "edge[mism > 0]", style: {"line-color": "#ffb020"}},
@@ -256,38 +247,141 @@ async function loadTopo() {
     {selector: "edge.preview", style: {"width": 4, "line-color": "#bff9ff", "opacity": 1, "z-index": 8}},
     {selector: "node.preview", style: {"border-width": 4, "border-color": "#bff9ff", "underlay-color": "#bff9ff", "underlay-opacity": .28, "underlay-padding": 6}},
     {selector: ".dim", style: {"opacity": .12}},
-    {selector: "edge.hot", style: {"width": 6, "line-color": "#3df0ff", "opacity": 1, "z-index": 10, "line-dash-pattern": [12, 9], "underlay-color": "#3df0ff", "underlay-opacity": .28, "underlay-padding": 5}},
-    {selector: "node.lit", style: {"border-width": 5, "border-color": "#3df0ff", "underlay-color": "#3df0ff", "underlay-opacity": .5, "underlay-padding": 10, "opacity": 1, "z-index": 9}},
-    {selector: ":selected", style: {"overlay-opacity": 0}}]});
-  S.cy.on("tap", "node", ev => { clearCableFocus(); const d = ev.target.data(); if (d.vmid) devDetails(d.vmid); else { const n = t.nodes.find(x => x.id === d.id); panel(`<h2>${esc(d.label)}</h2><p>${esc(n.note || "")}</p>`); } });
-  S.cy.on("tap", "edge", ev => selectTopoEdge(ev.target));
-  S.cy.on("tap", ev => { if (ev.target === S.cy) clearCableFocus(); });
-  S.cy.on("mouseover", "edge", ev => { ev.target.addClass("lbl"); if (!S.cable) { S.cy.elements().removeClass("preview"); ev.target.addClass("preview"); ev.target.source().addClass("preview"); ev.target.target().addClass("preview"); } });
-  S.cy.on("mouseout", "edge", ev => { if (!$("#topoLabels").checked && !(S.cable && S.cable.id === ev.target.id())) ev.target.removeClass("lbl"); if (!S.cable) { ev.target.removeClass("preview"); ev.target.source().removeClass("preview"); ev.target.target().removeClass("preview"); } });
-  S.cy.on("zoom pan", topoZoomLbl);
-  if ($("#topoLabels").checked) S.cy.edges().addClass("lbl");
-  const fit = () => { if (!S.cy) return; S.cy.resize(); S.cy.fit(undefined, 28); topoZoomLbl(); };
-  requestAnimationFrame(fit);
-  setTimeout(fit, 450);
+  );
+  if (S.topoView === "links") {
+    style.push({selector: "edge.hot", style: {width: 6.5, opacity: 1, "z-index": 12, "line-dash-pattern": [10, 7], "underlay-opacity": .45, "underlay-padding": 6}});
+    roles.forEach(r => style.push({selector: "edge.hot[role = '" + r.id + "']", style: {"line-color": r.color, "underlay-color": r.color}}));
+  } else {
+    style.push({selector: "edge.hot", style: {width: 6, "line-color": "#3df0ff", opacity: 1, "z-index": 10, "line-dash-pattern": [12, 9], "underlay-color": "#3df0ff", "underlay-opacity": .28, "underlay-padding": 5}});
+  }
+  style.push(
+    {selector: "node.lit", style: {"border-width": 5, "border-color": "#3df0ff", "underlay-color": "#3df0ff", "underlay-opacity": .5, "underlay-padding": 10, opacity: 1, "z-index": 9}},
+    {selector: ":selected", style: {"overlay-opacity": 0}},
+  );
+  return style;
+}
+function paintLegend() {
+  const box = $("#linkLegend");
+  if (!box) return;
+  const show = S.topoView === "links";
+  box.classList.toggle("hidden", !show);
+  if (!show) { box.innerHTML = ""; return; }
+  const roles = (S.topo && S.topo.legend) || [];
+  box.innerHTML = roles.map(r => '<button type="button" class="' + (S.linkFilter === r.id ? "on" : "") + '" data-role="' + esc(r.id) + '"><i style="background:' + esc(r.color) + '"></i>' + esc(r.label) + "</button>").join("");
+  $$("button", box).forEach(b => b.onclick = () => toggleLegend(b.dataset.role));
+}
+function applyLegendHighlight() {
+  if (!S.cy) return;
+  S.cy.elements().removeClass("dim hot lit preview");
+  if (!S.linkFilter || S.topoView !== "links") return;
+  S.cy.elements().addClass("dim");
+  const edges = S.cy.edges('[role = "' + S.linkFilter + '"]');
+  edges.removeClass("dim").addClass("hot lbl");
+  edges.forEach(e => { e.source().removeClass("dim").addClass("lit"); e.target().removeClass("dim").addClass("lit"); });
+}
+function toggleLegend(role) {
+  S.linkFilter = S.linkFilter === role ? "" : role;
+  S.cable = null; S.cableDetails = null;
+  topoFlow(false);
+  const info = $("#cableInfo");
+  if (info) { info.classList.add("hidden"); info.classList.remove("device"); }
+  paintLegend();
+  if (!S.linkFilter) { if (S.cy) S.cy.elements().removeClass("dim hot lit preview"); return; }
+  applyLegendHighlight();
+}
+function rawTopoNode(id) { return ((S.topo && S.topo.nodes) || []).find(n => n.id === id) || {}; }
+function selectTopoNode(node) {
+  if (!S.cy || !node || node.empty && node.empty()) return;
+  S.linkFilter = "";
+  paintLegend();
+  S.cy.elements().removeClass("dim hot lit preview");
+  S.cy.elements().addClass("dim");
+  node.removeClass("dim").addClass("lit");
+  node.connectedEdges().forEach(e => {
+    e.removeClass("dim").addClass("hot lbl");
+    const other = e.source().id() === node.id() ? e.target() : e.source();
+    other.removeClass("dim").addClass("lit");
+  });
+  const raw = rawTopoNode(node.id());
+  S.cable = {id: "node:" + node.id(), view: "topo", kind: "device"};
+  topoFlow(true);
+  const title = String(raw.label || node.data("label") || node.id()).split("\n")[0];
+  showDeviceHud(title, raw.access, raw.note || "", raw.vmid || node.data("vmid") || "");
+}
+function renderTopo() {
+  const box = $("#cy");
+  const t = S.topo;
+  if (!box || !t) return;
+  const els = topoElements(t, $("#topoSetup") && $("#topoSetup").checked);
+  try {
+    if (S.cy) { S.cy.destroy(); S.cy = null; }
+    if (box.querySelector && box.querySelector(".verdict")) box.innerHTML = "";
+    S.cy = cytoscape({container: box, elements: els, layout: {name: "preset"}, wheelSensitivity: 0.32, minZoom: 0.15, maxZoom: 2.8, boxSelectionEnabled: false, autoungrabify: true, autounselectify: true, style: topoStyle()});
+    S.cy.on("tap", "node", ev => selectTopoNode(ev.target));
+    S.cy.on("tap", "edge", ev => selectTopoEdge(ev.target));
+    S.cy.on("tap", ev => { if (ev.target === S.cy) clearCableFocus(); });
+    S.cy.on("mouseover", "edge", ev => { ev.target.addClass("lbl"); if (!S.cable && !S.linkFilter) { S.cy.elements().removeClass("preview"); ev.target.addClass("preview"); ev.target.source().addClass("preview"); ev.target.target().addClass("preview"); } });
+    S.cy.on("mouseout", "edge", ev => { if (!$("#topoLabels").checked && !S.linkFilter && !(S.cable && S.cable.kind !== "device" && S.cable.id === ev.target.id())) ev.target.removeClass("lbl"); if (!S.cable && !S.linkFilter) { ev.target.removeClass("preview"); ev.target.source().removeClass("preview"); ev.target.target().removeClass("preview"); } });
+    S.cy.on("zoom pan", topoZoomLbl);
+    if ($("#topoLabels").checked) S.cy.edges().addClass("lbl");
+    if (S.linkFilter && S.topoView === "links") applyLegendHighlight();
+    const fit = () => { if (!S.cy) return; S.cy.resize(); S.cy.fit(undefined, 28); topoZoomLbl(); };
+    requestAnimationFrame(fit);
+    setTimeout(fit, 450);
   } catch (e) {
     S.cy = null;
-    if (box) box.innerHTML = '<div class="verdict bad">Topology could not be drawn: ' + esc(e.message) + "</div>";
+    box.innerHTML = '<div class="verdict bad">Topology could not be drawn: ' + esc(e.message) + "</div>";
   }
+}
+function setTopoView(view) {
+  S.topoView = view === "links" ? "links" : "basic";
+  $$("#topoSub button").forEach(b => b.classList.toggle("on", b.dataset.view === S.topoView));
+  S.linkFilter = "";
+  S.cable = null;
+  topoFlow(false);
+  const info = $("#cableInfo");
+  if (info) { info.classList.add("hidden"); info.classList.remove("device"); }
+  paintLegend();
+  if (S.topo) renderTopo();
+}
+async function loadTopo() {
+  clearCableFocus();
+  S.linkFilter = "";
+  const box = $("#cy");
+  let t;
+  try { t = await api("topology"); }
+  catch (e) { if (box) box.innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; return; }
+  S.topo = t;
+  paintLegend();
+  // Rack and faceplates only enrich the cable panel. A failure there (bad topology.yaml / ports.json) must not blank the map.
+  try {
+    const jobs = [];
+    if (!S.rack) jobs.push(api("rack").then(r => { S.rack = r; }));
+    jobs.push(api("faceplates").then(f => { if (f) FACEPLATES = f; }));
+    await Promise.all(jobs);
+  } catch (e) {}
+  S.cableIdx = indexCables(S.rack);
+  renderTopo();
 }
 function selectTopoEdge(edge) {
   if (!S.cy) return;
+  S.linkFilter = "";
+  paintLegend();
   S.cy.elements().removeClass("dim hot lit preview");
   const d = edge.data();
   const facts = factsFromEdge(d, S.topo.nodes);
-  S.cable = {id: edge.id(), view: "topo", facts: facts};
+  S.cable = {id: edge.id(), view: "topo", kind: "cable", facts: facts};
   S.cy.elements().addClass("dim");
   edge.removeClass("dim").addClass("hot lbl");
   edge.source().removeClass("dim").addClass("lit");
   edge.target().removeClass("dim").addClass("lit");
   topoFlow(true);
-  const details = d.vmid ? () => portDetails(d.vmid, d.idx) : () => panel(`<h2>Host link</h2><p>${esc(d.label)}</p><p class="cite">Host veth/bond (01-host-network.sh). Not a guest NIC: change it with failover-test.sh scenarios (isl_down, swa_down).</p>`);
+  const details = d.vmid ? () => portDetails(d.vmid, d.idx) : () => panel(`<h2>Host link</h2><p>${esc(d.label)}</p><p class="cite">${esc(d.role_label || "Host link")} · host veth/bond (01-host-network.sh). Not a guest NIC.</p>`);
   showCableInfo(facts, details);
 }
+window.selectTopoNode = selectTopoNode;
+window.selectTopoEdge = selectTopoEdge;
+window.setTopoView = setTopoView;
 function topoFlow(on) {
   if (S.flowRAF) cancelAnimationFrame(S.flowRAF);
   S.flowRAF = 0;
@@ -301,6 +395,7 @@ function topoFlow(on) {
   S.flowRAF = requestAnimationFrame(step);
 }
 $("#topoSetup").onchange = loadTopo;
+$$("#topoSub button").forEach(b => b.onclick = () => setTopoView(b.dataset.view));
 $("#topoLabels").onchange = e => S.cy && (e.target.checked ? S.cy.edges().addClass("lbl") : S.cy.edges().removeClass("lbl"));
 $("#topoFit").onclick = () => { if (!S.cy) return; S.cy.fit(undefined, 28); topoZoomLbl(); };
 $("#topoIn").onclick = () => topoZoomBy(1.15);
@@ -325,36 +420,108 @@ function factsFromEdge(d, nodes) {
   const src = nodes.find(n => n.id === d.source), tgt = nodes.find(n => n.id === d.target);
   const srcName = ((src && src.label) || d.source).split("\n")[0];
   const tgtName = ((tgt && tgt.label) || d.target).split("\n")[0];
-  if (!d.vmid && d.vmid !== 0) return {id: d.id, aDev: srcName, aPort: "link", bDev: tgtName, bPort: "link", speed: "host link", vlan: d.label || "", state: d.state || "up", cable: d.id || ""};
+  if (!d.vmid && d.vmid !== 0) return {id: d.id, aDev: srcName, aPort: "link", bDev: tgtName, bPort: "link", speed: d.speed || "host link", vlan: d.vlan || d.label || "", state: d.state || "up", cable: d.cable || d.id || "", role_label: d.role_label || ""};
   const hit = (S.cableIdx || {})[d.vmid + ":" + d.idx];
   const fp = fpPortOf(d.vmid, d.idx);
   const o = hit && hit.o;
-  const vlan = o ? (o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged") : (d.label || "");
-  const speed = (hit && hit.port && hit.port.speed) || (fp && fp.speed) || "";
-  return {id: d.id, aDev: o ? o.name : srcName, aPort: fp ? fp.port : (o ? (o.ifname || o.key) : "—"), bDev: hit ? hit.sw.label : tgtName, bPort: hit ? hit.port.name : "—", speed: speed, vlan: vlan, state: d.state || "up", cable: (o && o.cable) || ""};
+  const vlan = d.vlan || (o ? (o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged") : (d.label || ""));
+  const speed = d.speed || (hit && hit.port && hit.port.speed) || (fp && fp.speed) || "";
+  return {id: d.id, aDev: o ? o.name : srcName, aPort: fp ? fp.port : (o ? (o.ifname || o.key) : "—"), bDev: hit ? hit.sw.label : tgtName, bPort: hit ? hit.port.name : "—", speed: speed, vlan: vlan, state: d.state || "up", cable: (o && o.cable) || d.cable || "", role_label: d.role_label || (o && o.role_label) || ""};
 }
 function showCableInfo(f, details) {
   S.cableDetails = details || null;
   const st = f.state === "down" ? "bad" : f.state === "off" ? "" : "ok";
   const el = $("#cableInfo");
   if (!el) return;
-  el.innerHTML = '<div class="ci-kicker">CABLE ' + esc(f.cable || "LINK") + '</div><div class="ci-route"><span class="ci-end"><b>' + esc(f.aDev) + "</b><i>" + esc(f.aPort) + '</i></span><span class="ci-arrow">→</span><span class="ci-end"><b>' + esc(f.bDev) + "</b><i>" + esc(f.bPort) + '</i></span></div><div class="ci-meta"><span>' + esc(f.speed || "speed n/a") + "</span><span>" + esc(f.vlan || "—") + '</span><span class="tag ' + st + '">' + esc(f.state || "?") + "</span></div>" +
+  el.innerHTML = '<div class="ci-kicker">CABLE ' + esc(f.cable || "LINK") + '</div><div class="ci-route"><span class="ci-end"><b>' + esc(f.aDev) + "</b><i>" + esc(f.aPort) + '</i></span><span class="ci-arrow">→</span><span class="ci-end"><b>' + esc(f.bDev) + "</b><i>" + esc(f.bPort) + '</i></span></div><div class="ci-meta"><span>' + esc(f.role_label || "link") + "</span><span>" + esc(f.speed || "speed n/a") + "</span><span>" + esc(f.vlan || "—") + '</span><span class="tag ' + st + '">' + esc(f.state || "?") + "</span></div>" +
     (details ? '<button class="small" id="ciDet" type="button">Details</button> ' : "") + '<button class="small ghost" id="ciClear" type="button">Clear</button>';
+  el.classList.remove("device");
   el.classList.remove("hidden");
   const det = $("#ciDet"); if (det) det.onclick = ev => { ev.stopPropagation(); details(); };
   $("#ciClear").onclick = ev => { ev.stopPropagation(); clearCableFocus(); };
 }
+function hudLines(title, items, colored) {
+  if (!items || !items.length) return "";
+  let h = '<div class="ci-sub">' + esc(title) + '</div><ul class="ci-list">';
+  for (const it of items) {
+    if (colored) h += '<li><i class="swatch" style="background:' + esc(it.color || "#3df0ff") + '"></i><b>' + esc(it.cable || it.role_label || "link") + "</b> " + esc(it.peer || "") + ' <span>' + esc([it.port, it.vlan, it.speed, it.state].filter(Boolean).join(" · ")) + "</span></li>";
+    else h += "<li>" + esc(it) + "</li>";
+  }
+  return h + "</ul>";
+}
+function showDeviceHud(title, access, note, vmid) {
+  const el = $("#cableInfo");
+  if (!el) return;
+  const a = access || {};
+  let h = '<div class="ci-kicker">DEVICE</div><div class="ci-title">' + esc(title) + "</div>";
+  if (a.summary) h += '<p class="ci-sum">' + esc(a.summary) + "</p>";
+  if (note) h += '<p class="cite">' + esc(note) + "</p>";
+  h += hudLines("Connections", a.connections, true);
+  h += hudLines("Upstream", a.upstream);
+  h += hudLines("Downstream", a.downstream);
+  h += hudLines("Peers", a.peers);
+  h += hudLines("VLANs", a.vlans);
+  h += hudLines("Networks", a.networks);
+  h += hudLines("Access", a.reaches);
+  h += (vmid ? '<button class="small" id="ciDet" type="button">Ports</button> ' : "") + '<button class="small ghost" id="ciClear" type="button">Clear</button>';
+  el.innerHTML = h;
+  el.classList.add("device");
+  el.classList.remove("hidden");
+  const det = $("#ciDet");
+  if (det && vmid) det.onclick = ev => { ev.stopPropagation(); devDetails(vmid); };
+  $("#ciClear").onclick = ev => { ev.stopPropagation(); clearCableFocus(); };
+}
+function rackAccess(spec) {
+  if (!S.rack || !spec) return null;
+  if (spec.vmid != null && spec.vmid !== "") {
+    const g = (S.rack.guests || []).find(x => String(x.vmid) === String(spec.vmid));
+    return g && g.access;
+  }
+  const s = (S.rack.switches || []).find(x => x.bridge === spec.bridge);
+  return s && s.access;
+}
+function selectRackDevice(spec) {
+  const svg = $("#rack");
+  if (!svg || !spec) return;
+  const ids = [];
+  svg.querySelectorAll(".cable").forEach(el => {
+    const cid = el.getAttribute("data-cid");
+    if (!cid) return;
+    if (spec.vmid != null && spec.vmid !== "" && el.getAttribute("data-vmid") === String(spec.vmid)) ids.push(cid);
+    if (spec.bridge && (el.getAttribute("data-bridge") === spec.bridge || el.getAttribute("data-bridge2") === spec.bridge)) ids.push(cid);
+  });
+  const access = rackAccess(spec);
+  const title = spec.name || (spec.vmid != null && spec.vmid !== "" ? "VM " + spec.vmid : spec.bridge);
+  S.cable = {id: spec.vmid != null && spec.vmid !== "" ? "dev:" + spec.vmid : "br:" + spec.bridge, view: "rack", kind: "device", cableIds: ids, title: title, access: access, note: spec.note || "", vmid: spec.vmid || ""};
+  applyRackFocus();
+  showDeviceHud(title, access, spec.note || "", spec.vmid || "");
+}
+function bindChassis(el, spec) {
+  if (!el) return;
+  el.style.cursor = "pointer";
+  el.addEventListener("click", ev => {
+    const t = ev.target;
+    if (t.closest && t.closest(".port, .fpwarn, .cable, .cable-hit")) return;
+    ev.stopPropagation();
+    selectRackDevice(spec);
+  });
+}
+window.selectRackDevice = selectRackDevice;
 function clearCableFocus() {
   S.cable = null; S.cableDetails = null; S.preview = null;
   topoFlow(false);
-  if (S.cy) S.cy.elements().removeClass("dim hot lit preview");
+  if (S.cy) {
+    S.cy.elements().removeClass("dim hot lit preview");
+    if (S.linkFilter && S.topoView === "links") applyLegendHighlight();
+  }
   const svg = $("#rack");
   if (svg) {
     svg.classList.remove("focusing");
     svg.querySelectorAll(".cable-flow").forEach(el => el.remove());
     svg.querySelectorAll(".hot,.preview,.dev-hot,.port-hot,.dev-preview,.port-preview").forEach(el => el.classList.remove("hot", "preview", "dev-hot", "port-hot", "dev-preview", "port-preview"));
   }
-  const info = $("#cableInfo"); if (info) info.classList.add("hidden");
+  const info = $("#cableInfo");
+  if (info) { info.classList.add("hidden"); info.classList.remove("device"); }
 }
 function cssAttr(v) { return String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/"/g, '\\"'); }
 function markEnds(path, portCls, devCls) {
@@ -376,24 +543,34 @@ function applyRackFocus() {
   svg.querySelectorAll(".hot,.dev-hot,.port-hot").forEach(el => el.classList.remove("hot", "dev-hot", "port-hot"));
   svg.classList.remove("focusing");
   if (!S.cable || S.cable.view !== "rack") return;
-  let path = null;
-  svg.querySelectorAll(".cable").forEach(el => { if (el.getAttribute("data-cid") === S.cable.id) path = el; });
-  if (!path) return;
+  const ids = S.cable.kind === "device" ? (S.cable.cableIds || []) : [S.cable.id];
+  const want = {};
+  ids.forEach(id => { if (id) want[id] = 1; });
+  const paths = [];
+  svg.querySelectorAll(".cable").forEach(el => { if (want[el.getAttribute("data-cid")]) paths.push(el); });
+  if (!paths.length && S.cable.kind !== "device") return;
   svg.classList.add("focusing");
-  path.classList.add("hot");
   const ov = svg.querySelector(".cableoverlay") || sv("g", {class: "cableoverlay"}, svg);
   svg.appendChild(ov);
-  if (!REDUCE) {
-    const flow = path.cloneNode(false);
-    flow.setAttribute("class", "cable-flow");
-    flow.removeAttribute("stroke-dasharray");
-    flow.setAttribute("stroke", "#f4feff");
-    flow.style.pointerEvents = "none";
-    ov.appendChild(flow);
+  paths.forEach(path => {
+    path.classList.add("hot");
+    markEnds(path, "port-hot", "dev-hot");
+    if (!REDUCE && paths.length <= 24) {
+      const flow = path.cloneNode(false);
+      flow.setAttribute("class", "cable-flow");
+      flow.removeAttribute("stroke-dasharray");
+      flow.setAttribute("stroke", "#f4feff");
+      flow.style.pointerEvents = "none";
+      ov.appendChild(flow);
+    }
+  });
+  if (S.cable.kind === "device") {
+    if (S.cable.vmid) svg.querySelectorAll('g.faceplate[data-vmid="' + cssAttr(S.cable.vmid) + '"], g.devbox[data-vmid="' + cssAttr(S.cable.vmid) + '"]').forEach(el => el.classList.add("dev-hot"));
+    const br = String(S.cable.id || "").indexOf("br:") === 0 ? String(S.cable.id).slice(3) : "";
+    if (br) svg.querySelectorAll('g.swbox[data-bridge="' + cssAttr(br) + '"]').forEach(el => el.classList.add("dev-hot"));
   }
-  markEnds(path, "port-hot", "dev-hot");
-  const shown = svg.querySelector(".cable-flow") || path;
-  requestAnimationFrame(() => scrollPathIntoView(shown));
+  const shown = svg.querySelector(".cable-flow") || paths[0];
+  if (shown) requestAnimationFrame(() => scrollPathIntoView(shown));
 }
 function scrollPathIntoView(path) {
   const wrap = $("#rackWrap"); if (!wrap || !path || !path.getBoundingClientRect) return;
@@ -541,7 +718,7 @@ function occFacts(o, s, p) {
   const fp = fpPortOf(o.vmid, o.idx), st = stateOf(o);
   return {id: o.vmid + ":" + o.idx, aDev: o.name, aPort: fp ? fp.port : (o.ifname || o.key), bDev: s.label, bPort: p.name,
     speed: (p.speed && p.media !== "virtual" ? p.speed : "") || (fp && fp.speed) || "",
-    vlan: o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged", state: st, cable: o.cable || ""};
+    vlan: o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged", state: st, cable: o.cable || "", role_label: o.role_label || ""};
 }
 function tagNics(nicPos, g, box) {
   for (const n of g.nics) { const p = nicPos[g.vmid + ":" + n.idx]; if (p) p.box = box; }
@@ -606,7 +783,11 @@ function rackFinish(svg, W, H) {
   bg.addEventListener("click", () => clearCableFocus());
   svg.setAttribute("viewBox", "0 0 " + W + " " + H);
   applyRackZoom();
-  if (S.cable && S.cable.view === "rack") { applyRackFocus(); if (S.cable.facts) showCableInfo(S.cable.facts, S.cable.details); }
+  if (S.cable && S.cable.view === "rack") {
+    applyRackFocus();
+    if (S.cable.kind === "device") showDeviceHud(S.cable.title, S.cable.access, S.cable.note, S.cable.vmid);
+    else if (S.cable.facts) showCableInfo(S.cable.facts, S.cable.details);
+  }
 }
 $("#zoomIn").onclick = () => { S.zoom = Math.min(2.4, S.zoom * 1.12); applyRackZoom(); };
 $("#zoomOut").onclick = () => { S.zoom = Math.max(0.15, S.zoom / 1.12); applyRackZoom(); };
@@ -634,7 +815,8 @@ function drawRack() {
     const x0 = CX + (PER * PW + 20 - w) / 2;
     const box = {x: x0, y: y, w: w, h: h};
     boxes.push(box);
-    const g = sv("g", {class: "swbox", "data-bridge": s.bridge}, swLayer);
+    const g = sv("g", {class: "swbox" + (s.external ? " external" : ""), "data-bridge": s.bridge}, swLayer);
+    bindChassis(g, {bridge: s.bridge, name: s.label, note: s.note});
     sv("rect", {x: x0, y, width: w, height: h, rx: 8, fill: "#12263a", stroke: "#3df0ff", "stroke-width": 1.2}, g);
     const t = sv("text", {x: x0 + 10, y: y + 17, fill: "#e7fbff", "font-size": 12, "font-weight": 700}, g);
     clipSvgText(t, s.label + " · " + s.model, w - 18);
@@ -691,7 +873,7 @@ function drawRack() {
       sv("rect", {x, y: gy, width: GW, height: h, rx: 7, fill: "#101a28", stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 1.6}, gg);
       const t = sv("text", {x: x + 8, y: gy + 16, "font-size": 12, "font-weight": 700, fill: "#e7f6ff"}, gg);
       clipSvgText(t, g.name + " (" + g.vmid + ")", GW - 16);
-      gg.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
+      bindChassis(gg, {vmid: g.vmid, name: g.name});
       nics.forEach((n, i) => {
         const ny = gy + 24 + i * 20, px = side === "L" ? x + GW - 16 : x + 4;
         const ng = sv("g", {class: "port", "data-vmid": g.vmid, "data-nic": n.idx}, gg);
@@ -728,9 +910,9 @@ function drawRack() {
     const d = routeLink(job.a, job.b, job.aBox, job.bBox, job.lane, job.pitch, boxes, bounds);
     if (job.hl) {
       const hl = job.hl, a = job.a, b = job.b, cid = "host:" + hl.id;
-      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id};
+      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id, role_label: hl.role_label || ""};
       paintCable(cables, d, cid, {stroke: "#59b7ff", "stroke-width": 2.6, opacity: .9, "data-bridge": a.s.bridge, "data-port": a.p.name, "data-bridge2": b.s.bridge, "data-port2": b.p.name}, hl.label + "\nhost link (01-host-network.sh); not editable here", () => {
-        S.cable = {id: cid, view: "rack", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
+        S.cable = {id: cid, view: "rack", kind: "cable", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
       });
     } else {
       const o = job.o, s = job.s, p = job.p, b = job.b, st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#ffb020" : COL[st];
@@ -738,12 +920,12 @@ function drawRack() {
       const facts = occFacts(o, s, p);
       const tip = o.name + " " + o.key + " -> " + s.label + " " + p.name + "\n" + facts.vlan + (o.cable ? " · " + o.cable : "") + "\n" + (st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up");
       paintCable(cables, d, cid, {stroke: col, "stroke-width": o.trunks ? 3.6 : 2.1, "stroke-dasharray": st === "down" ? "6 4" : "", opacity: .9, "data-vmid": o.vmid, "data-idx": o.idx, "data-bridge": s.bridge, "data-port": p.name}, tip, () => {
-        S.cable = {id: cid, view: "rack", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
+        S.cable = {id: cid, view: "rack", kind: "cable", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
         applyRackFocus(); showCableInfo(facts, S.cable.details);
         if (S.edit) cableMenu(o, s, p);
       });
       const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.2, fill: col, stroke: "#071018", "stroke-width": 1.2, style: S.edit ? "cursor:grab" : ""}, ends);
-      if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+      if (S.edit && !s.external) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
     }
   }
   rackFinish(svg, W, H);
@@ -760,6 +942,7 @@ const EQ_TIERS = [
   {label: "5 · Routers: MikroTik BNG, home pfSense, VyOS (ER7206)", rows: [[{k: "guest", id: 9031}, {k: "guest", id: 9041}, {k: "guest", id: 9051}]]},
   {label: "6 · Distribution + home switches, OLT", rows: [[{k: "sw", id: "labpon"}, {k: "sw", id: "labolt"}, {k: "sw", id: "labhome"}, {k: "sw", id: "labcctv"}, {k: "sw", id: "lablan"}]]},
   {label: "7 · Subscribers, home clients, lab PC, admin", rows: [[{k: "guests", ids: [9033, 9032, 9740, 9742, 9744, 9745, 9746, 9750, 9799]}]]},
+  {label: "8 · External host (read-only)", rows: [[{k: "guest", id: 9650}, {k: "sw", id: "vmbr1"}]]},
 ];
 const EQ = {PW: 28, PH: 22, PER: 14, GW: 214, GAP: 52, LEFT: 86, CHAN: 76};
 function eqSwitchSize(s) {
@@ -865,9 +1048,9 @@ function drawAllEquipment(R, svg, setup) {
     const d = routeLink(job.a, job.b, job.aBox, job.bBox, job.lane, job.pitch, boxes, bounds);
     if (job.hl) {
       const hl = job.hl, a = job.a, b = job.b, cid = "host:" + hl.id;
-      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id};
+      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id, role_label: hl.role_label || ""};
       paintCable(cables, d, cid, {stroke: "#59b7ff", "stroke-width": 2.6, opacity: .85, "data-bridge": a.s.bridge, "data-port": a.p.name, "data-bridge2": b.s.bridge, "data-port2": b.p.name}, hl.label + "\nhost link (01-host-network.sh); not editable here", () => {
-        S.cable = {id: cid, view: "rack", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
+        S.cable = {id: cid, view: "rack", kind: "cable", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
       });
     } else {
       const o = job.o, s = job.s, p = job.p, b = job.b, st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#ffb020" : COL[st];
@@ -875,12 +1058,12 @@ function drawAllEquipment(R, svg, setup) {
       const facts = occFacts(o, s, p);
       const label = o.name + " " + o.key + " -> " + s.label + " " + p.name + "\n" + facts.vlan + (o.cable ? " · " + o.cable : "") + "\n" + (st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up");
       paintCable(cables, d, cid, {stroke: col, "stroke-width": o.trunks ? 3.4 : 2, "stroke-dasharray": st === "down" ? "6 4" : "", opacity: .88, "data-vmid": o.vmid, "data-idx": o.idx, "data-bridge": s.bridge, "data-port": p.name}, label, () => {
-        S.cable = {id: cid, view: "rack", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
+        S.cable = {id: cid, view: "rack", kind: "cable", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
         applyRackFocus(); showCableInfo(facts, S.cable.details);
         if (S.edit) cableMenu(o, s, p);
       });
       const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.2, fill: col, stroke: "#071018", "stroke-width": 1.2, style: S.edit ? "cursor:grab" : ""}, ends);
-      if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+      if (S.edit && !s.external) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
     }
   }
   rackFinish(svg, W, H);
@@ -888,7 +1071,8 @@ function drawAllEquipment(R, svg, setup) {
 function drawEqSwitch(svg, s, x, y, z, portPos, boxes) {
   const box = {x: x, y: y, w: z.w, h: z.h};
   if (boxes) boxes.push(box);
-  const g = sv("g", {class: "swbox", "data-bridge": s.bridge}, svg);
+  const g = sv("g", {class: "swbox" + (s.external ? " external" : ""), "data-bridge": s.bridge}, svg);
+  bindChassis(g, {bridge: s.bridge, name: s.label, note: s.note});
   sv("rect", {x, y, width: z.w, height: z.h, rx: 8, fill: "#12263a", stroke: "#3df0ff", "stroke-width": 1.2}, g);
   const t = sv("text", {x: x + 8, y: y + 17, fill: "#e7fbff", "font-size": 11.5, "font-weight": 700}, g);
   clipSvgText(t, s.label + " · " + s.model, z.w - 16);
@@ -922,7 +1106,7 @@ function drawEqGuest(svg, g, x, y, setup, nicPos) {
   sv("rect", {x, y, width: EQ.GW, height: h, rx: 7, fill: "#101a28", stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 1.6}, gg);
   const t = sv("text", {x: x + 8, y: y + 16, "font-size": 12, "font-weight": 700, fill: "#e7f6ff"}, gg);
   clipSvgText(t, g.name + " (" + g.vmid + ")", EQ.GW - 16);
-  t.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
+  bindChassis(gg, {vmid: g.vmid, name: g.name});
   nics.forEach((n, i) => {
     const ny = y + 22 + i * 17, px = x + 6;
     const ng = sv("g", {class: "port", "data-vmid": g.vmid, "data-nic": n.idx}, gg);
@@ -996,7 +1180,7 @@ function drawFaceplate(svg, g, x, y, nicPos) {
   sv("rect", {x: x + (fp.ears ? FP.EAR : 0), y, width: z.w - (fp.ears ? FP.EAR * 2 : 0), height: z.h, rx: fp.ears ? 2 : 8, fill: fp.brand, stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 2.2}, gg);
   const t = sv("text", {x: x + 9 + (fp.ears ? FP.EAR : 0), y: y + 18, fill: "#fff", "font-size": 12, "font-weight": 700}, gg);
   clipSvgText(t, g.name + " (" + g.vmid + ") · " + fp.model, z.w - (fp.ears ? FP.EAR * 2 : 0) - 28);
-  t.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
+  bindChassis(gg, {vmid: g.vmid, name: g.name});
   const fw = fpWarn(fp);
   if (fw.length || (fp.conflicts || []).length) {   // catalog / cable check marker (orange = warning, blue = info only)
     const mx = x + z.w - (fp.ears ? FP.EAR : 0) - 16, mg = sv("g", {class: "fpwarn"}, gg);
@@ -1121,15 +1305,37 @@ async function loadLog() {
 }
 window.undo = async id => { if (!confirm("Undo " + id + "?")) return; try { const u = await api("cable/undo/" + id, {}); toast("Undone: " + u.command, 5000); loadLog(); } catch (e) { toast(e.message, 6000); } };
 
+/* ---------------- free switch ports (planner + plug-in) ---------------- */
+function freePortOptions(ports, prefer) {
+  const free = (ports || []).filter(p => !p.used);
+  if (!free.length) return {html: '<option value="" disabled selected>No available ports</option>', count: 0};
+  const pick = free.some(p => p.name === prefer) ? prefer : free[0].name;
+  const html = free.map(p => '<option value="' + esc(p.name) + '"' + (p.name === pick ? " selected" : "") + ">" + esc(p.name) + " · " + esc(p.mode) + (p.vlan ? " " + esc(p.vlan) : "") + "</option>").join("");
+  return {html: html, count: free.length};
+}
+function paintFreePorts(selectId, badgeId, buttonId, ports, prefer) {
+  const r = freePortOptions(ports, prefer);
+  const sel = $(selectId);
+  if (sel) sel.innerHTML = r.html;
+  const badge = $(badgeId);
+  if (badge) badge.textContent = r.count + " free";
+  const btn = $(buttonId);
+  if (btn) btn.disabled = r.count === 0;
+  return r;
+}
+
 /* ---------------- port planner ---------------- */
 async function loadPlan() {
   if (!S.inv) S.inv = await api("inventory");
+  const meta = S.simMeta || (S.simMeta = await api("sim/meta"));
   const el = $("#tab-plan");
   const pre = S.planPreset || {vmid: 9041, idx: 2};
   const opts = S.inv.guests.map(g => `<option value="${g.vmid}" ${g.vmid === pre.vmid ? "selected" : ""}>${g.vmid} ${esc(g.name)}</option>`).join("");
-  el.innerHTML = `<h2>Port planner</h2><p class="muted">Pick a port and the addressing you want. The app applies nothing: it checks feasibility against the IP plan, the L2 path (bridges, trunks, lagg, ISL, bond0) and the firewall/NAT path, then writes the ordered steps with the exact method per device.</p>
+  const swOpts = meta.switches.filter(s => s.bridge !== "labinet").map(s => `<option value="${s.bridge}" ${s.bridge === "labswa" ? "selected" : ""}>${esc(s.label)}</option>`).join("");
+  el.innerHTML = `<h2>Port planner</h2><p class="muted">Pick a free switch port and the addressing you want. Occupied ports stay out of the list. The app applies nothing: it checks feasibility against the IP plan, the L2 path (bridges, trunks, lagg, ISL, bond0) and the firewall/NAT path, then writes the ordered steps with the exact method per device.</p>
   <div class="card"><div class="form">
-    <label>Guest<select id="pG">${opts}</select></label><label>Port (NIC)<select id="pN"></select></label>
+    <label>Switch<select id="pSw">${swOpts}</select></label><label>Available port <span id="pFree" class="tag info"></span><select id="pPort"></select></label>
+    <label>Guest<select id="pG">${opts}</select></label><label>Guest NIC<select id="pN"></select></label>
     <label>VLAN<input id="pV" value="70" inputmode="numeric"></label><label>IP / prefix<input id="pI" value="10.70.0.1/24"></label>
     <label>Gateway (blank = this port is the gateway)<input id="pGw" value=""></label><label>DNS<input id="pD" value=""></label>
     <label>MTU<input id="pM" value="1500" inputmode="numeric"></label><label>Description<input id="pDesc" value="GUESTWIFI"></label>
@@ -1138,10 +1344,13 @@ async function loadPlan() {
     <label><button id="pGo">Make the plan</button></label></div>
     <p class="cite">Examples: <a href="#" data-ex="ok">new VLAN 70 on pfSense home</a> · <a href="#" data-ex="ov">overlapping subnet</a> · <a href="#" data-ex="tr">VLAN missing on a trunk</a></p></div><div id="pOut"></div>`;
   const fillN = () => { const g = S.inv.guests.find(x => x.vmid == $("#pG").value); $("#pN").innerHTML = g.nics.map(n => `<option value="${n.idx}" ${n.idx === pre.idx ? "selected" : ""}>${n.key} ${esc((n.planned || {}).ifname || "")} · ${esc(n.live.bridge)} ${esc(vlanTxt(n.live))}</option>`).join(""); };
+  const fillPlanPorts = () => { const s = meta.switches.find(x => x.bridge === $("#pSw").value); paintFreePorts("#pPort", "#pFree", "#pGo", s ? s.ports : [], ""); };
   $("#pG").onchange = fillN; fillN();
+  $("#pSw").onchange = fillPlanPorts; fillPlanPorts();
   const EX = {ok: [9041, 2, 70, "10.70.0.1/24", "", "GUESTWIFI", true], ov: [9041, 2, 70, "10.60.0.1/24", "", "BADNET", false], tr: [9638, 0, 21, "10.21.0.5/29", "10.21.0.1", "KUMA-ON-TRMT", false]};
   $$("[data-ex]").forEach(a => a.onclick = e => { e.preventDefault(); const x = EX[a.dataset.ex]; $("#pG").value = x[0]; pre.idx = x[1]; fillN(); $("#pV").value = x[2]; $("#pI").value = x[3]; $("#pGw").value = x[4]; $("#pDesc").value = x[5]; $("#pDh").checked = x[6]; $("#pGo").click(); });
   $("#pGo").onclick = async () => {
+    if ($("#pGo").disabled || !$("#pPort").value) return;
     const req = {vmid: +$("#pG").value, idx: +$("#pN").value, vlan: $("#pV").value, ip: $("#pI").value, gateway: $("#pGw").value, dns: $("#pD").value, mtu: +$("#pM").value || 1500, description: $("#pDesc").value,
       dhcp: {enable: $("#pDh").checked, start: $("#pDs").value, end: $("#pDe").value, lease: +$("#pDl").value || 3600}};
     try { const p = await api("plan", req); S.lastPlan = p; $("#pOut").innerHTML = renderPlan(p); const b = $("#pSave"); if (b) b.onclick = async () => { const r = await api("plan/save", p); toast("Saved " + r.saved, 6000); }; }
@@ -1169,16 +1378,17 @@ async function loadSim() {
   const el = $("#tab-sim");
   const meta = S.simMeta || (S.simMeta = await api("sim/meta"));
   const pre = S.simPreset || {br: "lablan", port: "P3"};
-  el.innerHTML = `<h2>Plug in a device</h2><p class="muted">Pick a switch port and a device type. Read-only analysis over the same topology and firewall model as the planner: what it gets, what it can reach (rule by rule), who can reach it, risks, and what-if variants with the steps to do them properly.</p>
+  el.innerHTML = `<h2>Plug in a device</h2><p class="muted">Pick a free switch port and a device type. Ports that already have a cable or a guest are hidden. Read-only analysis over the same topology and firewall model as the planner: what it gets, what it can reach (rule by rule), who can reach it, risks, and what-if variants with the steps to do them properly.</p>
     <div class="card"><div class="form"><label>Switch<select id="sB">${meta.switches.filter(s => s.bridge !== "labinet").map(s => `<option value="${s.bridge}" ${s.bridge === pre.br ? "selected" : ""}>${esc(s.label)} · ${esc(s.model)}</option>`).join("")}</select></label>
-    <label>Port<select id="sP"></select></label><label>Device<select id="sD">${meta.device_types.map(d => `<option value="${d.id}">${esc(d.label)}</option>`).join("")}</select></label>
+    <label>Port <span id="sFree" class="tag info"></span><select id="sP"></select></label><label>Device<select id="sD">${meta.device_types.map(d => `<option value="${d.id}">${esc(d.label)}</option>`).join("")}</select></label>
     <label>What-if<select id="sW"><option value="">none</option><option value="vlan">move to access VLAN…</option><option value="trunk">make it a trunk with VLAN…</option></select></label>
     <label>What-if VLAN<input id="sWv" placeholder="e.g. 45" inputmode="numeric"></label><label><button id="sGo">Analyse</button></label></div>
-    <p class="cite">Examples: <a href="#" data-sx="lablan,P3,pc,,">PC on a lab LAN port</a> · <a href="#" data-sx="labswb,P5,pc,,">PC on the MGMT port</a> · <a href="#" data-sx="labsvc,v9,server,,">server on SERVICES</a> · <a href="#" data-sx="labswa,P25,vlan-aware,,">device on a trunk</a> · <a href="#" data-sx="labhome,P3,phone,vlan,45">guest phone, what-if VLAN 45</a></p></div><div id="sOut"></div>`;
-  const fillP = () => { const s = meta.switches.find(x => x.bridge === $("#sB").value); $("#sP").innerHTML = s.ports.map(p => `<option value="${esc(p.name)}" ${p.name === pre.port ? "selected" : ""}>${esc(p.name)} · ${esc(p.mode)} ${esc(p.vlan || "")}${p.cable ? " · " + esc(p.cable) : ""}</option>`).join(""); };
+    <p class="cite">Examples (free ports only): <a href="#" data-sx="lablan,P3,pc,,">PC on a lab LAN port</a> · <a href="#" data-sx="labswb,P6,pc,,">PC on a free SW-B port</a> · <a href="#" data-sx="labsvc,v9,server,,">server on a free SERVICES port</a> · <a href="#" data-sx="labswa,P6,pc,,">PC on a free SW-A port</a> · <a href="#" data-sx="labhome,P4,phone,vlan,45">guest phone, what-if VLAN 45</a></p></div><div id="sOut"></div>`;
+  const fillP = () => { const s = meta.switches.find(x => x.bridge === $("#sB").value); paintFreePorts("#sP", "#sFree", "#sGo", s ? s.ports : [], pre.port); };
   $("#sB").onchange = fillP; fillP();
   $$("[data-sx]").forEach(a => a.onclick = e => { e.preventDefault(); const x = a.dataset.sx.split(","); $("#sB").value = x[0]; pre.port = x[1]; fillP(); $("#sD").value = x[2]; $("#sW").value = x[3]; $("#sWv").value = x[4]; $("#sGo").click(); });
   $("#sGo").onclick = async () => {
+    if ($("#sGo").disabled || !$("#sP").value) return;
     const req = {bridge: $("#sB").value, port: $("#sP").value, device: $("#sD").value};
     if ($("#sW").value && $("#sWv").value) req.whatif = {kind: $("#sW").value, vlan: +$("#sWv").value};
     try { $("#sOut").innerHTML = renderSim(await api("sim", req)); } catch (e) { $("#sOut").innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; }
@@ -1270,6 +1480,7 @@ window.openScen = async id => {
   document.addEventListener("keydown", e => {
     if (e.key !== "Escape" || e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
     if (S.cable || ($("#cableInfo") && !$("#cableInfo").classList.contains("hidden"))) { clearCableFocus(); return; }
+    if (S.linkFilter) { S.linkFilter = ""; paintLegend(); if (S.cy) S.cy.elements().removeClass("dim hot lit preview"); return; }
     $("#panel").classList.add("hidden");
   });
   (function rackNav() {

@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 import auth as AU
 import catalog as CAT
+import links as LK
 import live as LIVE
 import qos as Q
 import terminal as TERM
@@ -272,6 +273,30 @@ def assign_ports(inv):
     return occ
 
 
+def port_is_used(port, occupant):
+    """A faceplate port is taken when a guest is plugged in, a host cable lands on it (ISL, bond member),
+    or the kit plan already names a cable for it."""
+    return bool(occupant) or bool(port.get("host")) or port.get("mode") == "isl" or bool(port.get("cable"))
+
+
+def switch_port_choices(inv=None):
+    """Every lab switch with each port marked used or free. Pickers show only the free ones."""
+    inv = inv or inventory()
+    occ = assign_ports(inv)
+    out = []
+    for s in M.switches:
+        ports, free = [], 0
+        for p in s["ports"]:
+            o = (occ.get(s["bridge"]) or {}).get(p["name"])
+            used = port_is_used(p, o)
+            if not used:
+                free += 1
+            ports.append(dict(name=p["name"], mode=p["mode"], vlan=p["vlan"] or "", cable=p.get("cable") or "",
+                              host=p.get("host") or "", used=used, occupant=(o or {}).get("name") or ""))
+        out.append(dict(bridge=s["bridge"], label=s["label"], model=s["model"], free=free, ports=ports))
+    return out
+
+
 @app.get("/api/rack")
 def api_rack():
     inv = inventory()
@@ -297,10 +322,14 @@ def api_rack():
                               bridge=n["live"]["bridge"], tag=n["live"]["tag"], trunks=n["live"]["trunks"], link_down=n["live"]["link_down"],
                               mac=n["live"]["mac"], cable=(n["planned"] or {}).get("cable", ""), mismatches=n["mismatches"],
                               lab_bridge=M.is_lab_bridge(n["live"]["bridge"])) for n in g["nics"]]) for g in inv["guests"]]
-    host_links = [dict(id="C17", a=("labswa", "P27"), b=("labswb", "P27"), label="ISL C17 (LACP isl1a/isl1b)"),
-                  dict(id="C18", a=("labswa", "P28"), b=("labswb", "P28"), label="ISL C18 (LACP isl2a/isl2b)"),
-                  dict(id="C24", a=("labswa", "P4"), b=("labsvc", "bond0"), label="C24 Proxmox nic0 (svca1, trunk 60,99)"),
-                  dict(id="C25", a=("labswb", "P4"), b=("labsvc", "bond0"), label="C25 Proxmox nic1 (svcb1, trunk 60,99)")]
+    host_links = [dict(id="C17", a=("labswa", "P27"), b=("labswb", "P27"), label="ISL C17 (LACP isl1a/isl1b)", role="isl"),
+                  dict(id="C18", a=("labswa", "P28"), b=("labswb", "P28"), label="ISL C18 (LACP isl2a/isl2b)", role="isl"),
+                  dict(id="C24", a=("labswa", "P4"), b=("labsvc", "nic0"), label="C24 nic0 · bond0 (active-backup) primary → SW-A P4", role="trunk"),
+                  dict(id="C25", a=("labswb", "P4"), b=("labsvc", "nic1"), label="C25 nic1 · bond0 (active-backup) backup → SW-B P4", role="trunk")]
+    for hl in host_links:
+        meta = LK.ROLE[hl["role"]]
+        hl["role_label"], hl["color"] = meta["label"], meta["color"]
+    _annotate_rack(inv, sw, guests, host_links)
     return dict(mode=A.mode, switches=sw, guests=guests, host_links=host_links, edit_allowed=ALLOW_EDIT)
 
 
@@ -336,9 +365,9 @@ def _pos():
     return POS
 
 
-@app.get("/api/topology")
-def api_topology():
-    inv = inventory()
+def _bare_topology(inv):
+    """Nodes and edges for the real cable plan plus wherever each live NIC is plugged. Positions are hints;
+    the page lays the tiers out. Missing ends (a lab NIC on vmbr1, …) are filled by _link_topology."""
     pos = _pos()
     nodes, edges = [], []
     nodes.append(dict(id="internet", label="Internet", type="cloud", x=pos["internet"][0], y=pos["internet"][1]))
@@ -369,7 +398,39 @@ def api_topology():
               dict(id="svcb", source="br:labswb", target="br:labsvc", label="C25 nic1 · trunk 60,99", state="up", host=True),
               dict(id="inet", source="br:labinet", target="internet", label="host NAT", state="up", host=True)]
     _link_topology(nodes, edges)
-    return dict(nodes=nodes, edges=edges, mode=A.mode)
+    return nodes, edges
+
+
+def _annotate_rack(inv, sw, guests, host_links):
+    """Copy link roles and the access story onto the cabling payload, and add read-only faceplates for host bridges."""
+    nodes, edges = _bare_topology(inv)
+    LK.decorate(nodes, edges, inv, M)
+    acc = {n["id"]: n.get("access") for n in nodes}
+    by_e = {e["id"]: e for e in edges}
+    for g in guests:
+        g["access"] = acc.get("g:%d" % g["vmid"])
+        for n in g["nics"]:
+            e = by_e.get("e:%d:%d" % (g["vmid"], n["idx"]))
+            if e:
+                n["role"], n["role_label"], n["color"] = e["role"], e["role_label"], e["color"]
+    sw.extend(LK.external_switches(inv, M))
+    for s in sw:
+        s["access"] = acc.get("br:" + s["bridge"])
+        for p in s.get("ports") or []:
+            o = p.get("occupant")
+            if not o:
+                continue
+            e = by_e.get("e:%s:%s" % (o.get("vmid"), o.get("idx")))
+            if e and not o.get("role"):
+                o["role"], o["role_label"], o["color"] = e["role"], e["role_label"], e["color"]
+
+
+@app.get("/api/topology")
+def api_topology():
+    inv = inventory()
+    nodes, edges = _bare_topology(inv)
+    LK.decorate(nodes, edges, inv, M)
+    return dict(nodes=nodes, edges=edges, legend=LK.legend(), mode=A.mode)
 
 
 def _link_topology(nodes, edges):
@@ -670,8 +731,7 @@ def _live_nics():
 @app.get("/api/sim/meta")
 def sim_meta():
     return dict(device_types=[dict(id=k, label=v["label"]) for k, v in DEVICE_TYPES.items()],
-                switches=[dict(bridge=s["bridge"], label=s["label"], model=s["model"], ports=[dict(name=p["name"], mode=p["mode"], vlan=p["vlan"], cable=p.get("cable", ""), host=p.get("host", "")) for p in s["ports"]])
-                          for s in M.switches])
+                switches=switch_port_choices())
 
 
 @app.post("/api/sim")

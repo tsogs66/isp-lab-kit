@@ -198,7 +198,7 @@ class TopologyPayloadTests(unittest.TestCase):
         real_list, real_cfg = app.A.list_guests, app.A.config
 
         def list_guests():
-            gs = list(real_list())
+            gs = [g for g in real_list() if int(g.get("vmid") or 0) != 9650]
             gs.append(dict(vmid=9650, kind="vm", name="lab-wifi5soft", status="running", cpu=0.01, cpus=1, mem=128 << 20, maxmem=512 << 20))
             return gs
 
