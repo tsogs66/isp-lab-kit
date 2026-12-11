@@ -351,10 +351,20 @@ class Topology:
         self.kit = {str(k): v for k, v in self.kit.items()}
 
     def user(self):
+        """Catalog overrides from topology.yaml. A missing, empty, or unreadable file means "no overrides".
+        An older or hand-edited file whose devices value is not a map must not take down the topology page."""
         if not os.path.exists(self.user_file):
             return {}
-        d = _yaml_load(self.user_file).get("devices") or {}
-        return {str(k): v for k, v in d.items()}
+        try:
+            raw = _yaml_load(self.user_file)
+        except Exception:
+            return {}
+        if not isinstance(raw, dict):
+            return {}
+        d = raw.get("devices") or {}
+        if not isinstance(d, dict):
+            return {}
+        return {str(k): v for k, v in d.items() if isinstance(v, dict)}
 
     def save_user(self, devs):
         tmp = self.user_file + ".tmp"
@@ -438,7 +448,7 @@ class Topology:
         if not model:
             return dict(missing_model=e["model"], conflicts=[dict(level="error", text="model %s is not in the catalog" % e["model"])])
         mapping = e.get("ports")
-        if mapping is None:
+        if not isinstance(mapping, dict):
             mapping = self.automap(e, model, nics)
             if e.get("kit_model"):
                 conflicts.append(dict(level="info", text="NICs auto-mapped to the new model's ports (role badges kept)"))
@@ -446,6 +456,8 @@ class Topology:
         nic_ids = {n["idx"] for n in nics}
         mapped = {}
         for pn, v in mapping.items():
+            if not isinstance(v, dict):
+                continue
             if pn not in byname:
                 conflicts.append(dict(level="error", text="mapping uses port %s, which the model %s does not have" % (pn, model["model"])))
                 continue
@@ -457,18 +469,35 @@ class Topology:
             for p in row:
                 v = mapped.get(p["name"], {})
                 nic = v.get("nic")
-                if nic is not None and int(nic) not in nic_ids:
+                try:
+                    nic_i = None if nic is None else int(nic)
+                except (TypeError, ValueError):
+                    nic_i = None
+                    nic = None
+                if nic is not None and nic_i not in nic_ids:
                     conflicts.append(dict(level="warn", text="port %s is mapped to net%s, but the VM has no net%s" % (p.get("label") or p["name"], nic, nic)))
                     nic = None
-                rr.append(dict(port=p.get("label") or p["name"], name=p["name"], nic=None if nic is None else int(nic), badge=v.get("badge", ""),
+                rr.append(dict(port=p.get("label") or p["name"], name=p["name"], nic=None if nic is None else nic_i, badge=v.get("badge", ""),
                                media=p["media"], speed=p.get("speed", ""), poe=p.get("poe", ""), note=v.get("note", "") or p.get("note", ""),
                                corrected=bool(p.get("corrected")), overridden=bool(p.get("overridden")), mgmt=bool(p.get("mgmt"))))
             rows.append(rr)
-        used = {int(v["nic"]) for v in mapped.values() if v.get("nic") is not None}
+        used = set()
+        for v in mapped.values():
+            if isinstance(v, dict) and v.get("nic") is not None:
+                try:
+                    used.add(int(v["nic"]))
+                except (TypeError, ValueError):
+                    pass
         lab_only = sorted(nic_ids - used)
         if lab_only:
-            kp = e.get("ports") or {}
-            badge = {int(v["nic"]): v.get("badge", "") for v in kp.values() if v.get("nic") is not None}
+            kp = e.get("ports") if isinstance(e.get("ports"), dict) else {}
+            badge = {}
+            for v in kp.values():
+                if isinstance(v, dict) and v.get("nic") is not None:
+                    try:
+                        badge[int(v["nic"])] = v.get("badge", "")
+                    except (TypeError, ValueError):
+                        pass
             rows.append([dict(port="net%d*" % i, name="net%d" % i, nic=i, badge=badge.get(i, ""), media="lab", speed="lab-only VM NIC",
                               note="This VM NIC has no port on the %s front panel (lab-only)." % model["model"], corrected=False, overridden=False, mgmt=False)
                          for i in lab_only])

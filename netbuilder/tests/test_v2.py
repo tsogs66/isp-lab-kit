@@ -156,6 +156,90 @@ class TopologyTests(unittest.TestCase):
         self.assertEqual(ports["P1"]["media"], "rj45")
         self.assertEqual(ports["P25"]["media"], "sfp+")
 
+    def test_bad_topology_yaml_does_not_break_the_drawing(self):
+        path = os.path.join(self.state, "topology.yaml")
+        open(path, "w").write("devices:\n- not a map\n")
+        self.assertEqual(self.T.user(), {})
+        open(path, "w").write(":\n  - [")
+        self.assertEqual(self.T.user(), {})
+        open(path, "w").write("devices:\n  '9021':\n    model: generic-fw-1u-10x-4sfpp\n    ports:\n      LAN1: not-a-port\n      LAN2: {nic: 0, badge: ISP1}\n")
+        fp = self.T.faceplate(9021, self.nics(4))
+        self.assertTrue(fp and fp.get("rows"))
+
+
+@unittest.skipIf(app is None, "fastapi not installed")
+class TopologyPayloadTests(unittest.TestCase):
+    """The Topology tab goes blank if cytoscape is given an edge with no node, or if rack/faceplates throw while the map waits on them."""
+
+    def test_every_edge_meets_a_node(self):
+        t = app.api_topology()
+        ids = {n["id"] for n in t["nodes"]}
+        self.assertGreater(len(ids), 10)
+        for e in t["edges"]:
+            self.assertIn(e["source"], ids, e["id"])
+            self.assertIn(e["target"], ids, e["id"])
+
+    def test_stray_bridge_is_drawn_instead_of_dropped(self):
+        nodes = [dict(id="g:9021", label="lab-pf-main")]
+        edges = [dict(id="e:9021:9", source="g:9021", target="br:vmbr0"),
+                 dict(id="e:9021:8", source="g:9021", target="br:")]
+        app._link_topology(nodes, edges)
+        ids = {n["id"] for n in nodes}
+        self.assertIn("br:vmbr0", ids)
+        ext = next(n for n in nodes if n["id"] == "br:vmbr0")
+        self.assertTrue(ext.get("external"))
+        self.assertIn("external", ext["label"])
+        self.assertIn("br:", ids)
+        app._link_topology(nodes, edges)
+        self.assertEqual(sum(1 for n in nodes if n["id"] == "br:vmbr0"), 1)
+
+    def test_lab_guest_on_vmbr1_does_not_dangle(self):
+        """lab-wifi5soft (9650) with net0 on the host bridge vmbr1: the edge e:9650:0 must have a node."""
+        real_list, real_cfg = app.A.list_guests, app.A.config
+
+        def list_guests():
+            gs = list(real_list())
+            gs.append(dict(vmid=9650, kind="vm", name="lab-wifi5soft", status="running", cpu=0.01, cpus=1, mem=128 << 20, maxmem=512 << 20))
+            return gs
+
+        def config(kind, vmid):
+            if int(vmid) == 9650:
+                return {"name": "lab-wifi5soft", "net0": "virtio=02:1A:96:50:00:00,bridge=vmbr1"}
+            return real_cfg(kind, vmid)
+
+        app.A.list_guests, app.A.config = list_guests, config
+        try:
+            t = app.api_topology()
+        finally:
+            app.A.list_guests, app.A.config = real_list, real_cfg
+        ids = {n["id"] for n in t["nodes"]}
+        self.assertIn("g:9650", ids)
+        self.assertIn("br:vmbr1", ids)
+        ext = next(n for n in t["nodes"] if n["id"] == "br:vmbr1")
+        self.assertTrue(ext.get("external"))
+        self.assertIn("vmbr1", ext["label"])
+        self.assertIn("external", ext["label"].lower())
+        self.assertIn("read-only", ext.get("note", "").lower())
+        edge = next(e for e in t["edges"] if e["id"] == "e:9650:0")
+        self.assertEqual(edge["source"], "g:9650")
+        self.assertEqual(edge["target"], "br:vmbr1")
+        for e in t["edges"]:
+            self.assertIn(e["source"], ids, e["id"])
+            self.assertIn(e["target"], ids, e["id"])
+
+    def test_bad_ports_json_does_not_break_the_rack(self):
+        path = os.path.join(app.STATE, "ports.json")
+        try:
+            open(path, "w").write("[]")
+            self.assertEqual(app._ports_state(), {})
+            open(path, "w").write("{")
+            self.assertEqual(app._ports_state(), {})
+            occ = app.assign_ports(app.inventory())
+            self.assertIn("labswa", occ)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+
 
 class ImporterTests(unittest.TestCase):
     def test_import_fixture(self):
