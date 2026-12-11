@@ -19,6 +19,9 @@
 #                                                 edge MAIN over SSH; BACKUP gets them by XMLRPC sync from MAIN.
 #                                                 Backs up both config.xml files first, dry run before writing,
 #                                                 skips the write when MAIN already matches the kit. --check-only = look only
+#    bash ./scripts/all-in-one.sh librenms       CT 9632 LibreNMS: install, SNMP, add devices (idempotent)
+#    bash ./scripts/all-in-one.sh libreqos       VM 9034 LibreQoS inline on the MikroTik-edge cable (idempotent)
+#    bash ./scripts/all-in-one.sh libreqos off   move MikroTik ether1 back to SW-A (direct link, bond-up mii)
 #
 #  Options (finish / build):
 #    --no-failover        skip the ~35 min failover test run
@@ -29,6 +32,8 @@
 #    --force-snapshots    snapshot even if an earlier step FAILED
 #    --no-backup          skip the pfSense config.xml backups
 #    --no-netbuilder      skip installing/updating the Network Builder web app (scripts/20-netbuilder.sh)
+#    --no-librenms        finish: do not reconcile LibreNMS even if CT 9632 exists
+#    --no-libreqos        finish: do not refresh LibreQoS shaping files even if VM 9034 exists
 #    --check-only         only look: report what would be fixed, change nothing (no snapshots/tunnel/failover)
 #    --yes                never ask or wait (build: stops at the first manual step instead of waiting)
 #    --redo               build: ignore the "step done" markers
@@ -60,11 +65,12 @@ fi
 MODE=""; UPDATE_ZIP=""; DEST="/root/lab"; PULL_BRANCH=""; PULL_ARGS=()
 KIT_REPO="${KIT_REPO:-https://github.com/tsogs66/isp-lab-kit.git}"; KIT_SRC="${KIT_SRC:-/root/isp-lab-kit-src}"
 NO_FAILOVER=0; SCENARIOS=""; NO_TUNNEL=0; NO_SNAP=0; SNAP_NAME="built"; FORCE_SNAP=0; NO_BACKUP=0
-CHECK_ONLY=0; ASSUME_YES=0; REDO=0; NO_NETBUILDER=0
+CHECK_ONLY=0; ASSUME_YES=0; REDO=0; NO_NETBUILDER=0; NO_LIBRENMS=0; NO_LIBREQOS=0
+LQOS_ACTION=""
 usage() { sed -n '2,/^# ====/p' "$0" | sed 's/^# \{0,1\}//' | sed '$d'; }
 while [ $# -gt 0 ]; do
   case "$1" in
-    finish|build|update|rules|pull) MODE="$1";;
+    finish|build|update|rules|pull|librenms|libreqos) MODE="$1";;
     --no-failover) NO_FAILOVER=1;;
     --scenarios) SCENARIOS="$2"; shift;;
     --no-tunnel) NO_TUNNEL=1;;
@@ -73,6 +79,8 @@ while [ $# -gt 0 ]; do
     --force-snapshots) FORCE_SNAP=1;;
     --no-backup) NO_BACKUP=1;;
     --no-netbuilder) NO_NETBUILDER=1;;
+    --no-librenms) NO_LIBRENMS=1;;
+    --no-libreqos) NO_LIBREQOS=1;;
     --check-only) CHECK_ONLY=1;;
     --yes|-y) ASSUME_YES=1;;
     --redo) REDO=1;;
@@ -82,6 +90,7 @@ while [ $# -gt 0 ]; do
     -h|--help) usage; exit 0;;
     *.zip) UPDATE_ZIP="$1";;
     *) if [ "$MODE" = pull ] && [ -z "$PULL_BRANCH" ]; then PULL_BRANCH="$1"
+       elif [ "$MODE" = libreqos ] && [ -z "$LQOS_ACTION" ]; then LQOS_ACTION="$1"
        else echo "unknown option: $1"; usage; exit 2; fi;;
   esac
   shift
@@ -94,6 +103,7 @@ if [ "$STANDALONE" = 1 ] && [ "$MODE" != pull ]; then
   exit 2
 fi
 [[ "$SNAP_NAME" =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || die "--snap-name must start with a letter and use only letters, digits, - and _"
+if [ -n "$LQOS_ACTION" ] && [ "$LQOS_ACTION" != off ] && [ "$LQOS_ACTION" != on ]; then die "usage: all-in-one.sh libreqos [on|off]"; fi
 
 # ---------------------------------------------------------------- result lines
 N_OK=0; N_FIX=0; N_SKIP=0; FAILS=(); WARNS=()
@@ -420,11 +430,13 @@ fix_pfsense() {
 
 # ---------------------------------------------------------------- live fix 5: failover-test.sh
 fix_failover_script() {
-  hdr "failover-test.sh fixes (sub probe via ppp0, swa_down known gap)"
+  hdr "failover-test.sh fixes (sub probe re-resolves ppp0, swa_down known gap)"
   local f="$KIT_DIR/scripts/failover-test.sh"
-  if grep -q -- '-I ppp0 \$PROBE_IP' "$f"; then r_ok "sub probe pings with -I ppp0"
-  elif [ "$CHECK_ONLY" = 1 ]; then r_need "failover-test.sh still pings from a fixed IP"
-  else sed -i 's/-I \$sip \$PROBE_IP/-I ppp0 $PROBE_IP/' "$f"; grep -q -- '-I ppp0 \$PROBE_IP' "$f" && r_fix "failover-test.sh: sub probe now uses -I ppp0" || r_fail "could not patch the sub probe in failover-test.sh"; fi
+  # A long `ping -I ppp0` stays bound to the dead ifindex after pppd recreates ppp0.
+  # The probe must be configs/subsim/ppp-probe.sh (short pings, ppp0 resolved each slot).
+  if grep -q 'configs/subsim/ppp-probe.sh' "$f"; then r_ok "sub probe re-resolves ppp0 on every ping"
+  elif [ "$CHECK_ONLY" = 1 ]; then r_need "failover-test.sh sub probe is still one long ping -I ppp0"
+  else r_fail "failover-test.sh is missing configs/subsim/ppp-probe.sh (update the kit)"; fi
   if grep -E '^add swa_down' "$f" | grep -q '"" 1'; then r_ok "swa_down is flagged 'known design gap'"
   elif [ "$CHECK_ONLY" = 1 ]; then r_need "swa_down lacks the known-gap flag"
   else sed -i '/^add swa_down/s/stable$/stable    "" 1/' "$f"; grep -E '^add swa_down' "$f" | grep -q '"" 1' && r_fix "failover-test.sh: swa_down flagged as known design gap" || r_fail "could not patch swa_down in failover-test.sh"; fi
@@ -607,9 +619,24 @@ netbuilder_step() {
     systemctl is-active --quiet netbuilder && r_ok "Network Builder is running (127.0.0.1:8090)" || r_need "Network Builder not installed/running (bash ./scripts/20-netbuilder.sh)"
     return
   fi
-  if bash "$KIT_DIR/scripts/20-netbuilder.sh" 2>&1 | sed 's/^/        /'; [ "${PIPESTATUS[0]}" = 0 ]; then
+  if   bash "$KIT_DIR/scripts/20-netbuilder.sh" 2>&1 | sed 's/^/        /'; [ "${PIPESTATUS[0]}" = 0 ]; then
     r_ok "Network Builder installed/updated: ssh -L 8090:127.0.0.1:8090 root@$(hostname -I | awk '{print $1}')  then http://localhost:8090"
   else r_warn "Network Builder did not start (journalctl -u netbuilder -n 50). The lab itself is not affected."; fi
+}
+
+# LibreNMS / LibreQoS are optional. finish only touches them once the guest exists.
+optional_monitors() {
+  hdr "LibreNMS and LibreQoS (only if already installed)"
+  if [ "$NO_LIBRENMS" = 1 ]; then r_skip "LibreNMS (--no-librenms)"
+  elif guest_exists_ct "$CT_LIBRENMS"; then
+    if bash "$KIT_DIR/scripts/08-librenms.sh" ensure; then r_ok "LibreNMS CT $CT_LIBRENMS reconciled"
+    else r_warn "LibreNMS reconcile had a problem (bash ./scripts/all-in-one.sh librenms)"; fi
+  else r_skip "LibreNMS not installed (bash ./scripts/all-in-one.sh librenms)"; fi
+  if [ "$NO_LIBREQOS" = 1 ]; then r_skip "LibreQoS (--no-libreqos)"
+  elif guest_exists_vm "$VM_LQOS"; then
+    if bash "$KIT_DIR/scripts/09-libreqos.sh" ensure; then r_ok "LibreQoS VM $VM_LQOS shaping files refreshed"
+    else r_warn "LibreQoS refresh had a problem (bash ./scripts/all-in-one.sh libreqos)"; fi
+  else r_skip "LibreQoS not installed (bash ./scripts/all-in-one.sh libreqos)"; fi
 }
 
 # ---------------------------------------------------------------- finish
@@ -626,6 +653,7 @@ finish() {
   tunnel_test
   snapshot_all
   backup_pf
+  optional_monitors
   netbuilder_step
 }
 
@@ -780,6 +808,12 @@ case "$MODE" in
   finish) finish;;
   build)  build;;
   rules)  rules_apply;;
+  librenms)
+    if bash "$KIT_DIR/scripts/08-librenms.sh" install; then r_ok "LibreNMS"; else r_fail "LibreNMS (see the lines above)"; fi
+    ;;
+  libreqos)
+    if bash "$KIT_DIR/scripts/09-libreqos.sh" "${LQOS_ACTION:-on}"; then r_ok "LibreQoS ${LQOS_ACTION:-on}"; else r_fail "LibreQoS ${LQOS_ACTION:-on} (see the lines above)"; fi
+    ;;
 esac
 summary
 [ "${#FAILS[@]}" = 0 ]

@@ -203,7 +203,7 @@ def inventory():
                         gui=[dict(label=a, url=b, target=c) for a, b, c in (pg["gui"] if pg else [])], nics=nics, planned_missing=planned_missing,
                         digest=cfg.get("digest", ""), serial=str(cfg.get("serial0", "")).startswith("socket")))
     seen = {g["vmid"] for g in out}
-    missing = [dict(vmid=g["vmid"], name=g["name"], kind=g["kind"]) for g in M.guests if g["vmid"] not in seen]
+    missing = [dict(vmid=g["vmid"], name=g["name"], kind=g["kind"]) for g in M.guests if g["vmid"] not in seen and not g.get("optional")]
     return dict(mode=A.mode, guests=out, hidden_non_lab=hidden, planned_missing=missing)
 
 
@@ -584,6 +584,22 @@ def api_run_check(cid: str):
 
 
 # ----------------------------------------------------------------------------- links
+def _lnms_note(ids):
+    if 9632 not in ids:
+        return "not installed. On the Proxmox host: bash ./scripts/all-in-one.sh librenms"
+    return "installed: CT 9632 lab-librenms on 10.60.0.32 (VLAN 60) and 172.31.254.32 (labjump). Login is in /var/lib/isp-lab/secrets.env."
+
+
+def _lqos_note(ids):
+    if 9034 not in ids:
+        return "not installed. On the Proxmox host: bash ./scripts/all-in-one.sh libreqos"
+    nic = _live_nic(9031, 0)
+    qos_br = M.c.get("BR_QOS") or "labqos"
+    if nic and nic.get("bridge") == qos_br and not nic.get("link_down"):
+        return "inline on TR_MT (MikroTik ether1 is on %s). Bypass: bash ./scripts/all-in-one.sh libreqos off" % qos_br
+    return "VM 9034 is installed and the direct MikroTik to SW-A link is in place. Insert: bash ./scripts/all-in-one.sh libreqos"
+
+
 @app.get("/api/links")
 def api_links():
     inv_ids = {g["vmid"] for g in A.list_guests()}
@@ -597,9 +613,9 @@ def api_links():
          dict(label="Uptime Kuma", url="http://localhost:3001", via="ssh -J root@%s -L 3001:10.60.0.38:3001 root@172.31.254.100" % h, installed=9638 in inv_ids),
          dict(label="SmokePing", url="http://localhost:8080/smokeping/", via="ssh -J root@%s -L 8080:10.60.0.37:80 root@172.31.254.100" % h, installed=9637 in inv_ids),
          dict(label="LibreQoS UI", url="http://localhost:9123", via="ssh -L 9123:172.31.254.34:9123 root@%s" % h, installed=9034 in inv_ids,
-              note="planned: scenario qos-libreqos-inline (VM 9034)"),
-         dict(label="LibreNMS", url="http://localhost:8000", via="ssh -L 8000:172.31.254.32:80 root@%s" % h, installed=9632 in inv_ids,
-              note="planned: scenario monitoring-librenms (CT 9632)"),
+              note=_lqos_note(inv_ids)),
+         dict(label="LibreNMS", url="http://localhost:8000", via="ssh -L 8000:172.31.254.32:8000 root@%s" % h, installed=9632 in inv_ids,
+              note=_lnms_note(inv_ids)),
          dict(label="MikroTik (WinBox / SSH)", url="", via="ssh -L 8291:172.31.254.4:8291 root@%s  then WinBox localhost" % h, installed=9031 in inv_ids)]
     return L
 
@@ -665,7 +681,11 @@ async def api_sim(request: Request):
 def api_qos():
     f = Q.kit_state(M)
     ids = {g["vmid"] for g in A.list_guests()}
+    nic = _live_nic(9031, 0)
+    qos_br = M.c.get("BR_QOS") or "labqos"
     f["libreqos"] = 9034 in ids
+    f["libreqos_inline"] = bool(f["libreqos"] and nic and nic.get("bridge") == qos_br and not nic.get("link_down"))
+    f["librenms"] = 9632 in ids
     return dict(facts=f, state=Q.state_rows(f), hints=Q.hints(f), grades=Q.grade_table(),
                 grade_note="Approximate, Waveform-style grades from added latency under load. The real A+ must be measured on the real ISP line.",
                 runner="bash ./netbuilder/tools/bufferbloat-test.sh 9750 5 20",

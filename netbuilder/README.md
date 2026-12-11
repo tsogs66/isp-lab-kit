@@ -200,7 +200,9 @@ A difference is highlighted as MISMATCH. Device-side values, such as the address
   - LibreQoS inline (VM 9034)
   - LibreNMS (CT 9632)
 
-  These are plans only, and nothing deploys them in part 1. The dashboard shows LibreQoS and LibreNMS as "not installed" until those guests exist.
+  LibreNMS and the LibreQoS inline bridge are installed by the kit, not by this web app:
+  `bash ./scripts/all-in-one.sh librenms` and `bash ./scripts/all-in-one.sh libreqos`
+  (`libreqos off` puts the direct cable back). The dashboard tile stays "not installed" until that guest exists. The note under the tile comes from the API (`/api/links`), which reads the live guest list and, for LibreQoS, whether MikroTik ether1 is on labqos.
 
 ## Developing without Proxmox (mock mode)
 
@@ -221,4 +223,4 @@ It also includes two non-lab guests (VM 100, CT 101 on vmbr0) that must stay hid
   **HOME_NETS** = 10.40.0.0/24, 10.42.0.0/24, 10.43.0.0/24, 10.44.0.0/24, 10.45.0.0/24, 10.46.0.0/24 (plus the home pfSense
   uplink 10.41.0.4). Apply it to an already-configured edge with the all-in-one.sh rules mode (see README).
 - S11b allows ICMP from the panel (10.60.0.40) to any, above S10, so the panel can ping every internal network.
-- IP_LIBRENMS 10.60.0.32 and rule S2 exist, but CT 9632 is not in the SERVICES list. See scenario monitoring-librenms.
+- IP_LIBRENMS 10.60.0.32 and rule S2 exist. CT 9632 is not in the default SERVICES list; `all-in-one.sh librenms` creates it. S2 also passes SNMP to the edge units 10.60.0.2 and 10.60.0.3.

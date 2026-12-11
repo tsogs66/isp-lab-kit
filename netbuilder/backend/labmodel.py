@@ -89,7 +89,8 @@ class LabModel:
         self.services = g("SERVICES", "radius genieacs panel smokeping kuma cloudflared").split()
         self.lab_bridges = [g("BR_INET", "labinet"), g("BR_JUMP", "labjump"), g("BR_SWA", "labswa"), g("BR_SWB", "labswb"),
                             g("BR_SVC", "labsvc"), g("BR_SYNC1", "labsync1"), g("BR_SYNC2", "labsync2"), g("BR_PON", "labpon"),
-                            g("BR_OLT", "labolt"), g("BR_HOME", "labhome"), g("BR_CCTV", "labcctv"), g("BR_LABLAN", "lablan")]
+                            g("BR_OLT", "labolt"), g("BR_HOME", "labhome"), g("BR_CCTV", "labcctv"), g("BR_LABLAN", "lablan"),
+                            g("BR_QOS", "labqos")]
         self.lab_bridges += [g("BR_ISP_PREFIX", "labisp") + str(n) for n in range(1, 6)]
         self.ipplan = self._load_ipplan()
         self.edge_routes = self._load_edge_routes()
@@ -229,10 +230,10 @@ class LabModel:
             return dict(idx=idx, key="net%d" % idx, bridge=bridge, tag=tag, trunks=trunks, ifname=ifname, port=port, cable=cable,
                         peer=peer, addrs=addrs or [], gw=gw, dns=dns, dhcp=dhcp, role=role, mtu=mtu, member_of=member_of, ct_name=name)
 
-        def guest(vmid, kind, name, dtype, role, nics, gui=None, cores=1, mem=512):
+        def guest(vmid, kind, name, dtype, role, nics, gui=None, cores=1, mem=512, optional=False):
             for n in nics:
                 n["mac"] = mac_for(vmid, n["idx"])
-            G.append(dict(vmid=vmid, kind=kind, name=name, dtype=dtype, role=role, nics=nics, gui=gui or [], cores=cores, mem=mem))
+            G.append(dict(vmid=vmid, kind=kind, name=name, dtype=dtype, role=role, nics=nics, gui=gui or [], cores=cores, mem=mem, optional=optional))
 
         # ---- edge pfSense pair
         for vmid, unit, last, setup, wan_c, sfp in ((gi("VM_PF_MAIN", 9021), "MAIN", 3, c.get("PF_MAIN_SETUP_IP", "172.31.254.2"), 1, ("C13", "P25", "C14")),
@@ -363,13 +364,31 @@ class LabModel:
                        cloudflared=("CT_CLOUDFLARED", 9631, "IP_CLOUDFLARED", "10.60.0.31", "lab-cloudflared", "Cloudflare quick tunnel (test)"),
                        librenms=("CT_LIBRENMS", 9632, "IP_LIBRENMS", "10.60.0.32", "lab-librenms", "LibreNMS (optional)"))
         for i, s in enumerate(self.services):
-            if s not in svcinfo:
+            if s not in svcinfo or s == "librenms":
                 continue
             k, d, ik, ipd, nm, role = svcinfo[s]
             guest(gi(k, d), "ct", nm, "linux-ct", role, [
                 nic(0, c.get("BR_SVC", "labsvc"), "eth0", "v%d" % (i + 1), tag=60, peer="Proxmox vmbr0 (VLAN 60)", name="eth0",
                     addrs=[dict(ip="%s/24" % c.get(ik, ipd), vlan=60, label="SERVICES")], gw=c.get("SVC_GW", "10.60.0.1"),
                     dns=c.get("SVC_GW", "10.60.0.1"), role=role)], mem=512)
+        # LibreNMS is optional (not in SERVICES by default). Still describe it so a live CT is not "not in the kit plan".
+        ln = gi("CT_LIBRENMS", 9632)
+        guest(ln, "ct", "lab-librenms", "linux-ct", "LibreNMS (Docker) on VLAN 60 + labjump", [
+            nic(0, c.get("BR_SVC", "labsvc"), "eth0", "v-lnms", tag=60, peer="Proxmox vmbr0 (VLAN 60)", name="eth0",
+                addrs=[dict(ip="%s/24" % c.get("IP_LIBRENMS", "10.60.0.32"), vlan=60, label="SERVICES")],
+                gw=c.get("SVC_GW", "10.60.0.1"), dns=c.get("SVC_GW", "10.60.0.1"), role="LibreNMS web :8000"),
+            nic(1, jump, "eth1", "", peer="SETUP net", name="eth1",
+                addrs=[dict(ip="%s/24" % c.get("IP_LIBRENMS_SETUP", "172.31.254.32"), vlan=None, label="SETUP")],
+                role="poll the Proxmox host"),
+        ], mem=2048, optional=("librenms" not in self.services))
+        lq = gi("VM_LQOS", 9034)
+        guest(lq, "vm", "lab-libreqos", "linux-vm", "LibreQoS inline bridge on TR_MT (VLAN 21)", [
+            nic(0, swa, "lqos-wan", "P1", tag=21, cable="C19", peer="SW-A P1 (edge side)", role="to_internet"),
+            nic(1, c.get("BR_QOS", "labqos"), "lqos-lan", "", peer="MikroTik ether1", role="to_network"),
+            nic(2, jump, "lqos-mgmt", "", peer="SETUP net",
+                addrs=[dict(ip="%s/24" % c.get("IP_LQOS_SETUP", "172.31.254.34"), vlan=None, label="SETUP")],
+                role="management UI :9123"),
+        ], cores=int(c.get("LQOS_CORES", "2") or 2), mem=int(c.get("LQOS_MEM", "4096") or 4096), optional=True)
         homebr, cctv, lablan = c.get("BR_HOME", "labhome"), c.get("BR_CCTV", "labcctv"), c.get("BR_LABLAN", "lablan")
         for k, d, nm, br, tag, port, role in (("CT_HOMEPC", 9740, "lab-home-pc", homebr, 40, "P6", "home PC (TRUSTED 40)"),
                                               ("CT_CAM", 9742, "lab-camera", cctv, None, "P1", "camera (CCTV 42)"),

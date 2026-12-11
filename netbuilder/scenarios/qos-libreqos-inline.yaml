@@ -2,7 +2,7 @@
 id: qos-libreqos-inline
 kind: scenario
 version: 1
-status: plan (do not deploy in part 1)
+status: deployed by bash ./scripts/all-in-one.sh libreqos (off restores the direct link)
 title: 'QoS: LibreQoS as an inline transparent bridge on the MikroTik-edge path (TR_MT)'
 summary: 'VM 9034 lab-libreqos bridges MikroTik ether1 and SW-A P1 (VLAN 21), shaping every subscriber with CAKE from ShapedDevices.csv. Goal: A+ bufferbloat
   for all subscribers.'

@@ -88,7 +88,8 @@ add address=10.23.0.0/20 gateway=10.23.0.1
 /ip service set ssh address=10.60.0.0/24,10.99.0.0/24,@@JUMP_NET@@
 /ip service set winbox address=10.99.0.0/24,@@JUMP_NET@@
 /ip service set telnet,ftp,www,www-ssl disabled=yes
-/snmp community set [find default=yes] name=lab-mt-ro addresses=10.60.0.32/32,10.60.0.40/32
+/snmp community set [find default=yes] disabled=yes
+/snmp community add name="@@SNMP_RO@@" addresses=10.60.0.32/32,10.60.0.40/32 security=none read-access=yes comment="LAB v2c"
 /snmp set enabled=yes
 
 # --- 6. Address lists
