@@ -1,0 +1,21 @@
+VMID       Status     Lock         Name                
+9011       running                 lab-isp1
+9012       running                 lab-isp2
+9013       running                 lab-isp3
+9014       running                 lab-isp4
+9015       running                 lab-isp5
+9032       running                 lab-olt
+9636       running                 lab-radius
+9641       running                 lab-genieacs
+9640       running                 lab-isp-panel
+9637       running                 lab-smokeping
+9638       running                 lab-kuma
+9631       stopped                 lab-cloudflared
+9740       running                 lab-home-pc
+9742       running                 lab-camera
+9744       running                 lab-iot
+9745       running                 lab-guest
+9746       running                 lab-ot
+9750       running                 lab-lab-pc
+9799       running                 lab-admin
+101        running                 cloudflared-1

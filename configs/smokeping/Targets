@@ -1,0 +1,33 @@
+*** Targets ***
+probe = FPing
+menu = Top
+title = ISP lab - latency and loss
+remark = Same 5 monitor IPs as pfSense dpinger (design: Smokeping on the 5 monitor IPs)
+
++ ISPs
+menu = ISP monitor IPs
+title = Per-ISP monitor IPs (each one is routed through its own ISP on pfSense)
+++ ISP1
+host = 1.1.1.1
+++ ISP2
+host = 8.8.8.8
+++ ISP3
+host = 9.9.9.9
+++ ISP4
+host = 1.0.0.1
+++ ISP5
+host = 8.8.4.4
+
++ Core
+menu = Core
+title = Core and services
+++ EdgeVIP_Services
+host = 10.60.0.1
+++ MikroTik
+host = 10.21.0.4
+++ OLT_stub
+host = 10.22.0.2
+++ HomePfSense
+host = 10.41.0.4
+++ LabRouter
+host = 10.51.0.4

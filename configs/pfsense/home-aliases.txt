@@ -1,0 +1,7 @@
+# Firewall > Aliases on pfSense HOME (from 03-home-steps.md step 8)
+PRIVATE_NETS   (Network)  10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10
+HA_IP          (Host)     10.60.0.50   (Home Assistant)
+OMADA_IP       (Host)     10.60.0.51   (Omada controller)
+MON_IPS        (Host)     10.60.0.32 10.60.0.38
+HOME_WATCH     (Host)     10.43.0.2 10.43.0.11-10.43.0.14 10.46.0.10
+LAB_NETS       (Network)  10.50.0.0/24 10.55.0.0/24

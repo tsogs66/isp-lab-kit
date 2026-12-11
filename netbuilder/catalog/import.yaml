@@ -1,0 +1,24 @@
+# Curated vendor subset for tools/catalog-import.py (NetBox devicetype-library, CC0-1.0).
+# priority 1 = shown first in the Catalog tab (Mar-Eng's picks: MikroTik, TP-Link, generic).
+# include / exclude are regexes on the file name (or on the model name with match: model).
+min_ports: 2
+vendors:
+  - {dir: MikroTik, priority: 1}
+  - {dir: TP-Link, priority: 1}
+  - {dir: Generic, priority: 1, include: "^(media-converter|poe-injector)"}
+  - {dir: Netgate}
+  - {dir: Deciso}
+  - {dir: OPNsense}
+  - {dir: Ubiquiti}
+  - {dir: Cisco, include: "^(C9200L-(24|48)[PT]-4[GX]\\.|C9300-(24|48)[PTU]\\.|C9300L-(24|48)[PT]-4[GX]\\.|C1000-(8|16|24|48)[TP]-|CBS(250|350)-(8|24|48)|WS-C2960X-(24|48)|WS-C3560CX|WS-C3750X-(24|48)[TP]|ISR4(3|4)|ISR1100|C8200|C8300|C11(1|2)1-|ASR-?920|ASR1001|N9K-C93180|IE-(3300|3400|4000))"}
+  - {dir: Juniper, include: "^(EX2300|EX3400|EX4100|EX4300|EX4400|SRX|MX1|MX2|ACX|QFX5120)"}
+  - {dir: HPE, match: model, include: "(?i)aruba"}
+  - {dir: Hikvision, include: "^DS-3E"}
+  - {dir: Ruijie}
+  - {dir: Huawei, exclude: "^(1288H|2288H|D[35]V6|Dorado|OceanStor|FusionServer|RH[0-9]|TaiShan|CH[0-9])"}
+  - {dir: ZTE}
+  - {dir: V-Solution}
+  - {dir: BDCOM}
+  - {dir: FS}
+  - {dir: Edgecore}
+  - {dir: Qotom}

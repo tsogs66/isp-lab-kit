@@ -1,0 +1,9 @@
+PASS 1  panel -> MikroTik API 10.21.0.4:8728
+PASS 1b panel -> MikroTik API-SSL 10.21.0.4:8729
+PASS 2  panel -> OLT 10.22.0.2:80
+PASS 8  panel -> GenieACS NBI 10.60.0.41:7557
+PASS 8b panel -> RADIUS 10.60.0.36:1812
+PASS 10 panel -> internet (ICMP via GW_HOME)
+PASS 17 panel -> PayMongo 443
+PASS MGMT panel -> 10.99.0.2:443 blocked (S7 disabled)
+panel paths: 8 passed, 0 failed

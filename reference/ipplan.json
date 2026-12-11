@@ -1,0 +1,1004 @@
+{
+ "V": [
+  {
+   "id": "11",
+   "name": "WAN-ISP1",
+   "purpose": "ISP 1 modem LAN (router mode, assumed)",
+   "sub": "192.168.11.0/24",
+   "gw": "192.168.11.2 (CARP VIP)",
+   "addr": "Static. Modem .1, VIP .2, MAIN .3, BACKUP .4, .5-.20 reserved",
+   "carried": "Direct cables: modem LAN1 to MAIN LAN1, modem LAN2 to BACKUP LAN1",
+   "sw": "Not on the switches (not tagged)",
+   "dhcp": null
+  },
+  {
+   "id": "12",
+   "name": "WAN-ISP2",
+   "purpose": "ISP 2 modem LAN (router mode, assumed)",
+   "sub": "192.168.12.0/24",
+   "gw": "192.168.12.2 (CARP VIP)",
+   "addr": "Static. Modem .1, VIP .2, MAIN .3, BACKUP .4, .5-.20 reserved",
+   "carried": "Direct cables: modem LAN1 to MAIN LAN2, modem LAN2 to BACKUP LAN2",
+   "sw": "Not on the switches (not tagged)",
+   "dhcp": null
+  },
+  {
+   "id": "13",
+   "name": "WAN-ISP3",
+   "purpose": "ISP 3 modem LAN (router mode, assumed)",
+   "sub": "192.168.13.0/24",
+   "gw": "192.168.13.2 (CARP VIP)",
+   "addr": "Static. Modem .1, VIP .2, MAIN .3, BACKUP .4, .5-.20 reserved",
+   "carried": "Direct cables: modem LAN1 to MAIN LAN3, modem LAN2 to BACKUP LAN3",
+   "sw": "Not on the switches (not tagged)",
+   "dhcp": null
+  },
+  {
+   "id": "14",
+   "name": "WAN-ISP4",
+   "purpose": "ISP 4 modem LAN (router mode, assumed)",
+   "sub": "192.168.14.0/24",
+   "gw": "192.168.14.2 (CARP VIP)",
+   "addr": "Static. Modem .1, VIP .2, MAIN .3, BACKUP .4, .5-.20 reserved",
+   "carried": "Direct cables: modem LAN1 to MAIN LAN4, modem LAN2 to BACKUP LAN4",
+   "sw": "Not on the switches (not tagged)",
+   "dhcp": null
+  },
+  {
+   "id": "15",
+   "name": "WAN-ISP5",
+   "purpose": "ISP 5 modem LAN (router mode, assumed)",
+   "sub": "192.168.15.0/24",
+   "gw": "192.168.15.2 (CARP VIP)",
+   "addr": "Static. Modem .1, VIP .2, MAIN .3, BACKUP .4, .5-.20 reserved",
+   "carried": "Direct cables: modem LAN1 to MAIN LAN5, modem LAN2 to BACKUP LAN5",
+   "sw": "Not on the switches (not tagged)",
+   "dhcp": null
+  },
+  {
+   "id": "21",
+   "name": "TR-MT",
+   "purpose": "Transit: edge to MikroTik BNG",
+   "sub": "10.21.0.0/29",
+   "gw": "10.21.0.1 (CARP VIP)",
+   "addr": "Static. MAIN .2, BACKUP .3, MikroTik .4, .5-.6 reserved (2nd MikroTik)",
+   "carried": "pfSense lagg0, MikroTik bond-up",
+   "sw": "Access on SW-A/B port 1; tagged on 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "41",
+   "name": "TR-HOME",
+   "purpose": "Transit: edge to home pfSense",
+   "sub": "10.41.0.0/29",
+   "gw": "10.41.0.1 (CARP VIP)",
+   "addr": "Static. MAIN .2, BACKUP .3, home pfSense .4, .5-.6 reserved",
+   "carried": "pfSense lagg0, home pfSense lagg",
+   "sw": "Access on SW-A/B port 2; tagged on 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "51",
+   "name": "TR-LAB1",
+   "purpose": "Transit: edge to ER7206 WAN1",
+   "sub": "10.51.0.0/29",
+   "gw": "10.51.0.1 (CARP VIP)",
+   "addr": "Static. MAIN .2, BACKUP .3, ER7206 .4",
+   "carried": "pfSense lagg0, ER7206 WAN1",
+   "sw": "Access on SW-A port 3; tagged on 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "52",
+   "name": "TR-LAB2",
+   "purpose": "Transit: edge to ER7206 WAN2 (verify)",
+   "sub": "10.52.0.0/29",
+   "gw": "10.52.0.1 (CARP VIP)",
+   "addr": "Static. MAIN .2, BACKUP .3, ER7206 .4",
+   "carried": "pfSense lagg0, ER7206 WAN2",
+   "sw": "Access on SW-B port 3; tagged on 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "60",
+   "name": "SERVICES",
+   "purpose": "Hosted apps on Proxmox (ISP panel, GenieACS, RADIUS, monitoring, cloudflared, Home Assistant, Omada controller)",
+   "sub": "10.60.0.0/24",
+   "gw": "10.60.0.1 (CARP VIP)",
+   "addr": "Static only. .2-.3 edge, .31-.42 containers, .50 Home Assistant VM, .51 Omada controller, .52-.99 your other apps, .200-.254 reserved",
+   "carried": "pfSense lagg0, Proxmox bond0 (tagged)",
+   "sw": "Tagged on SW-A/B port 4 (Proxmox), 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "99",
+   "name": "MGMT",
+   "purpose": "Device management plane only: switches, pfSense, Proxmox host, OOB laptop",
+   "sub": "10.99.0.0/24",
+   "gw": "10.99.0.1 (CARP VIP)",
+   "addr": "Static. MAIN .2, BACKUP .3, Proxmox .10/.11, SW-A .21, SW-B .22, admin hosts .100-.109",
+   "carried": "pfSense lagg0, switches, Proxmox host, OOB ports",
+   "sw": "Access on port 5 and 8 (OOB); tagged on port 4, 25-26 and ISL",
+   "dhcp": null
+  },
+  {
+   "id": "none",
+   "name": "SYNC",
+   "purpose": "pfSense pfsync and config sync (direct cables)",
+   "sub": "10.100.0.0/29",
+   "gw": "n/a",
+   "addr": "Static. MAIN .1, BACKUP .2",
+   "carried": "LAN6-7 on both pfSense, two cables",
+   "sw": "Not on the switches",
+   "dhcp": null
+  },
+  {
+   "id": "20",
+   "name": "PPPoE",
+   "purpose": "PPPoE subscribers (CGNAT, per-session /32)",
+   "sub": "100.64.0.0/17",
+   "gw": "100.64.0.1 (MikroTik, local address)",
+   "addr": "Pool 100.64.0.2-100.64.127.254 from RADIUS or MikroTik pool",
+   "carried": "MikroTik, OLT, ONUs",
+   "sw": "Not on the switches; tagged on bond-olt and OLT GE1-2",
+   "dhcp": [
+    "100.64.0.2",
+    "100.64.127.254"
+   ]
+  },
+  {
+   "id": "30",
+   "name": "IPoE",
+   "purpose": "IPoE subscribers (CGNAT)",
+   "sub": "100.64.128.0/18",
+   "gw": "100.64.128.1 (MikroTik)",
+   "addr": "DHCP 100.64.128.10-100.64.191.254",
+   "carried": "MikroTik, OLT, ONUs",
+   "sw": "Not on the switches; tagged on bond-olt and OLT GE1-2",
+   "dhcp": [
+    "100.64.128.10",
+    "100.64.191.254"
+   ]
+  },
+  {
+   "id": "22",
+   "name": "OLT-MGMT",
+   "purpose": "WK-OLT-8PE management (out-of-band port, own cable)",
+   "sub": "10.22.0.0/29",
+   "gw": "10.22.0.1 (MikroTik ether5)",
+   "addr": "Static. MikroTik .1, OLT .2, .3-.6 reserved",
+   "carried": "MikroTik ether5 to OLT MGMT port",
+   "sw": "Untagged on that one cable. Not on the switches",
+   "dhcp": null
+  },
+  {
+   "id": "23",
+   "name": "ONU-MGMT",
+   "purpose": "ONU / CPE TR-069 management (to GenieACS only)",
+   "sub": "10.23.0.0/20",
+   "gw": "10.23.0.1 (MikroTik)",
+   "addr": "DHCP 10.23.0.10-10.23.15.250. .2-.9 reserved",
+   "carried": "OLT PON to ONU, bond-olt tagged to MikroTik",
+   "sw": "Tagged on bond-olt and OLT GE1-2. Not on the switches",
+   "dhcp": [
+    "10.23.0.10",
+    "10.23.15.250"
+   ]
+  },
+  {
+   "id": "24",
+   "name": "SUBTEST-MGMT",
+   "purpose": "Management of the TL-SG105E-SUB subscriber test bench switch",
+   "sub": "10.24.0.0/29",
+   "gw": "10.24.0.1 (MikroTik vlan24 on ether6)",
+   "addr": "Static. MikroTik .1, TL-SG105E-SUB .2, .3-.6 reserved",
+   "carried": "MikroTik ether6 (tagged), TL-SG105E-SUB P1",
+   "sw": "Tagged on MikroTik ether6 and SG105E-SUB P1 only. Not on the core switches",
+   "dhcp": null
+  },
+  {
+   "id": "40",
+   "name": "HOME",
+   "purpose": "Home LAN, Wi-Fi clients, PCs",
+   "sub": "10.40.0.0/24",
+   "gw": "10.40.0.1 (home pfSense)",
+   "addr": "DHCP 10.40.0.100-10.40.0.250. Static .10-.99",
+   "carried": "Home pfSense LAN3, TL-SG2210MP",
+   "sw": "Tagged on SG2210MP P1; access on PC ports",
+   "dhcp": [
+    "10.40.0.100",
+    "10.40.0.250"
+   ]
+  },
+  {
+   "id": "42",
+   "name": "CCTV",
+   "purpose": "Cameras and NVR",
+   "sub": "10.42.0.0/24",
+   "gw": "10.42.0.1 (home pfSense)",
+   "addr": "DHCP 10.42.0.100-10.42.0.250 (cameras). Static .2-.99",
+   "carried": "Home pfSense LAN4, Hikvision DS-3E1326P",
+   "sw": "Untagged, all ports PVID 42 on Hikvision",
+   "dhcp": [
+    "10.42.0.100",
+    "10.42.0.250"
+   ]
+  },
+  {
+   "id": "43",
+   "name": "POE-LAN",
+   "purpose": "AP management (EAP225 x2, EAP610, RG-RAP52-OD), TL-SG2210MP management",
+   "sub": "10.43.0.0/24",
+   "gw": "10.43.0.1 (home pfSense)",
+   "addr": "DHCP 10.43.0.100-10.43.0.250 with option 138 = 10.60.0.51 (Omada). Static .2 switch, .11-.14 APs (reservations), .15-.99 reserved",
+   "carried": "Home pfSense LAN3, TL-SG2210MP",
+   "sw": "Tagged on SG2210MP P1; untagged (native) on AP ports P2-P5",
+   "dhcp": [
+    "10.43.0.100",
+    "10.43.0.250"
+   ]
+  },
+  {
+   "id": "44",
+   "name": "IOT",
+   "purpose": "IoT Wi-Fi (2.4 GHz IoT SSID on every AP): plugs, TVs, sensors. Internet yes; reached by Home Assistant and monitoring; reaches only HA 8123/MQTT",
+   "sub": "10.44.0.0/24",
+   "gw": "10.44.0.1 (home pfSense)",
+   "addr": "DHCP 10.44.0.100-10.44.0.250. Static or reservations .2-.99",
+   "carried": "Home pfSense LAN3, TL-SG2210MP, IoT SSID on all 4 APs",
+   "sw": "Tagged on SG2210MP P1 and AP ports P2-P5; access on TV/IoT hub ports",
+   "dhcp": [
+    "10.44.0.100",
+    "10.44.0.250"
+   ]
+  },
+  {
+   "id": "45",
+   "name": "GUEST",
+   "purpose": "Guest Wi-Fi: internet only, client isolation, short leases",
+   "sub": "10.45.0.0/24",
+   "gw": "10.45.0.1 (home pfSense)",
+   "addr": "DHCP 10.45.0.100-10.45.0.250 (2 h lease). No static",
+   "carried": "Home pfSense LAN3, TL-SG2210MP",
+   "sw": "Tagged on SG2210MP P1; tagged on AP ports (Guest SSID)",
+   "dhcp": [
+    "10.45.0.100",
+    "10.45.0.250"
+   ]
+  },
+  {
+   "id": "46",
+   "name": "AUTOMATION",
+   "purpose": "Automation / OT: ESP32 Deye inverter reader and other wired controllers behind the unmanaged TL-SG1008P. No internet. Reached by Home Assistant and monitoring only",
+   "sub": "10.46.0.0/24",
+   "gw": "10.46.0.1 (home pfSense)",
+   "addr": "DHCP 10.46.0.100-10.46.0.250. Static or reservations .2-.99 (.10 ESP32 Deye reader, .11-.19 future ESP32 nodes)",
+   "carried": "Home pfSense LAN3, TL-SG2210MP P7, TL-SG1008P (all ports)",
+   "sw": "Tagged on SG2210MP P1; access (untagged only, PVID 46) on SG2210MP P7 to the TL-SG1008P",
+   "dhcp": [
+    "10.46.0.100",
+    "10.46.0.250"
+   ]
+  },
+  {
+   "id": "50",
+   "name": "LAB",
+   "purpose": "Lab hosts",
+   "sub": "10.50.0.0/24",
+   "gw": "10.50.0.1 (ER7206)",
+   "addr": "DHCP 10.50.0.100-10.50.0.250. Static .2-.99 (.2 TL-SG2008P, .3 TL-SG105E-LAB)",
+   "carried": "ER7206 P3, TL-SG2008P, TL-SG105E-LAB",
+   "sw": "Untagged (PVID 50) on every lab port; native on the P7/P8 trunks",
+   "dhcp": [
+    "10.50.0.100",
+    "10.50.0.250"
+   ]
+  },
+  {
+   "id": "55",
+   "name": "LAB-TEST",
+   "purpose": "Lab VLAN for VLAN-aware test gear (tagged port on the TL-SG105E-LAB). Same access rights as Lab",
+   "sub": "10.55.0.0/24",
+   "gw": "10.55.0.1 (ER7206)",
+   "addr": "DHCP 10.55.0.100-10.55.0.250. Static .2-.99",
+   "carried": "ER7206 P3 (tagged), TL-SG2008P P7-P8, TL-SG105E-LAB P1 and P5",
+   "sw": "Tagged on SG2008P P7 and P8 and SG105E-LAB P1 and P5; never untagged",
+   "dhcp": [
+    "10.55.0.100",
+    "10.55.0.250"
+   ]
+  }
+ ],
+ "D": [
+  {
+   "dev": "ISP1 modem",
+   "ifc": "LAN (LAN1 to MAIN, LAN2 to BACKUP)",
+   "ip": "192.168.11.1",
+   "vlan": "11",
+   "note": "Modem DHCP server OFF on LAN, or pool .100-.200"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "LAN1 (ISP1)",
+   "ip": "192.168.11.3",
+   "vlan": "11",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "LAN1 (ISP1)",
+   "ip": "192.168.11.4",
+   "vlan": "11",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "ISP1",
+   "ip": "192.168.11.2",
+   "vlan": "11",
+   "note": "VHID 11"
+  },
+  {
+   "dev": "ISP2 modem",
+   "ifc": "LAN (LAN1 to MAIN, LAN2 to BACKUP)",
+   "ip": "192.168.12.1",
+   "vlan": "12",
+   "note": "Modem DHCP server OFF on LAN, or pool .100-.200"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "LAN2 (ISP2)",
+   "ip": "192.168.12.3",
+   "vlan": "12",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "LAN2 (ISP2)",
+   "ip": "192.168.12.4",
+   "vlan": "12",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "ISP2",
+   "ip": "192.168.12.2",
+   "vlan": "12",
+   "note": "VHID 12"
+  },
+  {
+   "dev": "ISP3 modem",
+   "ifc": "LAN (LAN1 to MAIN, LAN2 to BACKUP)",
+   "ip": "192.168.13.1",
+   "vlan": "13",
+   "note": "Modem DHCP server OFF on LAN, or pool .100-.200"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "LAN3 (ISP3)",
+   "ip": "192.168.13.3",
+   "vlan": "13",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "LAN3 (ISP3)",
+   "ip": "192.168.13.4",
+   "vlan": "13",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "ISP3",
+   "ip": "192.168.13.2",
+   "vlan": "13",
+   "note": "VHID 13"
+  },
+  {
+   "dev": "ISP4 modem",
+   "ifc": "LAN (LAN1 to MAIN, LAN2 to BACKUP)",
+   "ip": "192.168.14.1",
+   "vlan": "14",
+   "note": "Modem DHCP server OFF on LAN, or pool .100-.200"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "LAN4 (ISP4)",
+   "ip": "192.168.14.3",
+   "vlan": "14",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "LAN4 (ISP4)",
+   "ip": "192.168.14.4",
+   "vlan": "14",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "ISP4",
+   "ip": "192.168.14.2",
+   "vlan": "14",
+   "note": "VHID 14"
+  },
+  {
+   "dev": "ISP5 modem",
+   "ifc": "LAN (LAN1 to MAIN, LAN2 to BACKUP)",
+   "ip": "192.168.15.1",
+   "vlan": "15",
+   "note": "Modem DHCP server OFF on LAN, or pool .100-.200"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "LAN5 (ISP5)",
+   "ip": "192.168.15.3",
+   "vlan": "15",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "LAN5 (ISP5)",
+   "ip": "192.168.15.4",
+   "vlan": "15",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "ISP5",
+   "ip": "192.168.15.2",
+   "vlan": "15",
+   "note": "VHID 15"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "SYNC (lagg1 LAN6+7)",
+   "ip": "10.100.0.1",
+   "vlan": "none",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "SYNC (lagg1 LAN6+7)",
+   "ip": "10.100.0.2",
+   "vlan": "none",
+   "note": ""
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "TR_MT (lagg0.21)",
+   "ip": "10.21.0.2",
+   "vlan": "21",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "TR_MT (lagg0.21)",
+   "ip": "10.21.0.3",
+   "vlan": "21",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "TR_MT",
+   "ip": "10.21.0.1",
+   "vlan": "21",
+   "note": "VHID 21"
+  },
+  {
+   "dev": "MikroTik",
+   "ifc": "uplink (bond-up / lagg / WAN)",
+   "ip": "10.21.0.4",
+   "vlan": "21",
+   "note": "RouterOS API and management address"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "TR_HOME (lagg0.41)",
+   "ip": "10.41.0.2",
+   "vlan": "41",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "TR_HOME (lagg0.41)",
+   "ip": "10.41.0.3",
+   "vlan": "41",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "TR_HOME",
+   "ip": "10.41.0.1",
+   "vlan": "41",
+   "note": "VHID 41"
+  },
+  {
+   "dev": "home pfSense",
+   "ifc": "uplink (bond-up / lagg / WAN)",
+   "ip": "10.41.0.4",
+   "vlan": "41",
+   "note": ""
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "TR_LAB1 (lagg0.51)",
+   "ip": "10.51.0.2",
+   "vlan": "51",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "TR_LAB1 (lagg0.51)",
+   "ip": "10.51.0.3",
+   "vlan": "51",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "TR_LAB1",
+   "ip": "10.51.0.1",
+   "vlan": "51",
+   "note": "VHID 51"
+  },
+  {
+   "dev": "ER7206 WAN1",
+   "ifc": "uplink (bond-up / lagg / WAN)",
+   "ip": "10.51.0.4",
+   "vlan": "51",
+   "note": ""
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "TR_LAB2 (lagg0.52)",
+   "ip": "10.52.0.2",
+   "vlan": "52",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "TR_LAB2 (lagg0.52)",
+   "ip": "10.52.0.3",
+   "vlan": "52",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "TR_LAB2",
+   "ip": "10.52.0.1",
+   "vlan": "52",
+   "note": "VHID 52"
+  },
+  {
+   "dev": "ER7206 WAN2",
+   "ifc": "uplink (bond-up / lagg / WAN)",
+   "ip": "10.52.0.4",
+   "vlan": "52",
+   "note": ""
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "SERVICES (lagg0.60)",
+   "ip": "10.60.0.2",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "SERVICES (lagg0.60)",
+   "ip": "10.60.0.3",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "SERVICES",
+   "ip": "10.60.0.1",
+   "vlan": "60",
+   "note": "VHID 60"
+  },
+  {
+   "dev": "pfSense MAIN",
+   "ifc": "MGMT (lagg0.99)",
+   "ip": "10.99.0.2",
+   "vlan": "99",
+   "note": ""
+  },
+  {
+   "dev": "pfSense BACKUP",
+   "ifc": "MGMT (lagg0.99)",
+   "ip": "10.99.0.3",
+   "vlan": "99",
+   "note": ""
+  },
+  {
+   "dev": "CARP VIP",
+   "ifc": "MGMT",
+   "ip": "10.99.0.1",
+   "vlan": "99",
+   "note": "VHID 99"
+  },
+  {
+   "dev": "Proxmox host pve-mon",
+   "ifc": "vmbr0.99",
+   "ip": "10.99.0.10",
+   "vlan": "99",
+   "note": "GUI https://10.99.0.10:8006"
+  },
+  {
+   "dev": "Proxmox host pve-mon",
+   "ifc": "nic3 (backup GUI)",
+   "ip": "10.99.0.11",
+   "vlan": "99",
+   "note": "No gateway"
+  },
+  {
+   "dev": "TL-SG3428X SW-A",
+   "ifc": "mgmt",
+   "ip": "10.99.0.21",
+   "vlan": "99",
+   "note": ""
+  },
+  {
+   "dev": "TL-SG3428X SW-B",
+   "ifc": "mgmt",
+   "ip": "10.99.0.22",
+   "vlan": "99",
+   "note": ""
+  },
+  {
+   "dev": "OOB admin laptop",
+   "ifc": "port 5",
+   "ip": "10.99.0.100",
+   "vlan": "99",
+   "note": "Range .100-.109 reserved for admin hosts"
+  },
+  {
+   "dev": "MikroTik BNG",
+   "ifc": "ether5 (OLT mgmt)",
+   "ip": "10.22.0.1",
+   "vlan": "22",
+   "note": ""
+  },
+  {
+   "dev": "MikroTik BNG",
+   "ifc": "vlan23 on bond-olt",
+   "ip": "10.23.0.1",
+   "vlan": "23",
+   "note": ""
+  },
+  {
+   "dev": "MikroTik BNG",
+   "ifc": "PPPoE local address",
+   "ip": "100.64.0.1",
+   "vlan": "20",
+   "note": "Virtual, no interface"
+  },
+  {
+   "dev": "MikroTik BNG",
+   "ifc": "vlan30 on bond-olt",
+   "ip": "100.64.128.1",
+   "vlan": "30",
+   "note": ""
+  },
+  {
+   "dev": "WK-OLT-8PE EPON OLT",
+   "ifc": "out-of-band port",
+   "ip": "10.22.0.2",
+   "vlan": "22",
+   "note": "Set manually on first login (factory IP is used only for that step)"
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN3 (VLAN 40)",
+   "ip": "10.40.0.1",
+   "vlan": "40",
+   "note": ""
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN4 (CCTV)",
+   "ip": "10.42.0.1",
+   "vlan": "42",
+   "note": ""
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN3 (VLAN 43)",
+   "ip": "10.43.0.1",
+   "vlan": "43",
+   "note": ""
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN3 (VLAN 44)",
+   "ip": "10.44.0.1",
+   "vlan": "44",
+   "note": ""
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN3 (VLAN 45)",
+   "ip": "10.45.0.1",
+   "vlan": "45",
+   "note": ""
+  },
+  {
+   "dev": "TL-SG2210MP",
+   "ifc": "mgmt",
+   "ip": "10.43.0.2",
+   "vlan": "43",
+   "note": ""
+  },
+  {
+   "dev": "AP-1 TP-Link EAP225",
+   "ifc": "PoE LAN, SG2210MP P2",
+   "ip": "10.43.0.11",
+   "vlan": "43",
+   "note": "DHCP reservation on home pfSense; adopted by Omada"
+  },
+  {
+   "dev": "AP-2 TP-Link EAP225",
+   "ifc": "PoE LAN, SG2210MP P3",
+   "ip": "10.43.0.12",
+   "vlan": "43",
+   "note": "DHCP reservation on home pfSense; adopted by Omada"
+  },
+  {
+   "dev": "AP-3 TP-Link EAP610",
+   "ifc": "PoE LAN, SG2210MP P4",
+   "ip": "10.43.0.13",
+   "vlan": "43",
+   "note": "DHCP reservation on home pfSense; adopted by Omada"
+  },
+  {
+   "dev": "AP-4 Ruijie RG-RAP52-OD",
+   "ifc": "PoE LAN, SG2210MP P5",
+   "ip": "10.43.0.14",
+   "vlan": "43",
+   "note": "DHCP reservation on home pfSense; standalone web UI (eWeb)"
+  },
+  {
+   "dev": "Home pfSense",
+   "ifc": "LAN3 (VLAN 46)",
+   "ip": "10.46.0.1",
+   "vlan": "46",
+   "note": ""
+  },
+  {
+   "dev": "ESP32 Deye reader (ESPHome)",
+   "ifc": "Ethernet via TL-SG1008P",
+   "ip": "10.46.0.10",
+   "vlan": "46",
+   "note": "DHCP reservation, or manual_ip in ESPHome"
+  },
+  {
+   "dev": "TL-SG105E-LAB",
+   "ifc": "mgmt (untagged 50)",
+   "ip": "10.50.0.3",
+   "vlan": "50",
+   "note": "Easy Smart: no management VLAN, answers on any VLAN it carries"
+  },
+  {
+   "dev": "ER7206",
+   "ifc": "LAN VLAN 55",
+   "ip": "10.55.0.1",
+   "vlan": "55",
+   "note": "verify the ER7206 VLAN interface menu"
+  },
+  {
+   "dev": "MikroTik BNG",
+   "ifc": "vlan24 on ether6",
+   "ip": "10.24.0.1",
+   "vlan": "24",
+   "note": ""
+  },
+  {
+   "dev": "TL-SG105E-SUB",
+   "ifc": "mgmt (VLAN 24 tagged on P1, verify)",
+   "ip": "10.24.0.2",
+   "vlan": "24",
+   "note": "Easy Smart: no management VLAN, see the guide"
+  },
+  {
+   "dev": "Hikvision DS-3E1326P",
+   "ifc": "mgmt",
+   "ip": "10.42.0.2",
+   "vlan": "42",
+   "note": "Set static, DHCP client is on by default"
+  },
+  {
+   "dev": "NVR",
+   "ifc": "LAN",
+   "ip": "10.42.0.10",
+   "vlan": "42",
+   "note": "On Hikvision G2 (gigabit)"
+  },
+  {
+   "dev": "ER7206",
+   "ifc": "LAN (P3)",
+   "ip": "10.50.0.1",
+   "vlan": "50",
+   "note": ""
+  },
+  {
+   "dev": "TL-SG2008P",
+   "ifc": "mgmt",
+   "ip": "10.50.0.2",
+   "vlan": "50",
+   "note": ""
+  },
+  {
+   "dev": "CT 101 cloudflared-1",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.31",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 102 librenms",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.32",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 103 grafana-loki",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.33",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 104 ntopng",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.34",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 105 influxdb",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.35",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 106 freeradius",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.36",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 107 smokeping",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.37",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 108 uptime-kuma",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.38",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 109 oxidized",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.39",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 110 isp-panel",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.40",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 111 genieacs",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.41",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "CT 112 cloudflared-2 (optional, other host)",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.42",
+   "vlan": "60",
+   "note": ""
+  },
+  {
+   "dev": "VM 120 home-assistant (HAOS)",
+   "ifc": "net0 vmbr0 tag 60",
+   "ip": "10.60.0.50",
+   "vlan": "60",
+   "note": "Static, set in HA Settings > System > Network"
+  },
+  {
+   "dev": "CT 113 omada-controller",
+   "ifc": "eth0 tag 60",
+   "ip": "10.60.0.51",
+   "vlan": "60",
+   "note": "Omada Software Controller, web https://10.60.0.51:8043"
+  }
+ ],
+ "CT": [
+  [
+   "101",
+   "cloudflared-1",
+   31
+  ],
+  [
+   "102",
+   "librenms",
+   32
+  ],
+  [
+   "103",
+   "grafana-loki",
+   33
+  ],
+  [
+   "104",
+   "ntopng",
+   34
+  ],
+  [
+   "105",
+   "influxdb",
+   35
+  ],
+  [
+   "106",
+   "freeradius",
+   36
+  ],
+  [
+   "107",
+   "smokeping",
+   37
+  ],
+  [
+   "108",
+   "uptime-kuma",
+   38
+  ],
+  [
+   "109",
+   "oxidized",
+   39
+  ],
+  [
+   "110",
+   "isp-panel",
+   40
+  ],
+  [
+   "111",
+   "genieacs",
+   41
+  ],
+  [
+   "112",
+   "cloudflared-2 (optional, other host)",
+   42
+  ]
+ ],
+ "VMS": [
+  [
+   "120",
+   "home-assistant (HAOS VM)",
+   50
+  ],
+  [
+   "113",
+   "omada-controller (LXC)",
+   51
+  ]
+ ]
+}

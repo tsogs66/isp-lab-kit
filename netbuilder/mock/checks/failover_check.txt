@@ -1,0 +1,7 @@
+[ ok] probe home works
+[ ok] probe lab works
+[ ok] probe svc works
+[ ok] probe sub works (ppp0 100.64.127.254)
+[ ok] probe web works
+[ ok] MikroTik reachable, 201 PPPoE sessions
+  egress now: home=ISP4 lab=ISP5

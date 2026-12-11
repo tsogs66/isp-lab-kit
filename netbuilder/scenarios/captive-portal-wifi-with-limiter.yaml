@@ -1,0 +1,135 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: captive-portal-wifi-with-limiter
+kind: scenario
+version: 1
+status: 'plan (part 1: read-only)'
+title: Captive-portal Wi-Fi on VLAN 70 with per-user 10/2 Mbps limiters
+summary: A new guest Wi-Fi VLAN 70 (10.70.0.0/24) on pf-home with short DHCP leases, a pfSense captive portal, 10 Mbps down / 2 Mbps up per user, and internet-only
+  rules (no 10.x).
+briefer: |-
+  Think of a cafe Wi-Fi. A phone joins the SSID, lands on VLAN 70, gets an address for 1 hour, and every web request is sent to a login page until the user clicks Accept. After that it gets the internet, but only 10 Mbps down and 2 Mbps up each, so one user can't eat the line. It can never reach anything inside the house or the ISP lab (no 10.x, no 172.16/12, no 192.168/16).
+  Why pf-home: it already owns the home VLANs (40-46) and the AP trunk on SW-HOME P2-P5, so VLAN 70 is one more tagged VLAN on vtnet2 (C33) and on the AP ports.
+  Why short leases: guests come and go; a 1 h lease frees the 100-address pool fast.
+  Why limiters per user: pfSense dummynet limiters with a source-address mask make one queue per IP, so every guest gets the same 10/2.
+requirements:
+- pf-home (9041) running, kit home config applied (03-home-steps.md)
+- VLAN 70 free (the port planner checks this)
+- 'An AP that can map an SSID to VLAN 70 (lab: tag 70 on a test CT instead)'
+inputs:
+  router: lab-pf-home (9041)
+  parent: vtnet2 (trunk on labhome, C33)
+  vlan: 70
+  subnet: 10.70.0.0/24
+  gateway: 10.70.0.1
+  dhcp: 10.70.0.100-10.70.0.199, lease 3600 s, max 7200 s
+  limiter: 10 Mbit/s down, 2 Mbit/s up per source IP
+steps:
+- id: pve-trunk
+  title: Carry VLAN 70 on the pf-home LAN trunk
+  device: Proxmox
+  plan: Carry VLAN 70 on the pf-home LAN trunk
+  why: vtnet2 is a trunk of 40;43;44;45;46 on labhome; a VLAN-aware bridge drops tags that are not in the trunk list.
+  apply:
+    method: qm set
+    commands:
+    - qm set 9041 --net2 'virtio=02:1A:90:41:00:02,bridge=labhome,firewall=0,trunks=40;43;44;45;46;70'
+  verify:
+  - qm config 9041 | grep ^net2
+  rollback:
+  - qm set 9041 --net2 'virtio=02:1A:90:41:00:02,bridge=labhome,firewall=0,trunks=40;43;44;45;46'
+- id: vlan-if
+  title: Create VLAN 70 and the GUESTWIFI interface
+  device: lab-pf-home
+  plan: Create VLAN 70 and the GUESTWIFI interface
+  why: The VLAN interface is the gateway 10.70.0.1 for the guests.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Interfaces > Assignments > VLANs > Add: parent vtnet2, tag 70, descr GUESTWIFI. Assignments: add it, enable, static IPv4 10.70.0.1/24, no gateway.'
+  verify:
+  - 'Status > Interfaces: GUESTWIFI up, 10.70.0.1'
+  rollback:
+  - 'Interfaces > Assignments: delete GUESTWIFI, then the VLAN 70'
+- id: dhcp
+  title: DHCP pool with short leases
+  device: lab-pf-home
+  plan: DHCP pool with short leases
+  why: Guests churn; a 1 h default lease (2 h max) keeps the pool free. DNS points at pfSense so the portal can intercept names before login.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Services > DHCP Server > GUESTWIFI: enable, range 10.70.0.100-10.70.0.199, DNS 10.70.0.1, default lease 3600, max lease 7200.'
+  verify:
+  - Status > DHCP Leases shows the test client
+  rollback:
+  - Disable DHCP on GUESTWIFI
+- id: limiters
+  title: Per-user limiters 10/2 Mbps
+  device: lab-pf-home
+  plan: Per-user limiters 10/2 Mbps
+  why: Limiters with mask 'source address' (up) and 'destination address' (down) create one dynamic pipe per guest IP. FQ-CoDel inside each pipe keeps latency
+    low when a guest saturates their 10 Mbps.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Traffic Shaper > Limiters > New: GUEST_DOWN 10 Mbit/s, mask Destination addresses /32, queue FQ_CODEL; GUEST_UP 2 Mbit/s, mask Source
+      addresses /32, FQ_CODEL. Save, Apply.'
+  verify:
+  - Diagnostics > Limiter Info shows GUEST_DOWN/GUEST_UP with one dynamic queue per active client
+  rollback:
+  - Delete the two limiters
+- id: portal
+  title: Captive portal zone
+  device: lab-pf-home
+  plan: Captive portal zone
+  why: Unauthenticated clients are redirected to the portal page; after Accept their IP+MAC is allowed. The per-user bandwidth can also be set here, but
+    the limiters in the rules are explicit and easier to verify.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Services > Captive Portal > Add zone GUEST: interface GUESTWIFI, idle timeout 60 min, hard timeout 240 min, authentication: None (click-through),
+      pass-through MAC: none.'
+  verify:
+  - 'From a VLAN 70 client: curl -sI http://neverssl.com returns a 302 to :8002'
+  rollback:
+  - 'Services > Captive Portal: disable and delete zone GUEST'
+- id: rules
+  title: Internet-only rules (no 10.x)
+  device: lab-pf-home
+  plan: Internet-only rules (no 10.x)
+  why: 'pfSense is first-match: allow DNS to the firewall, block every private range, then allow the rest with the limiters. Without the block rule a guest
+    could reach home VLANs and the ISP lab through the default route.'
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Rules > GUESTWIFI: 1) pass UDP/TCP 53 to ''GUESTWIFI address''; 2) block to alias PRIVATE_NETS (10/8, 172.16/12, 192.168/16, 100.64/10);
+      3) pass any to any, In/Out pipe GUEST_UP / GUEST_DOWN.'
+  verify:
+  - pct exec <test> -- ping -c2 10.40.0.1 fails
+  - pct exec <test> -- curl -sI https://1.1.1.1 works after portal login
+  rollback:
+  - Delete the three GUESTWIFI rules
+- id: edge
+  title: 'Edge: allow the new home subnet out'
+  device: lab-pf-main / lab-pf-backup
+  plan: 'Edge: allow the new home subnet out'
+  why: The edge only passes home sources it knows (H2/H3). 10.70.0.0/24 arrives via TR41 and needs a pass rule with GW_HOME plus outbound NAT (Hybrid already
+    covers 10/8).
+  apply:
+    method: kit csv + php
+    commands:
+    - '# configs/pfsense/firewall-rules.csv: add H4,TR_HOME,pass,any,10.70.0.0/24,any,,GW_HOME,Guest Wi-Fi out'
+    - python3 tools/make-pfsense-php.py
+    - 'php /tmp/apply-rules.php apply   # on each edge unit'
+  verify:
+  - 'traceroute -n 1.1.1.1 from the client: 2nd hop after pf-home is the edge, then 192.168.14.1'
+  rollback:
+  - remove H4 from the csv, regenerate, apply
+verify:
+- 'Test client: pct set 9745 --net0 tag=70 (or a new CT on labhome tag 70), then dhclient'
+- IP in 10.70.0.100-199, lease 3600 s
+- HTTP redirected to the portal before login
+- 'After login: iperf3 -c <isp-sim> -R shows about 10 Mbit/s, upload about 2 Mbit/s'
+- ping 10.40.0.1 / 10.60.0.36 / 172.31.254.1 all fail
+rollback:
+- 'Undo the steps in reverse order: edge rule H4, GUESTWIFI rules, portal zone, limiters, DHCP, interface, VLAN, then the trunk list on net2'

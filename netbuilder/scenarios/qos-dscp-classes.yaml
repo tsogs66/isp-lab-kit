@@ -1,0 +1,56 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-dscp-classes
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: DSCP classes (EF voice/DNS/ICMP, AF41 video/games, default, CS1 bulk)'
+summary: Mark traffic into four classes at the edge and give each its own queue weight, so small urgent packets never wait behind bulk downloads.
+briefer: |-
+  DSCP is a 6-bit label in the IP header. We set it where traffic enters our network and let every queue honour it.
+  - EF (46): voice (SIP 5060, RTP 10000-20000 UDP), DNS 53, ICMP: tiny, must be instant.
+  - AF41 (34): video calls and games (e.g. UDP 3478-3481 STUN for Teams/Meet, game ports).
+  - default (0): everything else.
+  - CS1 (8): bulk: updates, backups, torrents; gets bandwidth only when nobody else wants it.
+  Inbound DSCP from the internet can't be trusted, so marks are re-written at the WAN. With FQ-CoDel most of the gain already comes for free; classes add a guarantee for voice when the link is full.
+steps:
+- id: mark
+  title: Mark at pfSense with floating match rules
+  device: lab-pf-main / lab-pf-backup
+  plan: Mark at pfSense with floating match rules
+  why: pfSense can set DSCP and pick a queue in one floating match rule.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Rules > Floating: match, interface ISP1-5, out, UDP 53 / ICMP / UDP 5060,10000-20000 -> Advanced: DSCP EF, queue QVOIP. Same for AF41
+      (QVIDEO) and CS1 (QBULK: alias BULK_PORTS).'
+  verify: []
+  rollback: []
+- id: queues
+  title: Weighted child queues under each WAN limiter
+  device: lab-pf-main / lab-pf-backup
+  plan: Weighted child queues under each WAN limiter
+  why: Limiter child queues with weights 40/30/25/5 share the WAN when it is full; idle classes lend their share.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Traffic Shaper > Limiters > ISP4_DOWN > Add new queue: QVOIP weight 40, QVIDEO 30, QDEFAULT 25, QBULK 5 (FQ_CODEL each).'
+  verify: []
+  rollback: []
+- id: mt
+  title: Mark subscriber traffic on the MikroTik
+  device: lab-mt-bng
+  plan: Mark subscriber traffic on the MikroTik
+  why: Subscriber traffic is marked on the BNG so the edge sees the class.
+  apply:
+    method: RouterOS
+    commands:
+    - /ip firewall mangle add chain=prerouting protocol=udp dst-port=53 action=change-dscp new-dscp=46 passthrough=yes
+    - /ip firewall mangle add chain=prerouting protocol=icmp action=change-dscp new-dscp=46 passthrough=yes
+  verify: []
+  rollback:
+  - /ip firewall mangle remove [find where action=change-dscp]
+verify:
+- tcpdump -ni vtnet3 -v 'udp port 53' on the edge shows tos 0xb8 (EF)
+- Under an iperf3 bulk load, ping -Q 0xb8 stays under 5 ms added
+rollback:
+- Remove the floating DSCP rules and child queues; remove the MikroTik change-dscp mangle rules

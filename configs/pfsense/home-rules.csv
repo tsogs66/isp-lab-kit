@@ -1,0 +1,38 @@
+id,interface,action,proto,source,destination,ports,note
+T0,TRUSTED,pass,UDP,TRUSTED net,10.40.0.1,"53,123",DNS and time to the firewall (EXTRA - not in 03-home-steps; T4 would otherwise block 10.0.0.0/8 incl. 10.40.0.1)
+T1,TRUSTED,pass,any,TRUSTED net,IOT net,any,Trusted to IoT
+T2,TRUSTED,pass,TCP,TRUSTED net,10.42.0.10,"80,443,554,8000",Camera NVR viewing ports (verify for your NVR)
+T3,TRUSTED,pass,TCP,TRUSTED net,HA_IP,8123,Home Assistant
+T4,TRUSTED,block+log,any,TRUSTED net,PRIVATE_NETS,any,Trusted cannot reach other internal nets
+T5,TRUSTED,pass,any,TRUSTED net,any,any,Internet
+I1,IOT,pass,UDP,IOT net,10.44.0.1,"53,123",DNS and time
+I2,IOT,pass,TCP,IOT net,HA_IP,"8123,1883,8883",IoT to Home Assistant
+I3,IOT,block+log,any,IOT net,PRIVATE_NETS,any,IoT cannot reach internal nets
+I4,IOT,pass,any,IOT net,any,any,Internet
+A1,AUTOMATION,pass,UDP,AUTOMATION net,10.46.0.1,"53,123",DNS and time
+A1b,AUTOMATION,pass,ICMP,AUTOMATION net,10.46.0.1,echo,Ping the gateway (EXTRA - not in 03-home-steps; the step-9 check 'lab-ot pings 10.46.0.1' needs it)
+A2,AUTOMATION,pass (disabled),TCP,AUTOMATION net,HA_IP,"1883,8883",MQTT only if used
+A3,AUTOMATION,block+log,any,AUTOMATION net,(self),any,Nothing to the firewall itself
+A4,AUTOMATION,block+log,any,AUTOMATION net,any,any,No internet
+GU1,GUEST,pass,UDP,GUEST net,10.45.0.1,53,DNS
+GU2,GUEST,block+log,any,GUEST net,PRIVATE_NETS,any,Guests cannot reach internal nets
+GU3,GUEST,pass,any,GUEST net,any,any,Internet
+C1,CCTV,pass,UDP,CCTV net,10.42.0.1,123,NTP
+C2,CCTV,block+log,any,CCTV net,any,any,No internet
+P1,POE_LAN,pass,UDP,POE_LAN net,10.43.0.1,"53,123",DNS and time
+P2,POE_LAN,pass,UDP,POE_LAN net,OMADA_IP,29810,Omada discovery
+P3,POE_LAN,pass,TCP,POE_LAN net,OMADA_IP,"29811-29817,8043,8044",Omada adoption and management
+P4,POE_LAN,block+log,any,POE_LAN net,(self),any,APs get nothing else on the firewall
+P5,POE_LAN,block+log,any,POE_LAN net,PRIVATE_NETS,any,APs cannot reach internal nets (ABOVE P6)
+P6,POE_LAN,pass,TCP,POE_LAN net,any,"80,443",Updates
+W1a,WAN,pass,any,LAB_NETS,any,any,Lab networks to everything
+W1b,WAN,pass,any,10.99.0.0/24,any,any,Lab MGMT to everything
+W2,WAN,pass,any,HA_IP,IOT net,any,Home Assistant controls IoT
+W3a,WAN,pass,TCP,HA_IP,AUTOMATION net,"80,502,3232,6053",Home Assistant reads the ESP32
+W3b,WAN,pass,ICMP,HA_IP,AUTOMATION net,echo,Home Assistant pings the ESP32
+W4a,WAN,pass,ICMP,MON_IPS,HOME_WATCH,echo,Monitoring ping
+W4b,WAN,pass,TCP,MON_IPS,HOME_WATCH,"80,443,6053",Monitoring checks
+W4c,WAN,pass,UDP,MON_IPS,HOME_WATCH,161,Monitoring SNMP
+W4d,WAN,pass,ICMP,MON_IPS,CCTV net,echo,Monitoring ping (cameras)
+W4e,WAN,pass,TCP,MON_IPS,CCTV net,"80,443,6053",Monitoring checks (cameras)
+W4f,WAN,pass,UDP,MON_IPS,CCTV net,161,Monitoring SNMP (cameras)

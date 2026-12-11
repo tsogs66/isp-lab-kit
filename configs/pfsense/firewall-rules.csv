@@ -1,0 +1,44 @@
+id,interface,action,proto,source,destination,ports,gateway,note
+S1,SERVICES,pass,TCP,10.60.0.40,10.21.0.4,"8728,8729,22",default,RouterOS API/API-SSL and SSH from the panel only
+S2,SERVICES,pass,UDP,"10.60.0.32,10.60.0.40","10.21.0.4,10.22.0.2,MGMT_DEVS",161,default,SNMP
+S3,SERVICES,pass,TCP,10.60.0.40,10.22.0.2,"22,23,80,443",default,Open only what the OLT really offers
+S4,SERVICES,pass,TCP,10.60.0.39,"10.21.0.4,10.22.0.2,MGMT_DEVS","22,443",default,Oxidized backups
+S5,SERVICES,pass,UDP,10.60.0.36,10.21.0.4,3799,default,CoA and Disconnect
+S6,SERVICES,pass,TCP,ACS_IP,ONU_MGMT_NET,7547,default,GenieACS connection request
+S7,SERVICES,pass (disabled),TCP,10.60.0.40,"10.99.0.2,10.99.0.3",443,default,Disabled. Enable only with a pfSense REST API package (then test-paths MGMT line fails)
+S8,SERVICES,pass,TCP,10.60.0.31,MGMT_TARGETS,"22,80,443,8006,8291",default,cloudflared to admin targets
+S9,SERVICES,pass,UDP,10.60.0.0/24,10.60.0.1,"53,123",default,DNS and time
+S12,SERVICES,pass,TCP,10.60.0.40,PAYMONGO_API,443,GW_HOME,Panel to PayMongo (above S11)
+S11b,SERVICES,pass,ICMP,10.60.0.40,any,echo,GW_HOME,Lab probe: panel pings the internet for failover-test.sh (ABOVE S10)
+S13,SERVICES,pass,any,HA_IP,IOT_NET,any,default,Home Assistant controls IoT (ABOVE S10)
+S13b,SERVICES,pass,TCP/ICMP,HA_IP,OT_NET,"80,502,3232,6053",default,Home Assistant reads the ESP32 (ABOVE S10)
+S14,SERVICES,pass,ICMP,OMADA_IP,AP_MGMT,echo,default,Omada reachability checks (ABOVE S10)
+S15,SERVICES,pass,TCP/ICMP,10.60.0.38,"HOME_WATCH,HA_IP,OMADA_IP","80,443,6053,8043,8123",default,Uptime Kuma checks (ABOVE S10)
+S10,SERVICES,block+log,any,10.60.0.0/24,PRIVATE_NETS,any,,Everything else internal denied
+S11,SERVICES,pass,TCP/UDP,10.60.0.0/24,any,"80,443,7844,53,123",GW_HOME,Updates and the Cloudflare tunnel
+M1,TR_MT,pass,UDP,10.21.0.4,10.60.0.36,"1812,1813",default,RADIUS
+M2,TR_MT,pass,UDP,"10.21.0.4,10.22.0.2","10.60.0.33,10.60.0.32","514,162",default,Syslog and traps
+M3,TR_MT,pass,UDP,10.21.0.4,10.60.0.34,2056,default,Traffic Flow
+M4,TR_MT,pass,TCP,ONU_MGMT_NET,ACS_IP,"7547,7567",default,ONU to GenieACS
+M5,TR_MT,pass (disabled),TCP,SUBS_NETS,ACS_IP,"7547,7567",default,Fallback TR-069 over subscriber WAN
+M6,TR_MT,pass,UDP,"10.21.0.4,10.22.0.2",10.21.0.1,"53,123",default,DNS and time
+M7,TR_MT,block+log,any,ONU_MGMT_NET,any,any,,ONUs: no internet no other nets
+M10,TR_MT,pass,TCP,SUBS_NETS,10.60.0.40,9080,default,Captive helper (ABOVE M8)
+M8,TR_MT,block+log,any,SUBS_NETS,PRIVATE_NETS,any,,Subscribers cannot reach internal nets
+M9,TR_MT,pass,any,SUBS_NETS,any,any,GW_SUBS,Subscriber internet
+H1,TR_HOME,pass,any,10.41.0.4,10.41.0.1,"53,123 UDP",default,Home pfSense DNS/NTP to edge
+H4,TR_HOME,pass,TCP/UDP,AP_MGMT,OMADA_IP,"UDP 29810; TCP 29811-29817,8043,8044",default,Omada adoption and management (ABOVE H2)
+H5,TR_HOME,pass,TCP,IOT_NET,HA_IP,"8123,1883,8883",default,IoT to Home Assistant (ABOVE H2)
+H6,TR_HOME,pass (disabled),TCP,OT_NET,HA_IP,"1883,8883",default,MQTT from automation only if used (ABOVE H2)
+H7,TR_HOME,pass,TCP,10.40.0.0/24,HA_IP,8123,default,Trusted to Home Assistant (ABOVE H2)
+H2,TR_HOME,block+log,any,"HOME_NETS,10.41.0.4",PRIVATE_NETS,any,,Home cannot reach servers/core (lab replies are stateful)
+H8,TR_HOME,block+log,any,OT_NET,any,any,,Automation VLAN 46 gets no internet (ABOVE H3)
+H3,TR_HOME,pass,any,"HOME_NETS,10.41.0.4",any,any,GW_HOME,Home internet (HOME_NETS = home VLANs 40,42,43,44,45,46 each /24; plus the home pfSense uplink 10.41.0.4; 46 is stopped by H8)
+L1,TR_LAB1,pass,any,LAB_NETS,PRIVATE_NETS,any,default,Lab reaches every network (no policy routing)
+L2,TR_LAB1,pass,any,"LAB_NETS,10.51.0.4",any,any,GW_LAB,Lab internet
+L3,TR_LAB2,pass,any,LAB_NETS,PRIVATE_NETS,any,default,Same as L1 for WAN2
+L4,TR_LAB2,pass,any,"LAB_NETS,10.52.0.4",any,any,GW_LAB,Same as L2 for WAN2
+G1,MGMT,pass,any,ADMIN_HOSTS,any,any,default,Admin hosts (lab-admin 10.99.0.100) to everything
+G2,MGMT,pass,UDP,10.99.0.0/24,10.99.0.1,"53,123",default,DNS and time
+G3,MGMT,block+log,any,10.99.0.0/24,any,any,,Devices on MGMT get nothing else
+Y1,SYNC,pass,any,10.100.0.0/29,any,any,default,pfsync + XMLRPC

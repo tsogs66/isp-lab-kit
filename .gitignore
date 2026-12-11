@@ -1,0 +1,31 @@
+# Secrets and keys stay on the Proxmox host (/var/lib/isp-lab/secrets.env). Never commit them.
+secrets.env
+*.env
+.env*
+isp-lab_rsa
+isp-lab_rsa.pub
+*_rsa
+*.pem
+*.key
+known_hosts
+auth.json
+pve-token
+
+# Logs, caches, archives
+*.log
+__pycache__/
+*.pyc
+*.zip
+
+# Backups made by the kit (lab.conf.bak-<date>, pfSense config.xml backups)
+backups/
+*.bak
+*.bak-*
+lab.conf.bak-*
+
+# Network Builder runtime/state (live on the host in /etc/netbuilder and /var/lib/netbuilder)
+netbuilder/state/
+netbuilder/plans/
+netbuilder/sessions/
+ssh-known-hosts.json
+topology.local.yaml

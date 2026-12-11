@@ -1,0 +1,26 @@
+{
+ "commit": "87795f828bec06d408327727597ec435e5886df7",
+ "imported": "2026-12-10",
+ "total": 1039,
+ "vendors": [
+  "MikroTik",
+  "TP-Link",
+  "Generic",
+  "Netgate",
+  "Deciso",
+  "OPNsense",
+  "Ubiquiti",
+  "Cisco",
+  "Juniper",
+  "HPE",
+  "Hikvision",
+  "Ruijie",
+  "Huawei",
+  "ZTE",
+  "V-Solution",
+  "BDCOM",
+  "FS",
+  "Edgecore",
+  "Qotom"
+ ]
+}

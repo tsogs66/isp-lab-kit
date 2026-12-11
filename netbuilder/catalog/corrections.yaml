@@ -1,0 +1,35 @@
+# Fixes to imported NetBox models, checked against the vendor's own documentation.
+# NetBox has no "combo" (RJ45/SFP shared) interface type, so combo ports come in as plain SFP.
+# Every correction is shown as a flag in the Catalog tab and on the faceplate.
+corrections:
+  netgate-8200-max-pfsense-plus-security-gateway:
+    why: "Netgate docs: WAN1 (ix3) and WAN2 (ix2) are RJ-45/SFP combo ports, 1 Gbps; NetBox lists them as 1G SFP."
+    url: "https://docs.netgate.com/pfsense/en/latest/solutions/netgate-8200/io-ports.html"
+    ports:
+      ix3: {media: combo, speed: 1G RJ-45/SFP combo, label: WAN1}
+      ix2: {media: combo, speed: 1G RJ-45/SFP combo, label: WAN2}
+      ix0: {label: WAN3}
+      ix1: {label: WAN4}
+  netgate-4100-security-gateway:
+    why: "Netgate docs: WAN1 (ix3) and WAN2 (ix2) are RJ-45/SFP combo ports, 1 Gbps; NetBox lists them as 1G SFP."
+    url: "https://docs.netgate.com/pfsense/en/latest/solutions/netgate-4100/io-ports.html"
+    ports:
+      ix3: {media: combo, speed: 1G RJ-45/SFP combo}
+      ix2: {media: combo, speed: 1G RJ-45/SFP combo}
+  tp-link-er7206:
+    why: "TP-Link: 1 gigabit SFP WAN, 1 gigabit RJ45 WAN, 2 gigabit WAN/LAN, 2 gigabit LAN (6 ports); NetBox lists 5."
+    url: "https://www.tp-link.com/us/business-networking/omada-sdn-router/er7206/v1/"
+    ports:
+      sfp-wan/lan1: {label: SFP WAN}
+      wan2: {label: WAN}
+      wan/lan3: {label: WAN/LAN1}
+      wan/lan4: {label: WAN/LAN2}
+      wan/lan5: {label: LAN1}
+    add:
+      - {name: lan6, label: LAN2, media: rj45, speed: 1G RJ45}
+    layout:
+      rows: [[sfp-wan/lan1, wan2, wan/lan3, wan/lan4, wan/lan5, lan6]]
+  mikrotik-rb5009ug-plus-s-plus-in:
+    why: "Label only (as printed on the case)."
+    ports:
+      sfp-sfpplus1: {label: SFP+}

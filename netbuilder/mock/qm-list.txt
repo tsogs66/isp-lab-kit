@@ -1,0 +1,8 @@
+      VMID NAME                 STATUS     MEM(MB)    BOOTDISK(GB) PID       
+      9021 lab-pf-main          running    2048       16.00        109021
+      9022 lab-pf-backup        running    2048       16.00        109022
+      9031 lab-mt-bng           running    1024       1.00         109031
+      9033 lab-subsim           running    2048       12.00        109033
+      9041 lab-pf-home          running    1536       12.00        109041
+      9051 lab-vyos-er7206      running    1024       10.00        109051
+       100 nextcloud            running    8192       64.00        4242

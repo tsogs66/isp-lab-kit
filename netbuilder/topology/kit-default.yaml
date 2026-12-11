@@ -1,0 +1,74 @@
+# Network Builder: which catalog model each kit device is drawn as, and which VM NIC sits on which front-panel port.
+# Keys: VMID (guests) or bridge name (switches). Your own changes from the Catalog tab go to $NB_STATE_DIR/topology.yaml
+# and win over this file. kit_spec = the connector the kit's design assumed per port (from the vendor datasheet);
+# the app flags any difference between kit_spec and the catalog model.
+version: 1
+devices:
+  "9021":   # lab-pf-main
+    model: generic-fw-1u-10x-4sfpp
+    ports:
+      LAN1: {nic: 0, badge: ISP1}
+      LAN2: {nic: 1, badge: ISP2}
+      LAN3: {nic: 2, badge: ISP3}
+      LAN4: {nic: 3, badge: ISP4}
+      LAN5: {nic: 4, badge: ISP5}
+      LAN6: {nic: 5, badge: SYNC}
+      LAN7: {nic: 6, badge: SYNC}
+      LAN8: {nic: 9, badge: SETUP}
+      SFP+1: {nic: 7, badge: TRUNK}
+      SFP+2: {nic: 8, badge: TRUNK}
+    kit_spec: {LAN1: rj45, LAN2: rj45, LAN3: rj45, LAN4: rj45, LAN5: rj45, LAN6: rj45, LAN7: rj45, LAN8: rj45, LAN9: rj45, LAN10: rj45,
+               SFP+1: sfp+, SFP+2: sfp+, SFP+3: sfp+, SFP+4: sfp+}
+  "9022":   # lab-pf-backup
+    model: generic-fw-1u-10x-4sfpp
+    ports:
+      LAN1: {nic: 0, badge: ISP1}
+      LAN2: {nic: 1, badge: ISP2}
+      LAN3: {nic: 2, badge: ISP3}
+      LAN4: {nic: 3, badge: ISP4}
+      LAN5: {nic: 4, badge: ISP5}
+      LAN6: {nic: 5, badge: SYNC}
+      LAN7: {nic: 6, badge: SYNC}
+      LAN8: {nic: 9, badge: SETUP}
+      SFP+1: {nic: 7, badge: TRUNK}
+      SFP+2: {nic: 8, badge: TRUNK}
+    kit_spec: {LAN1: rj45, LAN2: rj45, LAN3: rj45, LAN4: rj45, LAN5: rj45, LAN6: rj45, LAN7: rj45, LAN8: rj45, LAN9: rj45, LAN10: rj45,
+               SFP+1: sfp+, SFP+2: sfp+, SFP+3: sfp+, SFP+4: sfp+}
+  "9031":   # lab-mt-bng (MikroTik CHR drawn as an RB5009UG+S+IN)
+    model: mikrotik-rb5009ug-plus-s-plus-in
+    ports:
+      ether1: {nic: 0, badge: UPLINK}
+      ether2: {nic: 1, badge: UPLINK}
+      ether3: {nic: 2, badge: OLT}
+      ether4: {nic: 3, badge: OLT}
+      ether5: {nic: 4, badge: MGMT}
+      ether6: {nic: 5, badge: SETUP}
+    kit_spec: {ether1: rj45, ether2: rj45, ether3: rj45, ether4: rj45, ether5: rj45, ether6: rj45, ether7: rj45, ether8: rj45, SFP+: sfp+}
+  "9041":   # lab-pf-home (Netgate 4100)
+    model: netgate-4100-security-gateway
+    ports:
+      ix3: {nic: 0, badge: UPLINK}
+      ix2: {nic: 1, badge: UPLINK}
+      igc0: {nic: 2, badge: TRUNK}
+      igc1: {nic: 3, badge: CCTV}
+      igc2: {nic: 4, badge: SETUP}
+    kit_spec: {WAN1: combo, WAN2: combo, LAN1: rj45, LAN2: rj45, LAN3: rj45, LAN4: rj45}
+  "9051":   # lab-vyos-er7206 (VyOS drawn as a TP-Link ER7206)
+    model: tp-link-er7206
+    ports:
+      sfp-wan/lan1: {nic: 0, badge: WAN1}
+      wan2: {nic: 1, badge: WAN2}
+      wan/lan3: {nic: 2, badge: LAN}
+      wan/lan4: {nic: 3, badge: SETUP}
+    kit_spec: {SFP WAN: sfp, WAN: rj45, WAN/LAN1: rj45, WAN/LAN2: rj45, LAN1: rj45, LAN2: rj45}
+  labswa: {model: tp-link-tl-sg3428x}        # SW-A (Open vSwitch)
+  labswb: {model: tp-link-tl-sg3428x}        # SW-B (Open vSwitch)
+  labhome: {model: tp-link-sg2210mp}         # SW-HOME (VLAN-aware Linux bridge)
+  lablan: {model: tp-link-tl-sg2008p}        # SW-LAB
+  labcctv: {model: hikvision-ds-3e1326p-e}   # SW-CCTV
+  labpon: {model: wolck-wk-olt-8pe}          # OLT + PON
+  labisp1: {model: generic-isp-modem-4lan}
+  labisp2: {model: generic-isp-modem-4lan}
+  labisp3: {model: generic-isp-modem-4lan}
+  labisp4: {model: generic-isp-modem-4lan}
+  labisp5: {model: generic-isp-modem-4lan}

@@ -1,0 +1,65 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-radius-speed-plans
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: RADIUS speed plans with burst (Mikrotik-Rate-Limit) and a PPP profile fallback'
+summary: Give each PPPoE plan a rate limit with burst from RADIUS (e.g. 50M/20M with burst), and a safe default in the MikroTik PPP profile when RADIUS
+  sends nothing.
+briefer: |-
+  Today authorize.tpl sends Mikrotik-Rate-Limit "20M/50M" (upload/download as seen by the router) with no burst, and the PPP profile pppoe-lab has no rate. If a user record has no attribute, that subscriber is unlimited.
+  The attribute format is rx/tx [burst-rx/burst-tx [threshold-rx/threshold-tx [time-rx/time-tx [priority [min-rx/min-tx]]]]] where rx = upload from the client. Example plan 50M down / 20M up with a 30 s burst to 75/30: "20M/50M 30M/75M 15M/38M 30/30 8 5M/10M". Burst gives fast page loads and speed tests a short boost while the average stays at the plan.
+  Note: the CHR free licence caps each interface at 1 Mbit/s upload, so in the lab the numbers are checked by reading the dynamic queues, not by real throughput.
+inputs:
+  plans:
+    BASIC: 10M/25M
+    HOME: 20M/50M burst 30M/75M
+    PRO: 50M/100M burst 75M/150M
+  fallback_profile: pppoe-lab rate-limit 5M/10M
+steps:
+- id: radius
+  title: Add plan groups in FreeRADIUS
+  device: lab-radius (9636)
+  plan: Add plan groups in FreeRADIUS
+  why: One place defines the plans; the BNG just enforces what RADIUS returns. Groups keep 201 users manageable.
+  apply:
+    method: edit authorize
+    commands:
+    - '# configs/freeradius/authorize.tpl'
+    - DEFAULT User-Name =~ "^sub[0-9]*[02468]@lab$", Cleartext-Password := "..."
+    - '    Mikrotik-Rate-Limit = "20M/50M 30M/75M 15M/38M 30/30 8 5M/10M", Fall-Through = No'
+    - pct exec 9636 -- systemctl restart freeradius
+  verify:
+  - pct exec 9636 -- radtest sub2@lab <pw> 127.0.0.1 0 <secret> | grep Rate-Limit
+  rollback:
+  - restore authorize from the kit template and restart
+- id: profile
+  title: Fallback rate in the PPP profile
+  device: lab-mt-bng (9031)
+  plan: Fallback rate in the PPP profile
+  why: If RADIUS sends no Mikrotik-Rate-Limit, the profile rate applies; without it a misconfigured user is unlimited.
+  apply:
+    method: RouterOS
+    commands:
+    - /ppp profile set pppoe-lab rate-limit=5M/10M
+  verify:
+  - /ppp profile print where name=pppoe-lab
+  rollback:
+  - /ppp profile set pppoe-lab rate-limit=""
+- id: reconnect
+  title: Reconnect sessions to pick up the new limits
+  device: lab-mt-bng
+  plan: Reconnect sessions to pick up the new limits
+  why: Rate limits are applied at session start (or by CoA). A reconnect is simplest in the lab.
+  apply:
+    method: RouterOS
+    commands:
+    - '/ppp active remove [find where name~"^sub"]   # BNG Blaster reconnects'
+  verify:
+  - /queue simple print where name~"<pppoe-sub2@lab>" shows max-limit=20M/50M burst-limit=30M/75M
+  rollback: []
+verify:
+- /queue simple print on the MikroTik shows the plan per session
+- 'bng_count check: session count unchanged after reconnect'
+rollback:
+- Restore authorize.tpl from the kit, restart FreeRADIUS, clear the profile rate-limit, reconnect sessions

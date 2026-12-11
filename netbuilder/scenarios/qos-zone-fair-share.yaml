@@ -1,0 +1,38 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-zone-fair-share
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: fair share per zone with guaranteed minimums'
+summary: Split each shared WAN between zones (subscribers, home, lab, services) with minimum guarantees, so one zone can't starve the others.
+briefer: |-
+  When ISP4/ISP5 fail, GW_HOME and GW_LAB fall back to ISP1-3, which carry the subscribers. Without per-zone shares, 200 PPPoE sessions can push home and services traffic aside.
+  Plan: under each WAN limiter, weighted queues per zone: SUBS 60, HOME 20, LAB 10, SERVICES 10. Weights act as minimum shares when the link is full and lend capacity when idle. Classify by source network (zones are known from the IP plan).
+steps:
+- id: queues
+  title: Zone queues per WAN
+  device: edge pfSense
+  plan: Zone queues per WAN
+  why: Weights = guaranteed minimum share under congestion.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: Limiters > ISPn_DOWN/UP > queues QSUBS w60, QHOME w20, QLAB w10, QSVC w10 (FQ_CODEL each)
+  verify: []
+  rollback: []
+- id: classify
+  title: Floating match by source zone
+  device: edge pfSense
+  plan: Floating match by source zone
+  why: The source network identifies the zone before NAT.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: Floating match, interfaces TR_MT/TR_HOME/TR_LAB/SERVICES, in, source 100.64.0.0/10 -> QSUBS; 10.40.0.0/13 -> QHOME; 10.50.0.0/16 -> QLAB; 10.60.0.0/24
+      -> QSVC
+  verify: []
+  rollback: []
+verify:
+- 'Run BNG Blaster streams and an iperf3 from lab-home-pc together: home keeps at least 20% of the link'
+rollback:
+- Delete the zone queues and the floating match rules

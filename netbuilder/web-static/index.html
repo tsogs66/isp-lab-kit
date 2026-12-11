@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ISP Lab · Network Builder</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="stylesheet" href="/static/vendor/xterm.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<header class="top">
+  <div class="brand"><b>Network Builder</b> <span class="sub">ISP lab · v2</span> <span id="modeBadge" class="badge"></span><span id="userBox" class="userbox"></span></div>
+  <nav id="tabs">
+    <button data-tab="dash" class="on">Dashboard</button>
+    <button data-tab="topo">Topology</button>
+    <button data-tab="rack">Cables</button>
+    <button data-tab="plan">Port planner</button>
+    <button data-tab="sim">Plug in a device</button>
+    <button data-tab="qos">QoS</button>
+    <button data-tab="scen">Scenarios</button>
+    <button data-tab="dev">Devices</button>
+    <button data-tab="cat">Catalog</button>
+    <button data-tab="cc">Command center</button>
+    <button data-tab="term">Terminal</button>
+    <button data-tab="log">Log</button>
+  </nav>
+</header>
+<main>
+  <section id="tab-dash" class="tab on"></section>
+  <section id="tab-topo" class="tab">
+    <div class="toolbar"><label><input type="checkbox" id="topoSetup"> show SETUP net (labjump)</label><label><input type="checkbox" id="topoLabels"> link labels (VLAN · IP · cable)</label>
+      <span class="legend"><i class="lg up"></i>up <i class="lg down"></i>unplugged <i class="lg off"></i>guest off <i class="lg mm"></i>plan mismatch</span>
+      <button id="topoFit" class="small">Fit</button></div>
+    <div id="cy"></div>
+  </section>
+  <section id="tab-rack" class="tab">
+    <div class="toolbar">
+      <label>Show <select id="rackFilter"></select></label>
+      <label><input type="checkbox" id="rackSetup"> SETUP net</label>
+      <label class="edit"><input type="checkbox" id="editMode"> Edit mode</label>
+      <button id="zoomOut" class="small">−</button><button id="zoomIn" class="small">+</button>
+      <span class="legend"><i class="lg up"></i>up <i class="lg down"></i>unplugged <i class="lg off"></i>guest off <i class="lg mm"></i>mismatch · thick = trunk &nbsp;·&nbsp; connector: <b style="color:#f5b82e">SFP+</b> = 10G cage (gold outline) · <b style="color:#6b86a8">SFP</b> = 1G cage · <b style="color:#3aa79b">combo</b> = 1G RJ45/SFP · <b style="color:#8a63c9">PON</b> = EPON SFP · square with notch = RJ45 · dashed = lab-only VM NIC</span>
+    </div>
+    <div id="editHint" class="hint hidden">Edit mode: drag the round end of a cable (at the switch) to another switch port, or click a cable to unplug / plug it. Nothing changes until you confirm.</div>
+    <div id="rackWrap"><svg id="rack"></svg></div>
+    <div id="tip" class="tip hidden"></div>
+  </section>
+  <section id="tab-plan" class="tab"></section>
+  <section id="tab-sim" class="tab"></section>
+  <section id="tab-qos" class="tab"></section>
+  <section id="tab-scen" class="tab"></section>
+  <section id="tab-dev" class="tab"></section>
+  <section id="tab-log" class="tab"></section>
+  <section id="tab-cat" class="tab"></section>
+  <section id="tab-cc" class="tab"></section>
+  <section id="tab-term" class="tab"></section>
+</main>
+<div id="termDrawer" class="termdrawer">
+  <div id="termBar" class="termbar"><span id="termArrow">▲</span> <b>Terminal</b> <span id="termCount" class="muted"></span>
+    <select id="termTarget" class="termTargetSel"><option value="">pick a device…</option></select><button id="termNew" class="small">Open</button><button id="termMax" class="small ghost" title="open the full Terminal tab">⤢</button></div>
+  <div id="termDrawerBody" class="termbody"><div id="termCore" class="termcore"><div id="termTabs" class="ttabs"></div><div id="termPanes" class="termpanes"></div></div></div>
+</div>
+<aside id="panel" class="panel hidden"><button class="x" id="panelClose" aria-label="close">×</button><div id="panelBody"></div></aside>
+<div id="toast" class="toast hidden"></div>
+<script src="/static/vendor/cytoscape.min.js"></script>
+<script src="/static/vendor/xterm.js"></script>
+<script src="/static/vendor/xterm-addon-fit.js"></script>
+<script src="/static/app.js"></script>
+<script src="/static/v2.js"></script>
+</body>
+</html>
