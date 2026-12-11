@@ -14,14 +14,27 @@ const api = async (path, body) => {
 const toast = (m, ms) => { const t = $("#toast"); t.textContent = m; t.classList.remove("hidden"); clearTimeout(t._h); t._h = setTimeout(() => t.classList.add("hidden"), ms || 3500); };
 const panel = html => { $("#panelBody").innerHTML = html; $("#panel").classList.remove("hidden"); $("#panel").scrollTop = 0; };
 $("#panelClose").onclick = () => $("#panel").classList.add("hidden");
-var S = {csrf: "", user: "", meta: null, inv: null, rack: null, topo: null, cy: null, zoom: 1, edit: false, loaded: {}};
+var S = {csrf: "", user: "", meta: null, inv: null, rack: null, topo: null, cy: null, zoom: 1, edit: false, loaded: {}, cable: null, preview: null, flowRAF: 0};
+const REDUCE = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function fmtMem(b) { return b ? (b / 1073741824).toFixed(b > 1073741824 ? 1 : 2) + " GB" : "-"; }
+function gauge(pct, kicker, value, sub, tone) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const r = 26, c = 2 * Math.PI * r, dash = (p / 100) * c;
+  return '<div class="gauge tone-' + (tone || "info") + '"><svg viewBox="0 0 72 72" aria-hidden="true"><circle class="gtrack" cx="36" cy="36" r="' + r + '"></circle><circle class="gval" cx="36" cy="36" r="' + r + '" stroke-dasharray="' + dash.toFixed(2) + " " + c.toFixed(2) + '" transform="rotate(-90 36 36)"></circle></svg><div class="gtext"><b>' + value + "</b><span>" + kicker + "</span><em>" + sub + "</em></div></div>";
+}
+function miniRing(pct, label) {
+  const p = Math.max(0, Math.min(100, Number(pct) || 0));
+  const r = 15, c = 2 * Math.PI * r, dash = (p / 100) * c;
+  return '<span class="mring" title="' + esc(label) + " " + Math.round(p) + '%"><svg viewBox="0 0 40 40" aria-hidden="true"><circle class="gtrack" cx="20" cy="20" r="' + r + '"></circle><circle class="gval" cx="20" cy="20" r="' + r + '" stroke-dasharray="' + dash.toFixed(2) + " " + c.toFixed(2) + '" transform="rotate(-90 20 20)"></circle></svg><i>' + esc(label) + "</i></span>";
+}
+window.gauge = gauge; window.miniRing = miniRing;
 function vlanTxt(n) { return n.tag ? "VLAN " + n.tag : (n.trunks ? "trunk " + n.trunks : "untagged"); }
 
 /* ---------------- tabs ---------------- */
 $$("#tabs button").forEach(b => b.onclick = () => showTab(b.dataset.tab));
 function showTab(t) {
+  clearCableFocus();
   $("#panel").classList.add("hidden"); tipHide();
   $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   $$(".tab").forEach(s => s.classList.toggle("on", s.id === "tab-" + t));
@@ -64,7 +77,17 @@ async function loadDash() {
     S.inv = inv;
     const run = inv.guests.filter(g => g.status === "running").length, stop = inv.guests.length - run;
     const mm = inv.guests.reduce((a, g) => a + g.nics.reduce((b, n) => b + n.mismatches.length, 0), 0);
-    let h = `<div class="kpis"><div class="kpi"><b>${inv.guests.length}</b><span>lab guests</span></div><div class="kpi"><b style="color:var(--ok)">${run}</b><span>running</span></div>
+    let nics = 0, down = 0, cpuSum = 0, mem = 0, memMax = 0;
+    for (const g of inv.guests) { cpuSum += g.cpu || 0; mem += g.mem || 0; memMax += g.maxmem || 0; for (const n of g.nics) { nics++; if (n.live.link_down) down++; } }
+    const avgCpu = inv.guests.length ? 100 * cpuSum / inv.guests.length : 0;
+    const ramPct = memMax ? 100 * mem / memMax : 0;
+    let h = '<div class="gauges">' +
+      gauge(inv.guests.length ? 100 * run / inv.guests.length : 0, "SESS", run + "/" + inv.guests.length, "guests up", run ? "ok" : "bad") +
+      gauge(avgCpu, "CPU", avgCpu.toFixed(1) + "%", "guest average", avgCpu > 70 ? "warn" : "info") +
+      gauge(ramPct, "RAM", ramPct.toFixed(0) + "%", fmtMem(mem) + " / " + fmtMem(memMax), ramPct > 80 ? "warn" : "ok") +
+      gauge(nics ? 100 * (nics - down) / nics : 0, "LINK", (nics - down) + "/" + nics, "NICs up", down ? "warn" : "ok") +
+      "</div>";
+    h += `<div class="kpis"><div class="kpi"><b>${inv.guests.length}</b><span>lab guests</span></div><div class="kpi"><b style="color:var(--ok)">${run}</b><span>running</span></div>
       <div class="kpi"><b style="color:var(--bad)">${stop}</b><span>stopped</span></div><div class="kpi"><b style="color:var(--warn)">${mm}</b><span>plan mismatches</span></div>
       <div class="kpi"><b>${inv.hidden_non_lab}</b><span>non-lab guests (hidden, never touched)</span></div></div>`;
     if (inv.planned_missing.length) h += `<div class="verdict chg">Planned but missing: ${inv.planned_missing.map(g => esc(g.vmid + " " + g.name)).join(", ")}</div>`;
@@ -73,8 +96,10 @@ async function loadDash() {
     h += '</div><h3>Devices</h3><div class="grid">';
     for (const g of inv.guests) {
       const m = g.nics.reduce((b, n) => b + n.mismatches.length, 0);
+      const cpu = (g.cpu || 0) * 100, ram = g.maxmem ? 100 * (g.mem || 0) / g.maxmem : 0;
       h += `<div class="card dev ${g.status}" onclick="devDetails(${g.vmid})"><div class="t"><span class="dot ${g.status}"></span>${esc(g.name)}</div>
         <div class="s">${g.kind.toUpperCase()} ${g.vmid} · ${esc(g.status)} · CPU ${(g.cpu * 100).toFixed(1)}% · RAM ${fmtMem(g.mem)}/${fmtMem(g.maxmem)}</div>
+        <div class="mrings">${miniRing(cpu, "CPU")}${miniRing(ram, "RAM")}</div>
         <div class="s">${esc(g.role)}</div>${m ? `<span class="tag warn">${m} mismatch</span>` : ""}</div>`;
     }
     h += '</div><h3>Open a GUI</h3><p class="muted">Every lab GUI sits on lab-only networks. Open the SSH tunnel shown under each link from Windows PowerShell, keep it open, then click the link.</p><div class="tiles">';
@@ -111,7 +136,15 @@ window.devDetails = async vmid => {
 async function loadDev() {
   const el = $("#tab-dev");
   const inv = S.inv = await api("inventory");
-  let h = '<h2>Device navigator</h2><div class="toolbar"><input id="devQ" placeholder="filter: name, id, bridge, role…" style="min-width:260px"></div><div class="card" style="overflow:auto"><table id="devT"><tr><th>ID</th><th>Name</th><th>Type</th><th>Status</th><th>CPU</th><th>RAM</th><th>NICs</th><th>Role</th></tr>';
+  const run = inv.guests.filter(g => g.status === "running").length;
+  let cpuSum = 0, mem = 0, memMax = 0;
+  for (const g of inv.guests) { cpuSum += g.cpu || 0; mem += g.mem || 0; memMax += g.maxmem || 0; }
+  const avgCpu = inv.guests.length ? 100 * cpuSum / inv.guests.length : 0, ramPct = memMax ? 100 * mem / memMax : 0;
+  let h = '<h2>Device navigator</h2><div class="gauges">' +
+    gauge(inv.guests.length ? 100 * run / inv.guests.length : 0, "SESS", run + "/" + inv.guests.length, "guests up", "ok") +
+    gauge(avgCpu, "CPU", avgCpu.toFixed(1) + "%", "guest average", "info") +
+    gauge(ramPct, "RAM", ramPct.toFixed(0) + "%", fmtMem(mem) + " committed", ramPct > 80 ? "warn" : "ok") +
+    '</div><div class="toolbar"><input id="devQ" placeholder="filter: name, id, bridge, role…" style="min-width:260px"></div><div class="card" style="overflow:auto"><table id="devT"><tr><th>ID</th><th>Name</th><th>Type</th><th>Status</th><th>CPU</th><th>RAM</th><th>NICs</th><th>Role</th></tr>';
   for (const g of inv.guests) h += `<tr data-q="${esc((g.vmid + " " + g.name + " " + g.role + " " + g.nics.map(n => n.live.bridge).join(" ")).toLowerCase())}" style="cursor:pointer" onclick="devDetails(${g.vmid})">
     <td>${g.vmid}</td><td><b>${esc(g.name)}</b></td><td>${g.kind.toUpperCase()} · ${esc(g.dtype)}</td><td><span class="dot ${g.status}"></span>${esc(g.status)}</td><td>${(g.cpu * 100).toFixed(1)}%</td><td>${fmtMem(g.maxmem)}</td>
     <td>${g.nics.map(n => `<span class="tag ${n.live.link_down ? "bad" : ""}">${n.key}:${esc(n.live.bridge)}${n.live.tag ? "." + n.live.tag : ""}</span>`).join("")}</td><td class="cite">${esc(g.role)}</td></tr>`;
@@ -120,43 +153,387 @@ async function loadDev() {
 }
 
 /* ---------------- topology (cytoscape) ---------------- */
-const TYPE_COL = {pfsense: "#1f8a4c", routeros: "#c0392b", vyos: "#6c3fc1", "linux-vm": "#b5462f", "linux-ct": "#3461c1", switch: "#26364d", cloud: "#888"};
+const TYPE_COL = {pfsense: "#1ee08a", routeros: "#ff5a6a", vyos: "#c084fc", "linux-vm": "#ff8a4a", "linux-ct": "#4aa3ff", switch: "#102033", cloud: "#3a3428"};
+/* tiers: internet/ISPs, edge pfSense, BNG/core, distribution, access, subscribers/services */
+const TOPO_ROWS = [
+  ["internet", "br:labinet"],
+  ["g:9011", "g:9012", "g:9013", "g:9014", "g:9015"],
+  ["br:labisp1", "br:labisp2", "br:labisp3", "br:labisp4", "br:labisp5"],
+  ["g:9021", "br:labsync1", "br:labsync2", "g:9022"],
+  ["br:labswa", "g:9031", "br:labswb", "br:labsvc", "g:9799"],
+  ["g:9041", "g:9051", "g:9631", "g:9636", "g:9637", "g:9638", "g:9640", "g:9641"],
+  ["br:labpon", "br:labolt", "br:labhome", "br:labcctv", "br:lablan"],
+  ["g:9033", "g:9032", "g:9740", "g:9742", "g:9744", "g:9745", "g:9746", "g:9750"],
+  ["br:labjump"]
+];
+function layoutTopo(nodes) {
+  const byId = {};
+  nodes.forEach(n => { byId[n.id] = n; });
+  const placed = new Set();
+  const X = 172, Y = 138;
+  TOPO_ROWS.forEach((row, ri) => {
+    const ids = row.filter(id => byId[id]);
+    const w = Math.max(0, ids.length - 1) * X;
+    ids.forEach((id, i) => { byId[id].x = i * X - w / 2; byId[id].y = ri * Y; placed.add(id); });
+  });
+  const rest = nodes.filter(n => !placed.has(n.id));
+  rest.forEach((n, i) => { n.x = (i % 6) * X - 2.5 * X; n.y = TOPO_ROWS.length * Y + Math.floor(i / 6) * Y; });
+}
+function topoZoomBy(f) {
+  if (!S.cy) return;
+  const z = Math.max(0.15, Math.min(2.8, S.cy.zoom() * f));
+  S.cy.zoom({level: z, renderedPosition: {x: S.cy.width() / 2, y: S.cy.height() / 2}});
+}
+function topoZoomLbl() { const el = $("#topoZoom"); if (el && S.cy) el.textContent = Math.round(S.cy.zoom() * 100) + "%"; }
 async function loadTopo() {
-  const t = await api("topology"); S.topo = t;
+  clearCableFocus();
+  const [t, rack, faces] = await Promise.all([api("topology"), S.rack ? Promise.resolve(S.rack) : api("rack"), api("faceplates")]);
+  S.topo = t; S.rack = S.rack || rack; FACEPLATES = faces || FACEPLATES;
+  S.cableIdx = indexCables(S.rack);
+  layoutTopo(t.nodes);
   const showSetup = $("#topoSetup").checked;
   const els = [];
   for (const n of t.nodes) els.push({group: "nodes", data: {id: n.id, label: n.label + (n.ips && n.ips.length ? "\n" + n.ips[0] : ""), type: n.type, status: n.status || "", mism: n.mism || 0, vmid: n.vmid}, position: {x: n.x, y: n.y}});
-  for (const e of t.edges) { if (e.setup && !showSetup) continue; els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label, state: e.state, mism: e.mism || 0, vmid: e.vmid, idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0}}); }
+  const pair = {};
+  for (const e of t.edges) {
+    if (e.setup && !showSetup) continue;
+    const k = [e.source, e.target].sort().join("~");
+    const i = pair[k] || 0; pair[k] = i + 1;
+    els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label, state: e.state, mism: e.mism || 0, vmid: e.vmid, idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0, turn: 14 + (i % 6) * 11}});
+  }
   if (S.cy) S.cy.destroy();
-  S.cy = cytoscape({container: $("#cy"), elements: els, layout: {name: "preset"}, wheelSensitivity: 0.25, style: [
-    {selector: "node", style: {"label": "data(label)", "text-wrap": "wrap", "font-size": 12, "min-zoomed-font-size": 6, "text-valign": "bottom", "text-margin-y": 4, "background-color": ele => TYPE_COL[ele.data("type")] || "#3461c1", "width": 26, "height": 26, "border-width": 3, "border-color": "#fff"}},
-    {selector: "node[type='switch']", style: {"shape": "round-rectangle", "width": 84, "height": 24, "font-size": 11, "text-valign": "center", "color": "#fff", "text-margin-y": 0, "text-max-width": 110}},
-    {selector: "node[type='cloud']", style: {"shape": "ellipse", "width": 60, "height": 34, "text-valign": "center", "color": "#fff"}},
-    {selector: "node[status='stopped']", style: {"border-color": "#d23b3b", "opacity": .7}},
-    {selector: "node[status='running']", style: {"border-color": "#1d9a55"}},
-    {selector: "node[mism > 0]", style: {"border-color": "#e08a00", "border-width": 4}},
-    {selector: "edge", style: {"curve-style": "bezier", "width": 2, "line-color": "#1d9a55", "label": "", "font-size": 10, "text-rotation": "autorotate", "text-background-color": "#fff", "text-background-opacity": .85, "text-background-padding": 1, "color": "#334"}},
-    {selector: "edge[trunk = 1]", style: {"width": 4, "line-color": "#6c3fc1"}},
-    {selector: "edge[host = 1]", style: {"width": 5, "line-color": "#3461c1", "line-style": "solid"}},
-    {selector: "edge[state='down']", style: {"line-color": "#d23b3b", "line-style": "dashed"}},
-    {selector: "edge[state='off']", style: {"line-color": "#9aa5b5"}},
-    {selector: "edge[mism > 0]", style: {"line-color": "#e08a00"}},
+  S.cy = cytoscape({container: $("#cy"), elements: els, layout: {name: "preset"}, wheelSensitivity: 0.32, minZoom: 0.15, maxZoom: 2.8, boxSelectionEnabled: false, autoungrabify: true, autounselectify: true, style: [
+    {selector: "node", style: {"label": "data(label)", "text-wrap": "wrap", "text-max-width": 130, "font-size": 11, "font-family": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", "color": "#e7f6ff", "text-outline-color": "#070b12", "text-outline-width": 2, "min-zoomed-font-size": 7, "text-valign": "bottom", "text-margin-y": 6, "background-color": ele => TYPE_COL[ele.data("type")] || "#4aa3ff", "width": 28, "height": 28, "border-width": 2, "border-color": "#9af6ff"}},
+    {selector: "node[type='switch']", style: {"shape": "round-rectangle", "width": 108, "height": 30, "font-size": 10, "text-valign": "center", "color": "#e8fbff", "text-margin-y": 0, "text-max-width": 100, "background-color": "#102033", "border-color": "#3df0ff"}},
+    {selector: "node[type='cloud']", style: {"shape": "ellipse", "width": 86, "height": 42, "text-valign": "center", "color": "#ffd48a", "background-color": "#1a1408", "border-color": "#ffb020"}},
+    {selector: "node[status='stopped']", style: {"border-color": "#ff5d6c", "opacity": .75}},
+    {selector: "node[status='running']", style: {"border-color": "#3dffb0"}},
+    {selector: "node[mism > 0]", style: {"border-color": "#ffb020", "border-width": 4}},
+    {selector: "edge", style: {"curve-style": "taxi", "taxi-direction": "auto", "taxi-turn": "data(turn)", "taxi-turn-min-distance": 18, "taxi-radius": 8, "width": 2.2, "line-color": "#1ee08a", "source-endpoint": "outside-to-node", "target-endpoint": "outside-to-node", "font-size": 10, "font-family": "ui-monospace, Menlo, Consolas, monospace", "text-rotation": "autorotate", "text-background-color": "#0b1522", "text-background-opacity": .92, "text-background-padding": 2, "color": "#d5f3ff", "opacity": .88, "z-index": 1}},
+    {selector: "edge[trunk = 1]", style: {"width": 3.6, "line-color": "#c084fc"}},
+    {selector: "edge[host = 1]", style: {"width": 4, "line-color": "#59b7ff"}},
+    {selector: "edge[state='down']", style: {"line-color": "#ff5d6c", "line-style": "dashed"}},
+    {selector: "edge[state='off']", style: {"line-color": "#8b9bb0"}},
+    {selector: "edge[mism > 0]", style: {"line-color": "#ffb020"}},
     {selector: "edge.lbl", style: {"label": "data(label)"}},
-    {selector: ":selected", style: {"overlay-color": "#2f6fe0", "overlay-opacity": .2}}]});
-  S.cy.on("tap", "node", ev => { const d = ev.target.data(); if (d.vmid) devDetails(d.vmid); else { const n = t.nodes.find(x => x.id === d.id); panel(`<h2>${esc(d.label)}</h2><p>${esc(n.note || "")}</p>`); } });
-  S.cy.on("tap", "edge", ev => { const d = ev.target.data(); if (d.vmid) portDetails(d.vmid, d.idx); else panel(`<h2>Host link</h2><p>${esc(d.label)}</p><p class="cite">Host veth/bond (01-host-network.sh). Not a guest NIC: change it with failover-test.sh scenarios (isl_down, swa_down).</p>`); });
-  S.cy.on("mouseover", "edge", ev => ev.target.addClass("lbl"));
-  S.cy.on("mouseout", "edge", ev => { if (!$("#topoLabels").checked) ev.target.removeClass("lbl"); });
+    {selector: "edge.preview", style: {"width": 4, "line-color": "#bff9ff", "opacity": 1, "z-index": 8}},
+    {selector: "node.preview", style: {"border-width": 4, "border-color": "#bff9ff", "underlay-color": "#bff9ff", "underlay-opacity": .28, "underlay-padding": 6}},
+    {selector: ".dim", style: {"opacity": .12}},
+    {selector: "edge.hot", style: {"width": 6, "line-color": "#3df0ff", "opacity": 1, "z-index": 10, "line-dash-pattern": [12, 9], "underlay-color": "#3df0ff", "underlay-opacity": .28, "underlay-padding": 5}},
+    {selector: "node.lit", style: {"border-width": 5, "border-color": "#3df0ff", "underlay-color": "#3df0ff", "underlay-opacity": .5, "underlay-padding": 10, "opacity": 1, "z-index": 9}},
+    {selector: ":selected", style: {"overlay-opacity": 0}}]});
+  S.cy.on("tap", "node", ev => { clearCableFocus(); const d = ev.target.data(); if (d.vmid) devDetails(d.vmid); else { const n = t.nodes.find(x => x.id === d.id); panel(`<h2>${esc(d.label)}</h2><p>${esc(n.note || "")}</p>`); } });
+  S.cy.on("tap", "edge", ev => selectTopoEdge(ev.target));
+  S.cy.on("tap", ev => { if (ev.target === S.cy) clearCableFocus(); });
+  S.cy.on("mouseover", "edge", ev => { ev.target.addClass("lbl"); if (!S.cable) { S.cy.elements().removeClass("preview"); ev.target.addClass("preview"); ev.target.source().addClass("preview"); ev.target.target().addClass("preview"); } });
+  S.cy.on("mouseout", "edge", ev => { if (!$("#topoLabels").checked && !(S.cable && S.cable.id === ev.target.id())) ev.target.removeClass("lbl"); if (!S.cable) { ev.target.removeClass("preview"); ev.target.source().removeClass("preview"); ev.target.target().removeClass("preview"); } });
+  S.cy.on("zoom pan", topoZoomLbl);
   if ($("#topoLabels").checked) S.cy.edges().addClass("lbl");
-  S.cy.fit(undefined, 20);
+  S.cy.fit(undefined, 28);
+  topoZoomLbl();
+}
+function selectTopoEdge(edge) {
+  if (!S.cy) return;
+  S.cy.elements().removeClass("dim hot lit preview");
+  const d = edge.data();
+  const facts = factsFromEdge(d, S.topo.nodes);
+  S.cable = {id: edge.id(), view: "topo", facts: facts};
+  S.cy.elements().addClass("dim");
+  edge.removeClass("dim").addClass("hot lbl");
+  edge.source().removeClass("dim").addClass("lit");
+  edge.target().removeClass("dim").addClass("lit");
+  topoFlow(true);
+  const details = d.vmid ? () => portDetails(d.vmid, d.idx) : () => panel(`<h2>Host link</h2><p>${esc(d.label)}</p><p class="cite">Host veth/bond (01-host-network.sh). Not a guest NIC: change it with failover-test.sh scenarios (isl_down, swa_down).</p>`);
+  showCableInfo(facts, details);
+}
+function topoFlow(on) {
+  if (S.flowRAF) cancelAnimationFrame(S.flowRAF);
+  S.flowRAF = 0;
+  if (!on || REDUCE || !S.cy) return;
+  const step = () => {
+    if (!S.cy || !S.cable || S.cable.view !== "topo") return;
+    S.flowN = (S.flowN || 0) + 0.7;
+    S.cy.edges(".hot").style("line-dash-offset", -S.flowN);
+    S.flowRAF = requestAnimationFrame(step);
+  };
+  S.flowRAF = requestAnimationFrame(step);
 }
 $("#topoSetup").onchange = loadTopo;
 $("#topoLabels").onchange = e => S.cy && (e.target.checked ? S.cy.edges().addClass("lbl") : S.cy.edges().removeClass("lbl"));
-$("#topoFit").onclick = () => S.cy && S.cy.fit(undefined, 20);
+$("#topoFit").onclick = () => { if (!S.cy) return; S.cy.fit(undefined, 28); topoZoomLbl(); };
+$("#topoIn").onclick = () => topoZoomBy(1.15);
+$("#topoOut").onclick = () => topoZoomBy(1 / 1.15);
+
+/* ---------------- cable focus + orthogonal routing ---------------- */
+function indexCables(rack) {
+  const nic = {};
+  if (!rack) return nic;
+  for (const s of rack.switches) for (const p of s.ports) {
+    if (p.occupant) nic[p.occupant.vmid + ":" + p.occupant.idx] = {sw: s, port: p, o: p.occupant};
+  }
+  return nic;
+}
+function fpPortOf(vmid, idx) {
+  const fp = FACEPLATES[vmid];
+  if (!fp) return null;
+  for (const row of fp.rows) for (const p of row) if (p.nic === idx) return p;
+  return null;
+}
+function factsFromEdge(d, nodes) {
+  const src = nodes.find(n => n.id === d.source), tgt = nodes.find(n => n.id === d.target);
+  const srcName = ((src && src.label) || d.source).split("\n")[0];
+  const tgtName = ((tgt && tgt.label) || d.target).split("\n")[0];
+  if (!d.vmid && d.vmid !== 0) return {id: d.id, aDev: srcName, aPort: "link", bDev: tgtName, bPort: "link", speed: "host link", vlan: d.label || "", state: d.state || "up", cable: d.id || ""};
+  const hit = (S.cableIdx || {})[d.vmid + ":" + d.idx];
+  const fp = fpPortOf(d.vmid, d.idx);
+  const o = hit && hit.o;
+  const vlan = o ? (o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged") : (d.label || "");
+  const speed = (hit && hit.port && hit.port.speed) || (fp && fp.speed) || "";
+  return {id: d.id, aDev: o ? o.name : srcName, aPort: fp ? fp.port : (o ? (o.ifname || o.key) : "—"), bDev: hit ? hit.sw.label : tgtName, bPort: hit ? hit.port.name : "—", speed: speed, vlan: vlan, state: d.state || "up", cable: (o && o.cable) || ""};
+}
+function showCableInfo(f, details) {
+  S.cableDetails = details || null;
+  const st = f.state === "down" ? "bad" : f.state === "off" ? "" : "ok";
+  const el = $("#cableInfo");
+  if (!el) return;
+  el.innerHTML = '<div class="ci-kicker">CABLE ' + esc(f.cable || "LINK") + '</div><div class="ci-route"><span class="ci-end"><b>' + esc(f.aDev) + "</b><i>" + esc(f.aPort) + '</i></span><span class="ci-arrow">→</span><span class="ci-end"><b>' + esc(f.bDev) + "</b><i>" + esc(f.bPort) + '</i></span></div><div class="ci-meta"><span>' + esc(f.speed || "speed n/a") + "</span><span>" + esc(f.vlan || "—") + '</span><span class="tag ' + st + '">' + esc(f.state || "?") + "</span></div>" +
+    (details ? '<button class="small" id="ciDet" type="button">Details</button> ' : "") + '<button class="small ghost" id="ciClear" type="button">Clear</button>';
+  el.classList.remove("hidden");
+  const det = $("#ciDet"); if (det) det.onclick = ev => { ev.stopPropagation(); details(); };
+  $("#ciClear").onclick = ev => { ev.stopPropagation(); clearCableFocus(); };
+}
+function clearCableFocus() {
+  S.cable = null; S.cableDetails = null; S.preview = null;
+  topoFlow(false);
+  if (S.cy) S.cy.elements().removeClass("dim hot lit preview");
+  const svg = $("#rack");
+  if (svg) {
+    svg.classList.remove("focusing");
+    svg.querySelectorAll(".cable-flow").forEach(el => el.remove());
+    svg.querySelectorAll(".hot,.preview,.dev-hot,.port-hot,.dev-preview,.port-preview").forEach(el => el.classList.remove("hot", "preview", "dev-hot", "port-hot", "dev-preview", "port-preview"));
+  }
+  const info = $("#cableInfo"); if (info) info.classList.add("hidden");
+}
+function cssAttr(v) { return String(v == null ? "" : v).replace(/\\/g, "\\\\").replace(/"/g, '\\"'); }
+function markEnds(path, portCls, devCls) {
+  const svg = $("#rack"); if (!svg || !path) return;
+  const vmid = path.getAttribute("data-vmid"), idx = path.getAttribute("data-idx");
+  const br = path.getAttribute("data-bridge"), port = path.getAttribute("data-port");
+  const br2 = path.getAttribute("data-bridge2"), port2 = path.getAttribute("data-port2");
+  const add = (sel, cls) => { try { svg.querySelectorAll(sel).forEach(el => el.classList.add(cls)); } catch (e) {} };
+  if (vmid) add('g.faceplate[data-vmid="' + cssAttr(vmid) + '"], g.devbox[data-vmid="' + cssAttr(vmid) + '"]', devCls);
+  if (vmid && idx !== null && idx !== "") add('g.port[data-vmid="' + cssAttr(vmid) + '"][data-nic="' + cssAttr(idx) + '"]', portCls);
+  if (br) add('g.swbox[data-bridge="' + cssAttr(br) + '"]', devCls);
+  if (br && port) add('g.port[data-bridge="' + cssAttr(br) + '"][data-port="' + cssAttr(port) + '"]', portCls);
+  if (br2) add('g.swbox[data-bridge="' + cssAttr(br2) + '"]', devCls);
+  if (br2 && port2) add('g.port[data-bridge="' + cssAttr(br2) + '"][data-port="' + cssAttr(port2) + '"]', portCls);
+}
+function applyRackFocus() {
+  const svg = $("#rack"); if (!svg) return;
+  svg.querySelectorAll(".cable-flow").forEach(el => el.remove());
+  svg.querySelectorAll(".hot,.dev-hot,.port-hot").forEach(el => el.classList.remove("hot", "dev-hot", "port-hot"));
+  svg.classList.remove("focusing");
+  if (!S.cable || S.cable.view !== "rack") return;
+  let path = null;
+  svg.querySelectorAll(".cable").forEach(el => { if (el.getAttribute("data-cid") === S.cable.id) path = el; });
+  if (!path) return;
+  svg.classList.add("focusing");
+  path.classList.add("hot");
+  const ov = svg.querySelector(".cableoverlay") || sv("g", {class: "cableoverlay"}, svg);
+  svg.appendChild(ov);
+  if (!REDUCE) {
+    const flow = path.cloneNode(false);
+    flow.setAttribute("class", "cable-flow");
+    flow.removeAttribute("stroke-dasharray");
+    flow.setAttribute("stroke", "#f4feff");
+    flow.style.pointerEvents = "none";
+    ov.appendChild(flow);
+  }
+  markEnds(path, "port-hot", "dev-hot");
+  const shown = svg.querySelector(".cable-flow") || path;
+  requestAnimationFrame(() => scrollPathIntoView(shown));
+}
+function scrollPathIntoView(path) {
+  const wrap = $("#rackWrap"); if (!wrap || !path || !path.getBoundingClientRect) return;
+  const pr = path.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+  if (!pr.width && !pr.height) return;
+  const cx = pr.left + pr.width / 2, cy = pr.top + Math.min(pr.height / 2, 120);
+  if (cx < wr.left + 30 || cx > wr.right - 30 || cy < wr.top + 30 || cy > wr.bottom - 70) {
+    wrap.scrollLeft += cx - (wr.left + wr.width / 2);
+    wrap.scrollTop += cy - (wr.top + wr.height / 2);
+  }
+}
+function previewRack(cid) {
+  if (S.cable || S.preview === cid) return;
+  clearRackPreview();
+  S.preview = cid;
+  const svg = $("#rack"); if (!svg) return;
+  let path = null;
+  svg.querySelectorAll(".cable").forEach(el => { if (el.getAttribute("data-cid") === cid) path = el; });
+  if (!path) return;
+  path.classList.add("preview");
+  markEnds(path, "port-preview", "dev-preview");
+}
+function clearRackPreview() {
+  S.preview = null;
+  const svg = $("#rack"); if (!svg) return;
+  svg.querySelectorAll(".preview,.port-preview,.dev-preview").forEach(el => el.classList.remove("preview", "port-preview", "dev-preview"));
+}
+function ensureGlow(svg) {
+  if (svg.querySelector("#nbglow")) return;
+  const defs = sv("defs", {}, svg);
+  const f = sv("filter", {id: "nbglow", x: "-50%", y: "-50%", width: "200%", height: "200%"}, defs);
+  sv("feGaussianBlur", {in: "SourceGraphic", stdDeviation: "2.4", result: "b"}, f);
+  const m = sv("feMerge", {}, f);
+  sv("feMergeNode", {in: "b"}, m);
+  sv("feMergeNode", {in: "SourceGraphic"}, m);
+  svg.insertBefore(defs, svg.firstChild);
+}
+function ortho(pts, rad) {
+  const p = [];
+  for (const q of pts) {
+    if (!p.length || Math.abs(q[0] - p[p.length - 1][0]) > 0.6 || Math.abs(q[1] - p[p.length - 1][1]) > 0.6) p.push(q);
+  }
+  if (p.length < 2) return "";
+  const c = [p[0]];
+  for (let i = 1; i < p.length - 1; i++) {
+    const a = c[c.length - 1], b = p[i], d = p[i + 1];
+    const col = (Math.abs(a[0] - b[0]) < 0.6 && Math.abs(b[0] - d[0]) < 0.6) || (Math.abs(a[1] - b[1]) < 0.6 && Math.abs(b[1] - d[1]) < 0.6);
+    if (!col) c.push(b);
+  }
+  c.push(p[p.length - 1]);
+  const n = x => Math.round(x * 10) / 10;
+  if (c.length === 2) return "M" + n(c[0][0]) + "," + n(c[0][1]) + " L" + n(c[1][0]) + "," + n(c[1][1]);
+  let d = "M" + n(c[0][0]) + "," + n(c[0][1]);
+  for (let i = 1; i < c.length - 1; i++) {
+    const x0 = c[i - 1][0], y0 = c[i - 1][1], x1 = c[i][0], y1 = c[i][1], x2 = c[i + 1][0], y2 = c[i + 1][1];
+    const v1x = x1 - x0, v1y = y1 - y0, v2x = x2 - x1, v2y = y2 - y1;
+    const l1 = Math.hypot(v1x, v1y) || 1, l2 = Math.hypot(v2x, v2y) || 1;
+    const rr = Math.min(rad, l1 / 2.3, l2 / 2.3);
+    if (rr < 1.2) { d += " L" + n(x1) + "," + n(y1); continue; }
+    d += " L" + n(x1 - v1x / l1 * rr) + "," + n(y1 - v1y / l1 * rr) + " Q" + n(x1) + "," + n(y1) + " " + n(x1 + v2x / l2 * rr) + "," + n(y1 + v2y / l2 * rr);
+  }
+  d += " L" + n(c[c.length - 1][0]) + "," + n(c[c.length - 1][1]);
+  return d;
+}
+function segHits(x1, y1, x2, y2, b) {
+  const minx = Math.min(x1, x2), maxx = Math.max(x1, x2), miny = Math.min(y1, y2), maxy = Math.max(y1, y2);
+  return !(maxx < b.x || minx > b.x + b.w || maxy < b.y || miny > b.y + b.h);
+}
+function prepareCables(list) {
+  const groups = new Map();
+  for (const it of list) {
+    const aCx = it.aBox.x + it.aBox.w / 2, bCx = it.bBox.x + it.bBox.w / 2;
+    const aCy = it.aBox.y + it.aBox.h / 2, bCy = it.bBox.y + it.bBox.h / 2;
+    it.vertical = Math.abs(bCy - aCy) >= Math.abs(bCx - aCx) * 0.45;
+    const key = it.vertical
+      ? "v" + Math.round(Math.min(it.aBox.y + it.aBox.h, it.bBox.y + it.bBox.h) / 28) + ":" + Math.round(Math.max(it.aBox.y, it.bBox.y) / 28)
+      : "h" + Math.round(Math.min(it.aBox.x + it.aBox.w, it.bBox.x + it.bBox.w) / 28) + ":" + Math.round(Math.max(it.aBox.x, it.bBox.x) / 28);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(it);
+  }
+  for (const g of groups.values()) {
+    g.sort((p, q) => (p.a.x + p.b.x) - (q.a.x + q.b.x) || p.a.y - q.a.y);
+    const s = g[0];
+    let gap = 48;
+    if (s.vertical) gap = Math.max(18, Math.max(s.aBox.y, s.bBox.y) - Math.min(s.aBox.y + s.aBox.h, s.bBox.y + s.bBox.h));
+    else gap = Math.max(18, Math.max(s.aBox.x, s.bBox.x) - Math.min(s.aBox.x + s.aBox.w, s.bBox.x + s.bBox.w));
+    const pitch = Math.min(9, Math.max(3.2, (gap - 14) / Math.max(1, g.length)));
+    g.forEach((it, i) => { it.lane = i - (g.length - 1) / 2; it.pitch = pitch; });
+  }
+}
+function lineHits(x1, y1, x2, y2, boxes) {
+  return boxes.some(b => segHits(x1, y1, x2, y2, b));
+}
+function clearX(y1, y2, prefer, boxes, bounds) {
+  const miny = Math.min(y1, y2), maxy = Math.max(y1, y2);
+  const hit = x => boxes.some(b => x >= b.x - 4 && x <= b.x + b.w + 4 && maxy >= b.y - 2 && miny <= b.y + b.h + 2);
+  const ok = x => x > bounds.minX + 4 && x < bounds.maxX - 4 && !hit(x);
+  if (ok(prefer)) return prefer;
+  for (let d = 7; d < 4000; d += 7) {
+    if (ok(prefer - d)) return prefer - d;
+    if (ok(prefer + d)) return prefer + d;
+  }
+  return Math.max(bounds.minX + 6, Math.min(bounds.maxX - 6, prefer));
+}
+function routeLink(a, b, aBox, bBox, lane, pitch, boxes, bounds) {
+  const off = Math.max(-26, Math.min(26, (lane || 0) * Math.min(pitch || 6, 7)));
+  const others = boxes.filter(bx => bx !== aBox && bx !== bBox);
+  const aCx = aBox.x + aBox.w / 2, aCy = aBox.y + aBox.h / 2, bCx = bBox.x + bBox.w / 2, bCy = bBox.y + bBox.h / 2;
+  const sideBySide = Math.abs(bCx - aCx) > Math.abs(bCy - aCy) * 1.15 && Math.abs(bCy - aCy) < Math.max(aBox.h, bBox.h);
+  let pts;
+  if (sideBySide) {
+    const left = aCx <= bCx ? aBox : bBox, right = aCx <= bCx ? bBox : aBox;
+    const gapL = left.x + left.w + 8, gapR = right.x - 8;
+    if (gapR - gapL > 14) {
+      let x = Math.min(gapR - 4, Math.max(gapL + 4, (gapL + gapR) / 2 + off));
+      if (lineHits(x, Math.min(a.y, b.y), x, Math.max(a.y, b.y), others)) x = clearX(a.y, b.y, x, others, bounds);
+      pts = [[a.x, a.y], [x, a.y], [x, b.y], [b.x, b.y]];
+    } else {
+      const y = Math.max(aBox.y + aBox.h, bBox.y + bBox.h) + 14 + off * 0.4;
+      pts = [[a.x, a.y], [a.x, y], [b.x, y], [b.x, b.y]];
+    }
+  } else {
+    const aAbove = aCy <= bCy;
+    let yA = aAbove ? aBox.y + aBox.h + 12 : aBox.y - 12;
+    let yB = aAbove ? bBox.y - 12 : bBox.y + bBox.h + 12;
+    yA += aAbove ? Math.max(0, off) : Math.min(0, off);
+    yB += aAbove ? Math.min(0, off) : Math.max(0, off);
+    // boxes are close enough to share one channel
+    if ((aAbove && yA >= yB - 8) || (!aAbove && yB >= yA - 8)) {
+      const top = Math.min(aBox.y + aBox.h, bBox.y + bBox.h), bot = Math.max(aBox.y, bBox.y);
+      const mid = top + Math.max(8, (bot - top) / 2) + off * 0.35;
+      yA = yB = Math.min(bot - 4, Math.max(top + 4, mid));
+    }
+    if (yA === yB) pts = [[a.x, a.y], [a.x, yA], [b.x, yA], [b.x, b.y]];
+    else {
+      let x = clearX(yA, yB, (a.x + b.x) / 2 + off, others, bounds);
+      const shifted = x + off * 0.25;
+      if (!lineHits(shifted, yA, shifted, yB, others)) x = shifted;
+      pts = [[a.x, a.y], [a.x, yA], [x, yA], [x, yB], [b.x, yB], [b.x, b.y]];
+    }
+  }
+  return ortho(pts, 8);
+}
+function occFacts(o, s, p) {
+  const fp = fpPortOf(o.vmid, o.idx), st = stateOf(o);
+  return {id: o.vmid + ":" + o.idx, aDev: o.name, aPort: fp ? fp.port : (o.ifname || o.key), bDev: s.label, bPort: p.name,
+    speed: (p.speed && p.media !== "virtual" ? p.speed : "") || (fp && fp.speed) || "",
+    vlan: o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged", state: st, cable: o.cable || ""};
+}
+function tagNics(nicPos, g, box) {
+  for (const n of g.nics) { const p = nicPos[g.vmid + ":" + n.idx]; if (p) p.box = box; }
+}
+function paintCable(parent, d, cid, attrs, tip, onClick) {
+  const hit = sv("path", {d: d, class: "cable-hit", fill: "none", stroke: "transparent", "stroke-width": 12, "data-cid": cid}, parent);
+  const path = sv("path", Object.assign({d: d, fill: "none", class: "cable", "data-cid": cid}, attrs), parent);
+  const wire = el => {
+    el.addEventListener("mousemove", ev => { previewRack(cid); tipShow(ev, tip); });
+    el.addEventListener("mouseleave", ev => {
+      tipHide();
+      const rel = ev.relatedTarget;
+      if (rel && rel.getAttribute && rel.getAttribute("data-cid") === cid) return;
+      if (S.preview === cid) clearRackPreview();
+    });
+    el.addEventListener("click", ev => { ev.stopPropagation(); onClick(); });
+  };
+  wire(hit); wire(path);
+  return path;
+}
 
 /* ---------------- cables / rack view (SVG) ---------------- */
 const NS = "http://www.w3.org/2000/svg";
 function sv(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+function clipSvgText(el, full, maxW) {
+  el.textContent = full;
+  let w = full.length * 7.2;
+  try { w = el.getComputedTextLength(); } catch (e) {}
+  if (w > maxW && full.length > 4) {
+    const n = Math.max(4, Math.floor(full.length * maxW / w) - 1);
+    el.textContent = full.slice(0, n) + "…";
+    const tip = document.createElementNS(NS, "title"); tip.textContent = full; el.appendChild(tip);
+  }
+}
 async function loadRack() {
   [S.rack, FACEPLATES] = await Promise.all([api("rack"), api("faceplates")]);
   const f = $("#rackFilter"), cur = f.value;
@@ -166,15 +543,40 @@ async function loadRack() {
 }
 $("#rackFilter").onchange = drawRack; $("#rackSetup").onchange = drawRack;
 $("#editMode").onchange = e => { S.edit = e.target.checked; $("#editHint").classList.toggle("hidden", !S.edit); drawRack(); };
-$("#zoomIn").onclick = () => { S.zoom = Math.min(2, S.zoom + .15); drawRack(); };
-$("#zoomOut").onclick = () => { S.zoom = Math.max($("#rackFilter").value === "equip" ? .2 : .4, S.zoom - .15); drawRack(); };
+function applyRackZoom() {
+  const svg = $("#rack"); if (!svg || !svg.viewBox || !svg.viewBox.baseVal.width) return;
+  const vb = svg.viewBox.baseVal;
+  svg.setAttribute("width", vb.width * S.zoom); svg.setAttribute("height", vb.height * S.zoom);
+  const lab = $("#zoomLbl"); if (lab) lab.textContent = Math.round(S.zoom * 100) + "%";
+}
+function rackFit() {
+  const svg = $("#rack"), wrap = $("#rackWrap");
+  if (!svg || !wrap || !svg.viewBox.baseVal.width) return;
+  const vb = svg.viewBox.baseVal, aw = Math.max(40, wrap.clientWidth - 16), ah = Math.max(40, wrap.clientHeight - 16);
+  const both = Math.min(aw / vb.width, ah / vb.height), fitW = aw / vb.width;
+  S.zoom = Math.max(0.15, Math.min(1.5, both >= 0.42 ? both : fitW));
+  applyRackZoom(); wrap.scrollTo(0, 0);
+}
+function rackFinish(svg, W, H) {
+  ensureGlow(svg);
+  const bg = sv("rect", {class: "rackbg", x: -20, y: -20, width: W + 40, height: H + 60, fill: "transparent"});
+  svg.insertBefore(bg, svg.firstChild);
+  bg.addEventListener("click", () => clearCableFocus());
+  svg.setAttribute("viewBox", "0 0 " + W + " " + H);
+  applyRackZoom();
+  if (S.cable && S.cable.view === "rack") { applyRackFocus(); if (S.cable.facts) showCableInfo(S.cable.facts, S.cable.details); }
+}
+$("#zoomIn").onclick = () => { S.zoom = Math.min(2.4, S.zoom * 1.12); applyRackZoom(); };
+$("#zoomOut").onclick = () => { S.zoom = Math.max(0.15, S.zoom / 1.12); applyRackZoom(); };
+$("#rackFit").onclick = () => rackFit();
 function stateOf(o) { return o.link_down ? "down" : (o.status !== "running" ? "off" : "up"); }
-const COL = {up: "#1d9a55", down: "#d23b3b", off: "#9aa5b5"};
+const COL = {up: "#1ee08a", down: "#ff5d6c", off: "#8b9bb0"};
 function drawRack() {
   const R = S.rack; if (!R) return;
   const svg = $("#rack"); svg.innerHTML = "";
   const filt = $("#rackFilter").value, setup = $("#rackSetup").checked;
-  if (filt === "equip") { if (S.zoomFor !== "equip") { S.zoomFor = "equip"; eqFitZoom(R, setup); } return drawAllEquipment(R, svg, setup); }
+  const first = S.zoomFor !== filt;
+  if (filt === "equip") { S.zoomFor = "equip"; drawAllEquipment(R, svg, setup); if (first) rackFit(); return; }
   S.zoomFor = filt;
   let sws = R.switches.filter(s => setup || s.bridge !== "labjump");
   if (filt === "core") sws = sws.filter(s => ["labswa", "labswb", "labsvc"].includes(s.bridge));
@@ -183,13 +585,17 @@ function drawRack() {
   const PW = 30, PH = 24, CX = 330, PER = 14;
   const portPos = {}; let y = 20;
   const swBox = {};
+  const boxes = [];
   const swLayer = sv("g", {class: "swlayer"}, svg);   // shifted right below when the left column (wide faceplates) needs room
   for (const s of sws) {
     const rows = Math.ceil(s.ports.length / PER), w = Math.min(PER, s.ports.length) * PW + 20, h = 34 + rows * (PH + 18);
     const x0 = CX + (PER * PW + 20 - w) / 2;
-    const g = sv("g", {}, swLayer);
-    sv("rect", {x: x0, y, width: w, height: h, rx: 8, fill: "#26364d"}, g);
-    const t = sv("text", {x: x0 + 10, y: y + 17, fill: "#fff", "font-size": 12.5, "font-weight": 700}, g); t.textContent = s.label + " · " + s.model;
+    const box = {x: x0, y: y, w: w, h: h};
+    boxes.push(box);
+    const g = sv("g", {class: "swbox", "data-bridge": s.bridge}, swLayer);
+    sv("rect", {x: x0, y, width: w, height: h, rx: 8, fill: "#12263a", stroke: "#3df0ff", "stroke-width": 1.2}, g);
+    const t = sv("text", {x: x0 + 10, y: y + 17, fill: "#e7fbff", "font-size": 12, "font-weight": 700}, g);
+    clipSvgText(t, s.label + " · " + s.model, w - 18);
     s.ports.forEach((p, i) => {
       const r = Math.floor(i / PER), c = i % PER, px = x0 + 10 + c * PW, py = y + 26 + r * (PH + 18);
       const o = p.occupant, st = o ? stateOf(o) : null;
@@ -199,13 +605,13 @@ function drawRack() {
       const lt = sv("text", {x: px + (PW - 6) / 2, y: py + PH + 4, "text-anchor": "middle", fill: "#c9d4e5", "font-size": 8.5}, pg); lt.textContent = p.name;
       mediaTag(pg, p.media, px + (PW - 6) / 2, py + PH + 12);
       if (p.mode === "access" || p.mode === "trunk") { const vt = sv("text", {x: px + (PW - 6) / 2, y: py + 12, "text-anchor": "middle", fill: o ? "#123" : "#7f93b3", "font-size": 7.5}, pg); vt.textContent = p.mode === "access" ? p.vlan : "T"; }
-      portPos[s.bridge + "/" + p.name] = {x: px + (PW - 6) / 2, y: py + (PH - 6) / 2, s, p};
+      portPos[s.bridge + "/" + p.name] = {x: px + (PW - 6) / 2, y: py + (PH - 6) / 2, s, p, box: box};
       pg.addEventListener("mousemove", ev => tipShow(ev, portTip(s, p)));
       pg.addEventListener("mouseleave", tipHide);
       pg.addEventListener("click", () => { if (o) portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p)); else panel(`<h2>${esc(s.label)} ${esc(p.name)}</h2>${p.speed && p.media !== "virtual" ? "<p>Connector: <b>" + esc(p.speed) + "</b></p>" : ""}<p>Mode: <b>${esc(p.mode)}</b> ${esc(p.vlan || "")} ${p.cable ? "· cable " + esc(p.cable) : ""}</p><p>${esc(p.host || "Free port")}</p><p><button class="ghost" onclick="simFor('${s.bridge}','${esc(p.name)}')">Plug in a device here (simulate)</button></p>`); });
     });
-    swBox[s.bridge] = {x0, y, w, h};
-    y += h + 26;
+    swBox[s.bridge] = {x0, y, w, h, box: box};
+    y += h + 48;
   }
   // guests attached to the shown switches
   const att = R.guests.filter(g => g.nics.some(n => swSet.has(n.bridge)));
@@ -215,9 +621,15 @@ function drawRack() {
   const GW = 230;
   const colWidth = list => Math.max(GW, ...list.filter(fpOf).map(g => fpSize(g).w));
   const sideW = {L: colWidth(left), R: colWidth(right)};
-  const dx = Math.max(0, 20 + sideW.L + 60 - CX);
-  if (dx) { swLayer.setAttribute("transform", "translate(" + dx + ",0)"); for (const k in portPos) portPos[k].x += dx; for (const k in swBox) swBox[k].x0 += dx; }
-  const LX = 20, RX = CX + dx + PER * PW + 20 + 80;
+  const dx = Math.max(0, 20 + sideW.L + 120 - CX);
+  if (dx) {
+    swLayer.setAttribute("transform", "translate(" + dx + ",0)");
+    for (const k in portPos) portPos[k].x += dx;
+    const seen = new Set();
+    for (const k in portPos) { const b = portPos[k].box; if (b && !seen.has(b)) { b.x += dx; seen.add(b); } }
+    for (const k in swBox) swBox[k].x0 += dx;
+  }
+  const LX = 20, RX = CX + dx + PER * PW + 20 + 130;
   const nicPos = {};
   const place = (list, x, side) => {
     let gy = 20;
@@ -225,23 +637,26 @@ function drawRack() {
       const nics = g.nics.filter(n => setup || n.bridge !== "labjump");
       gy = Math.max(gy, centerY(g) - 10);
       if (fpOf(g)) {
-        const z = fpSize(g), colW = sideW[side];
-        drawFaceplate(svg, g, side === "L" ? x + colW - z.w : x, gy, nicPos);
-        gy += z.h + 14;
+        const z = fpSize(g), colW = sideW[side], fx = side === "L" ? x + colW - z.w : x;
+        drawFaceplate(svg, g, fx, gy, nicPos);
+        const box = {x: fx, y: gy, w: z.w, h: z.h}; boxes.push(box); tagNics(nicPos, g, box);
+        gy += z.h + 22;
         continue;
       }
       const h = 26 + nics.length * 20;
-      const gg = sv("g", {}, svg);
-      sv("rect", {x, y: gy, width: GW, height: h, rx: 7, fill: "#fff", stroke: g.status === "running" ? "#1d9a55" : "#d23b3b", "stroke-width": 2}, gg);
-      const t = sv("text", {x: x + 8, y: gy + 16, "font-size": 12, "font-weight": 700, fill: "#17202e"}, gg); t.textContent = g.name + " (" + g.vmid + ")";
+      const gg = sv("g", {class: "devbox", "data-vmid": g.vmid}, svg);
+      const box = {x: x, y: gy, w: GW, h: h}; boxes.push(box);
+      sv("rect", {x, y: gy, width: GW, height: h, rx: 7, fill: "#101a28", stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 1.6}, gg);
+      const t = sv("text", {x: x + 8, y: gy + 16, "font-size": 12, "font-weight": 700, fill: "#e7f6ff"}, gg);
+      clipSvgText(t, g.name + " (" + g.vmid + ")", GW - 16);
       gg.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
       nics.forEach((n, i) => {
         const ny = gy + 24 + i * 20, px = side === "L" ? x + GW - 16 : x + 4;
-        const ng = sv("g", {class: "port"}, gg);
+        const ng = sv("g", {class: "port", "data-vmid": g.vmid, "data-nic": n.idx}, gg);
         sv("rect", {x: px, y: ny, width: 12, height: 12, rx: 2, fill: n.link_down ? "#f9caca" : "#c9f0d8", stroke: n.mismatches.length ? "#e08a00" : "#6b7d99", "stroke-width": n.mismatches.length ? 2.5 : 1}, ng);
-        const lt = sv("text", {x: side === "L" ? px - 4 : px + 16, y: ny + 10, "text-anchor": side === "L" ? "end" : "start", "font-size": 10, fill: "#334"}, ng);
+        const lt = sv("text", {x: side === "L" ? px - 4 : px + 16, y: ny + 10, "text-anchor": side === "L" ? "end" : "start", "font-size": 10, fill: "#c5d7e6"}, ng);
         lt.textContent = n.key + " " + n.ifname + (n.cable ? " · " + n.cable : "");
-        nicPos[g.vmid + ":" + n.idx] = {x: side === "L" ? px + 12 : px, y: ny + 6, g, n};
+        nicPos[g.vmid + ":" + n.idx] = {x: side === "L" ? px + 12 : px, y: ny + 6, g, n, box: box};
         ng.addEventListener("click", () => portDetails(g.vmid, n.idx));
         ng.addEventListener("mousemove", ev => tipShow(ev, `${g.name} ${n.key} (${n.ifname})\n${n.bridge} · ${vlanTxt(n)}\nMAC ${n.mac}${n.cable ? "\ncable " + n.cable : ""}\nlink ${n.link_down ? "DOWN" : "up"}${n.mismatches.length ? "\nmismatch: " + n.mismatches.join(", ") : ""}`));
         ng.addEventListener("mouseleave", tipHide);
@@ -251,30 +666,46 @@ function drawRack() {
     return gy;
   };
   const hL = place(left, LX, "L"), hR = place(right, RX, "R");
-  // cables
-  const cg = sv("g", {}, svg);
+  const W = RX + sideW.R + 30, H = Math.max(y, hL, hR) + 56;
+  const bounds = {minX: 8, maxX: W - 8, maxY: H - 8};
+  const cables = sv("g", {class: "cables"}, svg);
+  svg.insertBefore(cables, svg.firstChild);
+  const ends = sv("g", {class: "cableends"}, svg);
+  const jobs = [];
   for (const s of sws) for (const p of s.ports) {
     const o = p.occupant; if (!o) continue;
-    const a = nicPos[o.vmid + ":" + o.idx], b = portPos[s.bridge + "/" + p.name]; if (!a || !b) continue;
-    const st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#e08a00" : COL[st];
-    const dx = (b.x - a.x) * .5;
-    const d = `M${a.x},${a.y} C${a.x + dx},${a.y} ${b.x - dx * .2},${b.y - 40} ${b.x},${b.y}`;
-    const path = sv("path", {d, fill: "none", stroke: col, "stroke-width": o.trunks ? 4 : 2.2, "stroke-dasharray": st === "down" ? "6 4" : "", class: "cable", opacity: .85}, cg);
-    const label = `${o.name} ${o.key} -> ${s.label} ${p.name}\n${o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged"}${o.cable ? " · " + o.cable : ""}\n${st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up"}`;
-    path.addEventListener("mousemove", ev => tipShow(ev, label)); path.addEventListener("mouseleave", tipHide);
-    path.addEventListener("click", () => S.edit ? cableMenu(o, s, p) : portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p)));
-    const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.5, fill: col, stroke: "#fff", "stroke-width": 1.5, style: S.edit ? "cursor:grab" : ""}, cg);
-    if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+    const a = nicPos[o.vmid + ":" + o.idx], b = portPos[s.bridge + "/" + p.name]; if (!a || !b || !a.box || !b.box) continue;
+    jobs.push({a: a, b: b, aBox: a.box, bBox: b.box, o: o, s: s, p: p});
   }
-  // host links (ISL, bond0)
   for (const hl of R.host_links) {
-    const a = portPos[hl.a[0] + "/" + hl.a[1]], b = portPos[hl.b[0] + "/" + hl.b[1]]; if (!a || !b) continue;
-    const off = {C17: 40, C18: 62, C24: 40, C25: 62}[hl.id] || 50, xr = CX + PER * PW + 20 + off - 30;
-    const pth = sv("path", {d: `M${a.x},${a.y} C${xr},${a.y} ${xr},${b.y} ${b.x},${b.y}`, fill: "none", stroke: "#3461c1", "stroke-width": 3, opacity: .7}, cg);
-    pth.addEventListener("mousemove", ev => tipShow(ev, hl.label + "\nhost link (01-host-network.sh); not editable here")); pth.addEventListener("mouseleave", tipHide);
+    const a = portPos[hl.a[0] + "/" + hl.a[1]], b = portPos[hl.b[0] + "/" + hl.b[1]]; if (!a || !b || !a.box || !b.box) continue;
+    jobs.push({a: a, b: b, aBox: a.box, bBox: b.box, hl: hl});
   }
-  const W = RX + sideW.R + 20, H = Math.max(y, hL, hR) + 20;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("width", W * S.zoom); svg.setAttribute("height", H * S.zoom);
+  prepareCables(jobs);
+  for (const job of jobs) {
+    const d = routeLink(job.a, job.b, job.aBox, job.bBox, job.lane, job.pitch, boxes, bounds);
+    if (job.hl) {
+      const hl = job.hl, a = job.a, b = job.b, cid = "host:" + hl.id;
+      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id};
+      paintCable(cables, d, cid, {stroke: "#59b7ff", "stroke-width": 2.6, opacity: .9, "data-bridge": a.s.bridge, "data-port": a.p.name, "data-bridge2": b.s.bridge, "data-port2": b.p.name}, hl.label + "\nhost link (01-host-network.sh); not editable here", () => {
+        S.cable = {id: cid, view: "rack", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
+      });
+    } else {
+      const o = job.o, s = job.s, p = job.p, b = job.b, st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#ffb020" : COL[st];
+      const cid = o.vmid + ":" + o.idx;
+      const facts = occFacts(o, s, p);
+      const tip = o.name + " " + o.key + " -> " + s.label + " " + p.name + "\n" + facts.vlan + (o.cable ? " · " + o.cable : "") + "\n" + (st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up");
+      paintCable(cables, d, cid, {stroke: col, "stroke-width": o.trunks ? 3.6 : 2.1, "stroke-dasharray": st === "down" ? "6 4" : "", opacity: .9, "data-vmid": o.vmid, "data-idx": o.idx, "data-bridge": s.bridge, "data-port": p.name}, tip, () => {
+        S.cable = {id: cid, view: "rack", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
+        applyRackFocus(); showCableInfo(facts, S.cable.details);
+        if (S.edit) cableMenu(o, s, p);
+      });
+      const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.2, fill: col, stroke: "#071018", "stroke-width": 1.2, style: S.edit ? "cursor:grab" : ""}, ends);
+      if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+    }
+  }
+  rackFinish(svg, W, H);
+  if (first) rackFit();
 }
 
 /* ---- "All equipment": tiered overview of every switch/bridge faceplate, every VM/CT and every cable ---- */
@@ -288,7 +719,7 @@ const EQ_TIERS = [
   {label: "6 · Distribution + home switches, OLT", rows: [[{k: "sw", id: "labpon"}, {k: "sw", id: "labolt"}, {k: "sw", id: "labhome"}, {k: "sw", id: "labcctv"}, {k: "sw", id: "lablan"}]]},
   {label: "7 · Subscribers, home clients, lab PC, admin", rows: [[{k: "guests", ids: [9033, 9032, 9740, 9742, 9744, 9745, 9746, 9750, 9799]}]]},
 ];
-const EQ = {PW: 28, PH: 22, PER: 14, GW: 200, GAP: 26, LEFT: 34};
+const EQ = {PW: 28, PH: 22, PER: 14, GW: 214, GAP: 52, LEFT: 86, CHAN: 76};
 function eqSwitchSize(s) {
   const per = Math.min(EQ.PER, Math.max(1, s.ports.length)), rows = Math.ceil(s.ports.length / per);
   return {w: per * EQ.PW + 16, h: 30 + rows * (EQ.PH + 14), per};
@@ -304,11 +735,11 @@ function eqFitZoom(R, setup) {
   let maxRowW = 0;
   for (const t of EQ_TIERS) for (const r of t.rows) {
     const ws = r.map(it => it.k === "sw" ? (swBy[it.id] ? eqSwitchSize(swBy[it.id]).w : 0) : it.k === "guest" ? (gBy[it.id] ? EQ.GW : 0)
-      : (() => { const n = it.ids.filter(i => gBy[i]).length, per = Math.min(3, n); return per * EQ.GW + (per - 1) * 14; })());
+      : (() => { const n = it.ids.filter(i => gBy[i]).length, per = Math.min(3, n); return per * EQ.GW + (per - 1) * 20; })());
     maxRowW = Math.max(maxRowW, ws.reduce((a, b) => a + b, 0) + (ws.length - 1) * EQ.GAP);
   }
   if (setup && swBy.labjump) maxRowW = Math.max(maxRowW, eqSwitchSize(swBy.labjump).w);
-  const W = EQ.LEFT + maxRowW + 40;
+  const W = EQ.LEFT + maxRowW + 90;
   S.zoom = Math.max(.2, Math.min(1, Math.floor(avail / W * 20) / 20));
 }
 function drawAllEquipment(R, svg, setup) {
@@ -333,76 +764,92 @@ function drawAllEquipment(R, svg, setup) {
     const gs = it.ids.map(i => gBy[i]).filter(Boolean); if (!gs.length) return null;
     const per = Math.min(3, gs.length), rows = Math.ceil(gs.length / per);
     const rh = []; for (let r = 0; r < rows; r++) rh.push(Math.max(...gs.slice(r * per, r * per + per).map(g => eqGuestSize(g, setup).h)));
-    return {w: per * EQ.GW + (per - 1) * 14, h: rh.reduce((a, b) => a + b, 0) + (rows - 1) * 14, per, rh};
+    return {w: per * EQ.GW + (per - 1) * 20, h: rh.reduce((a, b) => a + b, 0) + (rows - 1) * 20, per, rh};
   };
   // canvas width = widest tier row
   let maxRowW = 0;
   for (const t of tiers) for (const r of t.rows) { const ws = r.map(sizeOf).filter(Boolean); maxRowW = Math.max(maxRowW, ws.reduce((a, b) => a + b.w, 0) + (ws.length - 1) * EQ.GAP); }
-  const W = EQ.LEFT + maxRowW + 40;
-  let y = 14;
-  const cables = sv("g", {}, svg);       // cables under the boxes? keep on top for clicks: appended later -> move
+  const W = EQ.LEFT + maxRowW + 90;
+  let y = 16;
+  const boxes = [];
+  const cables = sv("g", {class: "cables"}, svg);       // under the chassis; the selected cable is copied on top
   for (const t of tiers) {
-    y += 26;   // room for cables that loop below the previous tier's boxes
-    const tl = sv("text", {x: EQ.LEFT, y: y + 12, "font-size": 13, "font-weight": 700, fill: "#5b6b84"}, svg); tl.textContent = t.label;
-    sv("line", {x1: EQ.LEFT, y1: y + 18, x2: W - 20, y2: y + 18, stroke: "#d6deea", "stroke-width": 1}, svg);
-    y += 28;
-    // group boxes (e.g. ISP modem CT + its modem LAN switch) span the rows of this tier
-    const tierTop = y;
+    y += 8;
+    const tl = sv("text", {class: "tierlab", x: EQ.LEFT, y: y + 14, "font-size": 12, "font-weight": 700, fill: "#7ee7ff"}, svg); tl.textContent = t.label;
+    sv("line", {class: "tierline", x1: EQ.LEFT, y1: y + 20, x2: W - 24, y2: y + 20, stroke: "rgba(61,240,255,.28)", "stroke-width": 1}, svg);
+    y += 30;
     for (const row of t.rows) {
       const items = row.filter(it => sizeOf(it));
       const sizes = items.map(sizeOf);
-      const rowW = sizes.reduce((a, b) => a + b.w, 0) + (sizes.length - 1) * EQ.GAP;
       let x = EQ.LEFT + 8;
       const rowH = Math.max(0, ...sizes.map(z => z.h));
       items.forEach((it, i) => {
         const z = sizes[i];
-        if (it.k === "sw") drawEqSwitch(svg, swBy[it.id], x, y, z, portPos);
-        else if (it.k === "guest") drawGuestOrFaceplate(svg, gBy[it.id], x, y, setup, nicPos);
+        if (it.k === "sw") drawEqSwitch(svg, swBy[it.id], x, y, z, portPos, boxes);
+        else if (it.k === "guest") drawGuestOrFaceplate(svg, gBy[it.id], x, y, setup, nicPos, boxes);
         else {
           const gs = it.ids.map(k => gBy[k]).filter(Boolean);
           gs.forEach((g, j) => {
             const c = j % z.per, r = Math.floor(j / z.per);
-            const gy = y + z.rh.slice(0, r).reduce((a, b) => a + b, 0) + r * 14;
-            drawGuestOrFaceplate(svg, g, x + c * (EQ.GW + 14), gy, setup, nicPos);
+            const gy = y + z.rh.slice(0, r).reduce((a, b) => a + b, 0) + r * 20;
+            drawGuestOrFaceplate(svg, g, x + c * (EQ.GW + 20), gy, setup, nicPos, boxes);
           });
         }
         x += z.w + EQ.GAP;
       });
-      y += rowH + 22;
+      y += rowH + EQ.CHAN;
     }
-    y += 10;
+    y += 12;
   }
+  const H = y + 28;
+  const bounds = {minX: 10, maxX: W - 10, maxY: H - 10};
+  const ends = sv("g", {class: "cableends"}, svg);
+  const jobs = [];
   // cables: switch port occupant -> guest NIC
   for (const s of R.switches) {
     if (!setup && s.bridge === "labjump") continue;
     for (const p of s.ports) {
       const o = p.occupant; if (!o) continue;
-      const a = nicPos[o.vmid + ":" + o.idx], b = portPos[s.bridge + "/" + p.name]; if (!a || !b) continue;
-      const st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#e08a00" : COL[st];
-      const dy = b.y - a.y, k = Math.max(30, Math.abs(dy) * .45) * (dy >= 0 ? 1 : -1);
-      const d = Math.abs(dy) < 12 ? "M" + a.x + "," + a.y + " C" + a.x + "," + (a.y + 60) + " " + b.x + "," + (b.y + 60) + " " + b.x + "," + b.y
-                                  : "M" + a.x + "," + a.y + " C" + a.x + "," + (a.y + k) + " " + b.x + "," + (b.y - k) + " " + b.x + "," + b.y;
-      const path = sv("path", {d, fill: "none", stroke: col, "stroke-width": o.trunks ? 3.6 : 2, "stroke-dasharray": st === "down" ? "6 4" : "", class: "cable", opacity: .8}, cables);
-      const label = o.name + " " + o.key + " -> " + s.label + " " + p.name + "\n" + (o.trunks ? "trunk " + o.trunks : o.tag ? "VLAN " + o.tag : "untagged") + (o.cable ? " · " + o.cable : "") + "\n" + (st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up");
-      path.addEventListener("mousemove", ev => tipShow(ev, label)); path.addEventListener("mouseleave", tipHide);
-      path.addEventListener("click", () => S.edit ? cableMenu(o, s, p) : portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p)));
-      const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.5, fill: col, stroke: "#fff", "stroke-width": 1.5, style: S.edit ? "cursor:grab" : ""}, cables);
-      if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+      const a = nicPos[o.vmid + ":" + o.idx], b = portPos[s.bridge + "/" + p.name]; if (!a || !b || !a.box || !b.box) continue;
+      jobs.push({a: a, b: b, aBox: a.box, bBox: b.box, o: o, s: s, p: p});
     }
   }
   for (const hl of R.host_links) {
-    const a = portPos[hl.a[0] + "/" + hl.a[1]], b = portPos[hl.b[0] + "/" + hl.b[1]]; if (!a || !b) continue;
-    const xr = Math.max(a.x, b.x) + 70;
-    const pth = sv("path", {d: "M" + a.x + "," + a.y + " C" + xr + "," + a.y + " " + xr + "," + b.y + " " + b.x + "," + b.y, fill: "none", stroke: "#3461c1", "stroke-width": 3, opacity: .7}, cables);
-    pth.addEventListener("mousemove", ev => tipShow(ev, hl.label + "\nhost link (01-host-network.sh); not editable here")); pth.addEventListener("mouseleave", tipHide);
+    const a = portPos[hl.a[0] + "/" + hl.a[1]], b = portPos[hl.b[0] + "/" + hl.b[1]]; if (!a || !b || !a.box || !b.box) continue;
+    jobs.push({a: a, b: b, aBox: a.box, bBox: b.box, hl: hl});
   }
-  const H = y + 10;
-  svg.setAttribute("viewBox", "0 0 " + W + " " + H); svg.setAttribute("width", W * S.zoom); svg.setAttribute("height", H * S.zoom);
+  prepareCables(jobs);
+  for (const job of jobs) {
+    const d = routeLink(job.a, job.b, job.aBox, job.bBox, job.lane, job.pitch, boxes, bounds);
+    if (job.hl) {
+      const hl = job.hl, a = job.a, b = job.b, cid = "host:" + hl.id;
+      const facts = {id: cid, aDev: a.s.label, aPort: a.p.name, bDev: b.s.label, bPort: b.p.name, speed: a.p.speed || "host link", vlan: hl.label, state: "up", cable: hl.id};
+      paintCable(cables, d, cid, {stroke: "#59b7ff", "stroke-width": 2.6, opacity: .85, "data-bridge": a.s.bridge, "data-port": a.p.name, "data-bridge2": b.s.bridge, "data-port2": b.p.name}, hl.label + "\nhost link (01-host-network.sh); not editable here", () => {
+        S.cable = {id: cid, view: "rack", facts: facts}; applyRackFocus(); showCableInfo(facts, null);
+      });
+    } else {
+      const o = job.o, s = job.s, p = job.p, b = job.b, st = stateOf(o), col = o.mismatches && o.mismatches.length ? "#ffb020" : COL[st];
+      const cid = o.vmid + ":" + o.idx;
+      const facts = occFacts(o, s, p);
+      const label = o.name + " " + o.key + " -> " + s.label + " " + p.name + "\n" + facts.vlan + (o.cable ? " · " + o.cable : "") + "\n" + (st === "down" ? "UNPLUGGED (link_down=1)" : st === "off" ? "guest is off" : "link up");
+      paintCable(cables, d, cid, {stroke: col, "stroke-width": o.trunks ? 3.4 : 2, "stroke-dasharray": st === "down" ? "6 4" : "", opacity: .88, "data-vmid": o.vmid, "data-idx": o.idx, "data-bridge": s.bridge, "data-port": p.name}, label, () => {
+        S.cable = {id: cid, view: "rack", facts: facts, details: () => portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p))};
+        applyRackFocus(); showCableInfo(facts, S.cable.details);
+        if (S.edit) cableMenu(o, s, p);
+      });
+      const end = sv("circle", {cx: b.x, cy: b.y, r: S.edit ? 7 : 3.2, fill: col, stroke: "#071018", "stroke-width": 1.2, style: S.edit ? "cursor:grab" : ""}, ends);
+      if (S.edit) end.addEventListener("pointerdown", ev => startDrag(ev, o, s, p, b, svg));
+    }
+  }
+  rackFinish(svg, W, H);
 }
-function drawEqSwitch(svg, s, x, y, z, portPos) {
-  const g = sv("g", {}, svg);
-  sv("rect", {x, y, width: z.w, height: z.h, rx: 8, fill: "#26364d"}, g);
-  const t = sv("text", {x: x + 8, y: y + 17, fill: "#fff", "font-size": 12, "font-weight": 700}, g); t.textContent = s.label + " · " + s.model;
+function drawEqSwitch(svg, s, x, y, z, portPos, boxes) {
+  const box = {x: x, y: y, w: z.w, h: z.h};
+  if (boxes) boxes.push(box);
+  const g = sv("g", {class: "swbox", "data-bridge": s.bridge}, svg);
+  sv("rect", {x, y, width: z.w, height: z.h, rx: 8, fill: "#12263a", stroke: "#3df0ff", "stroke-width": 1.2}, g);
+  const t = sv("text", {x: x + 8, y: y + 17, fill: "#e7fbff", "font-size": 11.5, "font-weight": 700}, g);
+  clipSvgText(t, s.label + " · " + s.model, z.w - 16);
   s.ports.forEach((p, i) => {
     const r = Math.floor(i / z.per), c = i % z.per, px = x + 8 + c * EQ.PW, py = y + 24 + r * (EQ.PH + 14);
     const o = p.occupant, st = o ? stateOf(o) : null;
@@ -412,34 +859,40 @@ function drawEqSwitch(svg, s, x, y, z, portPos) {
     const lt = sv("text", {x: px + (EQ.PW - 6) / 2, y: py + EQ.PH + 3, "text-anchor": "middle", fill: "#c9d4e5", "font-size": 8}, pg); lt.textContent = p.name;
     mediaTag(pg, p.media, px + (EQ.PW - 6) / 2, py + EQ.PH + 11);
     if (p.mode === "access" || p.mode === "trunk") { const vt = sv("text", {x: px + (EQ.PW - 6) / 2, y: py + 11, "text-anchor": "middle", fill: o ? "#123" : "#7f93b3", "font-size": 7}, pg); vt.textContent = p.mode === "access" ? p.vlan : "T"; }
-    portPos[s.bridge + "/" + p.name] = {x: px + (EQ.PW - 6) / 2, y: py + (EQ.PH - 6) / 2, s, p};
+    portPos[s.bridge + "/" + p.name] = {x: px + (EQ.PW - 6) / 2, y: py + (EQ.PH - 6) / 2, s, p, box: box};
     pg.addEventListener("mousemove", ev => tipShow(ev, portTip(s, p)));
     pg.addEventListener("mouseleave", tipHide);
     pg.addEventListener("click", () => { if (o) portDetails(o.vmid, o.idx, null, Object.assign({label: s.label}, p)); else panel("<h2>" + esc(s.label) + " " + esc(p.name) + "</h2>" + (p.speed && p.media !== "virtual" ? "<p>Connector: <b>" + esc(p.speed) + "</b></p>" : "") + "<p>Mode: <b>" + esc(p.mode) + "</b> " + esc(p.vlan || "") + (p.cable ? "· cable " + esc(p.cable) : "") + "</p><p>" + esc(p.host || "Free port") + "</p><p><button class=\"ghost\" onclick=\"simFor('" + s.bridge + "','" + esc(p.name) + "')\">Plug in a device here (simulate)</button></p>"); });
   });
 }
-function drawGuestOrFaceplate(svg, g, x, y, setup, nicPos) {
-  if (fpOf(g)) return drawFaceplate(svg, g, x, y, nicPos);
-  return drawEqGuest(svg, g, x, y, setup, nicPos);
+function drawGuestOrFaceplate(svg, g, x, y, setup, nicPos, boxes) {
+  // if (fpOf(g)) return drawFaceplate(svg, g, x, y, nicPos);
+  const drawn = fpOf(g) ? drawFaceplate(svg, g, x, y, nicPos) : drawEqGuest(svg, g, x, y, setup, nicPos);
+  const box = {x: x, y: y, w: fpOf(g) ? drawn.w : EQ.GW, h: fpOf(g) ? drawn.h : drawn};
+  if (boxes) boxes.push(box);
+  tagNics(nicPos, g, box);
+  return drawn;
 }
 function drawEqGuest(svg, g, x, y, setup, nicPos) {
   const nics = g.nics.filter(n => setup || n.bridge !== "labjump");
   const h = 24 + nics.length * 17;
-  const gg = sv("g", {}, svg);
-  sv("rect", {x, y, width: EQ.GW, height: h, rx: 7, fill: "#fff", stroke: g.status === "running" ? "#1d9a55" : "#d23b3b", "stroke-width": 2}, gg);
-  const t = sv("text", {x: x + 8, y: y + 16, "font-size": 12, "font-weight": 700, fill: "#17202e"}, gg); t.textContent = g.name + " (" + g.vmid + ")";
+  const gg = sv("g", {class: "devbox", "data-vmid": g.vmid}, svg);
+  sv("rect", {x, y, width: EQ.GW, height: h, rx: 7, fill: "#101a28", stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 1.6}, gg);
+  const t = sv("text", {x: x + 8, y: y + 16, "font-size": 12, "font-weight": 700, fill: "#e7f6ff"}, gg);
+  clipSvgText(t, g.name + " (" + g.vmid + ")", EQ.GW - 16);
   t.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
   nics.forEach((n, i) => {
     const ny = y + 22 + i * 17, px = x + 6;
-    const ng = sv("g", {class: "port"}, gg);
+    const ng = sv("g", {class: "port", "data-vmid": g.vmid, "data-nic": n.idx}, gg);
     sv("rect", {x: px, y: ny, width: 11, height: 11, rx: 2, fill: n.link_down ? "#f9caca" : "#c9f0d8", stroke: n.mismatches.length ? "#e08a00" : "#6b7d99", "stroke-width": n.mismatches.length ? 2.5 : 1}, ng);
-    const lt = sv("text", {x: px + 15, y: ny + 9.5, "font-size": 9.5, fill: "#334"}, ng);
+    const lt = sv("text", {x: px + 15, y: ny + 9.5, "font-size": 9.5, fill: "#c5d7e6"}, ng);
     lt.textContent = n.key + " " + n.ifname + " · " + n.bridge + (n.cable ? " · " + n.cable : "");
     nicPos[g.vmid + ":" + n.idx] = {x: px + 5.5, y: ny + 5.5, g, n};
     ng.addEventListener("click", () => portDetails(g.vmid, n.idx));
     ng.addEventListener("mousemove", ev => tipShow(ev, g.name + " " + n.key + " (" + n.ifname + ")\n" + n.bridge + " · " + vlanTxt(n) + "\nMAC " + n.mac + (n.cable ? "\ncable " + n.cable : "") + "\nlink " + (n.link_down ? "DOWN" : "up") + (n.mismatches.length ? "\nmismatch: " + n.mismatches.join(", ") : "")));
     ng.addEventListener("mouseleave", tipHide);
   });
+  return h;
 }
 
 /* ---- hardware faceplates for the routers / firewalls (Cables tab) ----
@@ -456,7 +909,7 @@ function fpSize(g) {
   const fp = fpOf(g), cols = Math.max(...fp.rows.map(r => r.length));
   const title = g.name + " (" + g.vmid + ") · " + fp.model;
   const ears = fp.ears ? FP.EAR * 2 + 8 : 0;
-  return {w: Math.max(cols * FP.PW + FP.PAD * 2, 230, Math.ceil(title.length * 6.6) + 20) + ears, h: FP.HEAD + fp.rows.length * FP.ROWH + 6};
+  return {w: Math.max(cols * FP.PW + FP.PAD * 2, 230, Math.ceil(title.length * 7.4) + 28) + ears, h: FP.HEAD + fp.rows.length * FP.ROWH + 6};
 }
 function fpNic(g, idx) { return g.nics.find(n => n.idx === idx) || null; }
 function fpPortState(g, n) {   // same colours as the switch ports
@@ -498,9 +951,9 @@ function drawFaceplate(svg, g, x, y, nicPos) {
       for (const hy of [y + 12, y + z.h - 12]) sv("circle", {cx: ex + FP.EAR / 2, cy: hy, r: 3, fill: "#2b3442"}, gg);
     }
   }
-  sv("rect", {x: x + (fp.ears ? FP.EAR : 0), y, width: z.w - (fp.ears ? FP.EAR * 2 : 0), height: z.h, rx: fp.ears ? 2 : 8, fill: fp.brand, stroke: g.status === "running" ? "#1d9a55" : "#d23b3b", "stroke-width": 2.5}, gg);
+  sv("rect", {x: x + (fp.ears ? FP.EAR : 0), y, width: z.w - (fp.ears ? FP.EAR * 2 : 0), height: z.h, rx: fp.ears ? 2 : 8, fill: fp.brand, stroke: g.status === "running" ? "#3dffb0" : "#ff5d6c", "stroke-width": 2.2}, gg);
   const t = sv("text", {x: x + 9 + (fp.ears ? FP.EAR : 0), y: y + 18, fill: "#fff", "font-size": 12, "font-weight": 700}, gg);
-  t.textContent = g.name + " (" + g.vmid + ") · " + fp.model;
+  clipSvgText(t, g.name + " (" + g.vmid + ") · " + fp.model, z.w - (fp.ears ? FP.EAR * 2 : 0) - 28);
   t.style.cursor = "pointer"; t.addEventListener("click", () => devDetails(g.vmid));
   const fw = fpWarn(fp);
   if (fw.length || (fp.conflicts || []).length) {   // catalog / cable check marker (orange = warning, blue = info only)
@@ -771,6 +1224,64 @@ window.openScen = async id => {
     if (!S.meta.edit_allowed) { $("#editMode").disabled = true; $(".edit").title = "edits disabled (NB_ALLOW_EDIT=0)"; } } catch (e) { toast(e.message); }
   window.addEventListener("hashchange", () => { const h = location.hash.slice(1); const cur = ($("#tabs button.on") || {}).dataset; if (h && (!cur || cur.tab !== h) && $("#tab-" + h)) showTab(h); });
   const t = (location.hash || "#dash").slice(1).split("?")[0];
+  if (!REDUCE) { document.body.classList.add("booting"); setTimeout(() => document.body.classList.remove("booting"), 1300); }
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT")) return;
+    if (S.cable || ($("#cableInfo") && !$("#cableInfo").classList.contains("hidden"))) { clearCableFocus(); return; }
+    $("#panel").classList.add("hidden");
+  });
+  (function rackNav() {
+    const wrap = $("#rackWrap"); if (!wrap) return;
+    wrap.addEventListener("wheel", ev => {
+      if (!$("#tab-rack").classList.contains("on") || !S.rack) return;
+      ev.preventDefault();
+      const nz = Math.max(0.15, Math.min(2.4, S.zoom * (ev.deltaY < 0 ? 1.08 : 0.92)));
+      const rect = wrap.getBoundingClientRect();
+      const ox = wrap.scrollLeft + (ev.clientX - rect.left), oy = wrap.scrollTop + (ev.clientY - rect.top);
+      const scale = nz / (S.zoom || 1);
+      S.zoom = nz; applyRackZoom();
+      wrap.scrollLeft = ox * scale - (ev.clientX - rect.left);
+      wrap.scrollTop = oy * scale - (ev.clientY - rect.top);
+    }, {passive: false});
+    let pan = null;
+    wrap.addEventListener("pointerdown", ev => {
+      if (ev.button) return;
+      const tg = ev.target;
+      if (tg.closest && tg.closest(".port, .cable, .cable-hit, .fpwarn, .faceplate, .devbox, .swbox, button, a, input, select")) return;
+      pan = {x: ev.clientX, y: ev.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop, id: ev.pointerId, moved: false};
+      wrap.classList.add("panning");
+    });
+    wrap.addEventListener("pointermove", ev => {
+      if (!pan || ev.pointerId !== pan.id) return;
+      const dx = ev.clientX - pan.x, dy = ev.clientY - pan.y;
+      if (Math.abs(dx) + Math.abs(dy) > 4) pan.moved = true;
+      if (!pan.moved) return;
+      wrap.scrollLeft = pan.sl - dx; wrap.scrollTop = pan.st - dy;
+    });
+    const endPan = ev => { if (!pan || ev.pointerId !== pan.id) return; pan = null; wrap.classList.remove("panning"); };
+    wrap.addEventListener("pointerup", endPan);
+    wrap.addEventListener("pointercancel", endPan);
+    wrap.addEventListener("dblclick", ev => {
+      const tg = ev.target;
+      if (tg.closest && tg.closest(".port, .cable, .cable-hit, .faceplate, .devbox, .swbox")) return;
+      rackFit();
+    });
+    let pinch = null;
+    wrap.addEventListener("touchstart", ev => {
+      if (ev.touches.length !== 2) return;
+      const a = ev.touches[0], b = ev.touches[1];
+      pinch = {d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: S.zoom};
+    }, {passive: true});
+    wrap.addEventListener("touchmove", ev => {
+      if (!pinch || ev.touches.length !== 2) return;
+      ev.preventDefault();
+      const a = ev.touches[0], b = ev.touches[1];
+      const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+      S.zoom = Math.max(0.15, Math.min(2.4, pinch.z * d / (pinch.d || 1)));
+      applyRackZoom();
+    }, {passive: false});
+    wrap.addEventListener("touchend", () => { pinch = null; });
+  })();
   if (window.v2Boot) v2Boot();
   showTab(["dash", "topo", "rack", "plan", "sim", "qos", "scen", "dev", "log", "cat", "cc", "term"].includes(t) ? t : "dash");
 })();
