@@ -1,5 +1,5 @@
 """Network Builder v2 tests: catalog + importer (phase 0), login, terminal allowlist + root wrapper (phase 1),
-command center (phase 2). Run: python3 -m unittest discover -s netbuilder/tests"""
+command center (phase 2) and quick actions (phase 4). Run: python3 -m unittest discover -s netbuilder/tests"""
 import asyncio
 import json
 import os
@@ -693,15 +693,17 @@ class CommandCenterApiTests(unittest.TestCase):
         app.AUTH.locked_until = 0
         c = TestClient(app.app, base_url="http://127.0.0.1:8090")
         c.post("/api/login", json=dict(user="admin", password="testpassword1"))
-        csrf = c.get("/api/session").json()["csrf"]
         s = c.get("/api/cc/snapshot").json()
         self.assertGreater(s["summary"]["guests"], 20)
         self.assertTrue(all(g["vmid"] >= 9000 for g in s["guests"]))            # lab guests only
         self.assertEqual(s["summary"]["ping_total"], 7)
         self.assertEqual(s["capacity"]["total_gb"], 64.0)
-        self.assertTrue(s["quick_actions"] and not any(a["enabled"] for a in s["quick_actions"]))
+        self.assertEqual([a["id"] for a in s["quick_actions"]], ["reboot", "shut_port", "run_cmd", "push_config"])
+        self.assertTrue(all(a["enabled"] for a in s["quick_actions"]))
+        self.assertNotIn("phase 4", json.dumps(s["quick_actions"]))
+        self.assertNotIn("read-only in this phase", json.dumps(s))
         self.assertTrue(all("rx_bps" in n for n in s["nics"]))
-        self.assertEqual(c.post("/api/cc/action/reboot", headers={"X-NB-CSRF": csrf}).status_code, 403)
+        self.assertEqual(c.post("/api/cc/power/preview", json=dict(vmid=9021, action="reboot")).status_code, 403)
         self.assertEqual(TestClient(app.app).get("/api/cc/snapshot").status_code, 401)
 
     def test_events_on_change(self):
@@ -711,6 +713,202 @@ class CommandCenterApiTests(unittest.TestCase):
         cc.state["guests"][vm] = dict(cc.state["guests"][vm], status="stopped")
         asyncio.run(cc.poll())
         self.assertTrue(any("-> running" in e["text"] for e in cc.events))
+
+
+# ============================== phase 4: quick actions ==============================
+@unittest.skipIf(app is None or TestClient is None, "fastapi / httpx not installed")
+class QuickActionApiTests(unittest.TestCase):
+    def setUp(self):
+        AU.write_auth_file(app.AUTH_FILE, "admin", "testpassword1")
+        app.AUTH.locked_until = 0
+        self.c = TestClient(app.app, base_url="http://127.0.0.1:8090")
+        self.assertEqual(self.c.post("/api/login", json=dict(user="admin", password="testpassword1")).status_code, 200)
+        self.h = {"X-NB-CSRF": self.c.get("/api/session").json()["csrf"]}
+
+    def post(self, path, body, headers="default"):
+        if headers == "default":
+            headers = self.h
+        return self.c.post(path, json=body, headers=headers)
+
+    def test_auth_and_csrf_on_every_action(self):
+        anon = TestClient(app.app)
+        calls = [
+            ("/api/cc/power/preview", dict(vmid=9021, action="reboot")),
+            ("/api/cc/port/preview", dict(vmid=9021, idx=7, shut=True)),
+            ("/api/cc/run", dict(targets=["pf-main"], command="show version")),
+            ("/api/cc/config/preview", dict(target="vyos", text="set system host-name lab-vyos-er7206\n")),
+        ]
+        for path, body in calls:
+            self.assertEqual(anon.post(path, json=body).status_code, 401, path)
+            self.assertEqual(self.c.post(path, json=body).status_code, 403, path)
+
+    def test_reboot_mock_and_refuse_non_lab(self):
+        refused = self.post("/api/cc/power/preview", dict(vmid=100, action="reboot"))
+        self.assertEqual(refused.status_code, 403)
+        self.assertIn("not a lab", refused.json()["detail"])
+        self.assertEqual(self.post("/api/cc/power/preview", dict(vmid=9021, action="nope")).status_code, 400)
+        pv = self.post("/api/cc/power/preview", dict(vmid=9021, action="reboot")).json()
+        self.assertEqual(pv["guest"], "lab-pf-main")
+        self.assertEqual(pv["command"], "qm reboot 9021")
+        self.assertIn("/qemu/9021/status/reboot", pv["api"])
+        bad = self.post("/api/cc/power/apply", dict(vmid=9021, action="reboot", token="not-the-token"))
+        self.assertEqual(bad.status_code, 409)
+        applied = self.post("/api/cc/power/apply", dict(vmid=pv["vmid"], action=pv["action"], token=pv["token"]))
+        self.assertEqual(applied.status_code, 200, applied.text)
+        body = applied.json()
+        self.assertEqual(body["result"]["status"], "running")
+        g = next(x for x in app.A.list_guests() if x["vmid"] == 9021)
+        self.assertEqual(g["status"], "running")
+        log = open(app.AUDIT_LOG).read()
+        self.assertIn("cc_power", log)
+        self.assertIn("qm reboot 9021", log)
+        self.assertNotIn("PVEAPIToken", log)
+        self.assertNotIn("PRIVATE KEY", log)
+        self.assertTrue(any("reboot" in e["text"] and e["source"] == "lab-pf-main" for e in app.CC.events))
+
+    def test_power_off_in_live_mode_explains_nb_power(self):
+        calls = []
+        real = app.A.power
+        app.A.power = lambda *a, **k: calls.append(a)
+        app.POWER = False
+        app.A.mode = "proxmox"
+        try:
+            r = self.post("/api/cc/power/preview", dict(vmid=9021, action="reboot"))
+            self.assertEqual(r.status_code, 403)
+            self.assertIn("NB_POWER=1 bash ./scripts/20-netbuilder.sh", r.json()["detail"])
+            r2 = self.post("/api/cc/power/apply", dict(vmid=9021, action="reboot", token="x"))
+            self.assertEqual(r2.status_code, 403)
+            self.assertEqual(calls, [])
+            view = LIVE.quick_action_view(False, False, True, True)
+            reboot = next(a for a in view if a["id"] == "reboot")
+            self.assertFalse(reboot["enabled"])
+            self.assertIn("NB_POWER=1", reboot["why"])
+        finally:
+            app.A.power = real
+            app.A.mode = "mock"
+            app.POWER = os.environ.get("NB_POWER", "0") == "1"
+
+    def test_shut_port_digest_undo_and_vmbr_refusal(self):
+        vmbr = self.post("/api/cc/port/preview", dict(vmid=9650, idx=0, shut=True))
+        self.assertEqual(vmbr.status_code, 403)
+        self.assertIn("vmbr", vmbr.json()["detail"])
+        self.assertEqual(self.post("/api/cc/port/preview", dict(vmid=100, idx=0, shut=True)).status_code, 403)
+        seen = {}
+        real = app.A.set_net
+
+        def wrap(kind, vmid, key, value, digest=None):
+            seen["digest"] = digest
+            return real(kind, vmid, key, value, digest)
+
+        app.A.set_net = wrap
+        try:
+            pv = self.post("/api/cc/port/preview", dict(vmid=9021, idx=7, shut=True))
+            self.assertEqual(pv.status_code, 200, pv.text)
+            pv = pv.json()
+            self.assertIn("link_down=1", pv["command"])
+            self.assertTrue(pv["command"].startswith("qm set 9021 --net7 "))
+            self.assertIn("link_down=1", pv["after_link"])
+            self.assertIn("link_down=0", pv["before_link"])
+            self.assertTrue(pv["undo_command"])
+            self.assertIn("/qemu/9021/config", pv["api"])
+            self.assertTrue(pv["digest"])
+            self.assertEqual(self.post("/api/cc/port/apply", dict(vmid=9021, idx=7, shut=True, token="stale")).status_code, 409)
+            applied = self.post("/api/cc/port/apply", dict(vmid=9021, idx=7, shut=True, token=pv["token"]))
+            self.assertEqual(applied.status_code, 200, applied.text)
+            self.assertEqual(seen.get("digest"), pv["digest"])
+            entry = applied.json()
+            self.assertIn("link_down=1", app.A.config("vm", 9021)["net7"])
+            logged = [x for x in app._actions() if x.get("id") == entry["id"]]
+            self.assertEqual(len(logged), 1)
+            self.assertIn("link_down=1", logged[0]["command"])
+            undone = self.c.post("/api/cable/undo/" + entry["id"], headers=self.h)
+            self.assertEqual(undone.status_code, 200, undone.text)
+            self.assertNotIn("link_down=1", app.A.config("vm", 9021)["net7"])
+            audit = open(app.AUDIT_LOG).read()
+            self.assertIn("cc_port", audit)
+        finally:
+            app.A.set_net = real
+
+    def test_port_apply_respects_allow_edit(self):
+        app.ALLOW_EDIT = False
+        try:
+            snap = self.c.get("/api/cc/snapshot").json()
+            shut = next(a for a in snap["quick_actions"] if a["id"] == "shut_port")
+            self.assertFalse(shut["enabled"])
+            self.assertIn("NB_ALLOW_EDIT", shut["why"])
+            pv = self.post("/api/cc/port/preview", dict(vmid=9021, idx=7, shut=True))
+            self.assertEqual(pv.status_code, 200, pv.text)
+            denied = self.post("/api/cc/port/apply", dict(vmid=9021, idx=7, shut=True, token=pv.json()["token"]))
+            self.assertEqual(denied.status_code, 403)
+            self.assertIn("NB_ALLOW_EDIT", denied.json()["detail"])
+        finally:
+            app.ALLOW_EDIT = True
+
+    def test_run_many_mock_scrubs_secrets_and_rejects_outsider(self):
+        outsider = self.post("/api/cc/run", dict(targets=["pve-host"], command="id"))
+        self.assertEqual(outsider.status_code, 403)
+        self.assertIn("not an allowed", outsider.json()["detail"])
+        secret = self.post("/api/cc/run", dict(targets=["admin"], command="cat /var/lib/isp-lab/secrets.env"))
+        self.assertEqual(secret.status_code, 403)
+        self.assertNotIn("CANARY-SHOULD-NOT-LEAK", secret.text)
+        audit = open(app.AUDIT_LOG).read()
+        self.assertIn("cc_refuse", audit)
+        self.assertNotIn("/var/lib/isp-lab/secrets.env", audit)
+        multi = self.post("/api/cc/run", dict(targets=["pf-main", "vyos", "mt-bng"], command="show version", timeout=10))
+        self.assertEqual(multi.status_code, 200, multi.text)
+        body = multi.json()
+        self.assertEqual({r["id"] for r in body["results"]}, {"pf-main", "vyos", "mt-bng"})
+        self.assertTrue(all(r["rc"] == 0 and "mock" in r["stdout"] for r in body["results"]))
+        self.assertTrue(body["mock"])
+        leaked = self.post("/api/cc/run", dict(targets=["subsim"], command="echo password=hunter2"))
+        self.assertEqual(leaked.status_code, 200, leaked.text)
+        self.assertNotIn("hunter2", leaked.text)
+        self.assertNotIn("hunter2", open(app.AUDIT_LOG).read())
+        self.assertIn("cc_run", open(app.AUDIT_LOG).read())
+        codes = self.post("/api/cc/run", dict(targets=["admin", "subsim"], command="exit 3"))
+        self.assertTrue(all(r["rc"] == 3 for r in codes.json()["results"]))
+
+    def test_config_diff_backup_and_rollback(self):
+        text = "set system host-name lab-vyos-er7206\n"
+        presets = self.c.get("/api/cc/config/presets", params=dict(target="mt-bng")).json()
+        self.assertTrue(any("CAKE" in p["title"] or "cake" in p["title"] for p in presets))
+        preset = self.c.get("/api/cc/config/preset", params=dict(target="vyos", id="vyos-hostname")).json()
+        self.assertIn("set system host-name", preset["text"])
+        cur = os.path.join(app.STATE, "device-config", "vyos.conf")
+        if os.path.exists(cur):
+            os.remove(cur)
+        bad = self.post("/api/cc/config/preview", dict(target="not-a-device", text=text))
+        self.assertEqual(bad.status_code, 403)
+        path = self.post("/api/cc/config/preview", dict(target="vyos", text="source /var/lib/isp-lab/secrets.env\n"))
+        self.assertEqual(path.status_code, 403)
+        pv = self.post("/api/cc/config/preview", dict(target="vyos", text=text))
+        self.assertEqual(pv.status_code, 200, pv.text)
+        pv = pv.json()
+        self.assertIn("+set system host-name lab-vyos-er7206", pv["diff"])
+        self.assertIn("---", pv["diff"])
+        self.assertEqual(pv["kind"], "vyos")
+        stale = self.post("/api/cc/config/apply", dict(target="vyos", text=text, token="nope"))
+        self.assertEqual(stale.status_code, 409)
+        applied = self.post("/api/cc/config/apply", dict(target="vyos", text=pv["after"], token=pv["token"]))
+        self.assertEqual(applied.status_code, 200, applied.text)
+        applied = applied.json()
+        self.assertTrue(applied["remote"]["ok"])
+        self.assertEqual(applied["remote"]["mode"], "mock")
+        bak = os.path.join(app.STATE, "config-backups", applied["backup"])
+        self.assertTrue(os.path.isfile(bak))
+        self.assertEqual(open(os.path.join(app.STATE, "device-config", "vyos.conf")).read(), pv["after"])
+        rb = self.post("/api/cc/config/rollback/preview", dict(target="vyos", backup=applied["backup"]))
+        self.assertEqual(rb.status_code, 200, rb.text)
+        rb = rb.json()
+        self.assertIn("-set system host-name lab-vyos-er7206", rb["diff"])
+        done = self.post("/api/cc/config/rollback", dict(target="vyos", backup=applied["backup"], token=rb["token"]))
+        self.assertEqual(done.status_code, 200, done.text)
+        self.assertEqual(app.CFG.current("vyos"), "")
+        self.assertEqual(self.post("/api/cc/config/rollback/preview", dict(target="vyos", backup="../secrets.env")).status_code, 400)
+        audit = open(app.AUDIT_LOG).read()
+        self.assertIn("cc_config", audit)
+        self.assertNotIn("hunter2", audit)
+        self.assertNotIn("set system host-name", audit)
 
 
 if __name__ == "__main__":

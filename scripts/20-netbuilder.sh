@@ -14,7 +14,7 @@
 # Options (environment):
 #   NB_PORT=8090        listen port (127.0.0.1 only)
 #   NB_ALLOW_EDIT=1     0 = view only: the app never changes a cable, and the token gets no VM.Config.Network
-#   NB_POWER=0          1 = also grant VM.PowerMgmt on lab guests (nothing in part 1 uses it)
+#   NB_POWER=0          1 = grant VM.PowerMgmt on lab guests so Command Center can start/stop/reboot/shutdown them
 #   NB_PVE_VERIFY=1     0 = do not verify the Proxmox API certificate (only if the CA check fails)
 #   NB_TERMINAL=1       0 = no web terminal at all (no SSH, no consoles)
 #   NB_TERMINAL_ROOT=1  0 = SSH only: no root consoles (qm terminal / pct enter) and no console sudoers line
@@ -37,7 +37,7 @@ lab_guests() { { qm list 2>/dev/null | awk 'NR>1{print $1, $2}'; pct list 2>/dev
 do_status() {
   systemctl --no-pager status netbuilder 2>/dev/null | head -5 || true
   if [ -f "$AUTH_FILE" ]; then echo "web login: set ($AUTH_FILE, scrypt hash)"; else echo "web login: NOT SET -> bash ./scripts/20-netbuilder.sh passwd"; fi
-  grep -E '^NB_(TERMINAL|TERMINAL_ROOT|ALLOW_EDIT|AUDIT_LOG)=' "$ETC/netbuilder.env" 2>/dev/null || true
+  grep -E '^NB_(TERMINAL|TERMINAL_ROOT|ALLOW_EDIT|AUDIT_LOG|POWER)=' "$ETC/netbuilder.env" 2>/dev/null || true
   [ -f /etc/sudoers.d/netbuilder ] && sed -n 's/^\(netbuilder.*\)$/sudoers: \1/p' /etc/sudoers.d/netbuilder
   [ -f "$NB_AUDIT_LOG" ] && echo "audit log: $NB_AUDIT_LOG ($(wc -l < "$NB_AUDIT_LOG") events)"
   pveum pool list 2>/dev/null | grep -qw "$POOL" && echo "pool $POOL: present" || echo "pool $POOL: not created (NB_POOL=1 to create)"
@@ -87,7 +87,7 @@ do_install() {
   else ok "packages present (python3-fastapi python3-uvicorn python3-yaml python3-websockets python3-asyncssh sudo)"; fi
 
   id "$NB_USER" >/dev/null 2>&1 || useradd --system --home-dir "$VAR" --shell /usr/sbin/nologin "$NB_USER"
-  install -d -m 0750 -o "$NB_USER" -g "$NB_USER" "$VAR" "$VAR/plans" "$VAR/sessions"
+  install -d -m 0750 -o "$NB_USER" -g "$NB_USER" "$VAR" "$VAR/plans" "$VAR/sessions" "$VAR/config-backups" "$VAR/device-config"
   [ -f "$NB_AUDIT_LOG" ] || install -m 0640 -o "$NB_USER" -g "$NB_USER" /dev/null "$NB_AUDIT_LOG"
   chown "$NB_USER:$NB_USER" "$NB_AUDIT_LOG"; chmod 0640 "$NB_AUDIT_LOG"
   install -d -m 0750 -o root -g "$NB_USER" "$ETC"
@@ -175,6 +175,7 @@ NB_KIT_DIR=$APP/kit
 NB_STATE_DIR=$VAR
 NB_ACTION_LOG=$LOGF
 NB_ALLOW_EDIT=$NB_ALLOW_EDIT
+NB_POWER=$NB_POWER
 NB_PORT=$NB_PORT
 NB_PUBLIC_HOST=$(hostname -I | awk '{print $1}')
 NB_NODE=$(hostname)
@@ -240,7 +241,9 @@ EOF
   echo "    ssh -L $NB_PORT:127.0.0.1:$NB_PORT root@$ip"
   echo "  then browse to:  http://localhost:$NB_PORT"
   echo "  Phone on the same network: use an SSH app with the same port forward (e.g. Termius), then http://localhost:$NB_PORT"
-  echo "  Cable edits are logged to $LOGF. View only: NB_ALLOW_EDIT=0 bash ./scripts/20-netbuilder.sh"
+  echo "  Cable edits and port shut/no-shut are logged to $LOGF. View only: NB_ALLOW_EDIT=0 bash ./scripts/20-netbuilder.sh"
+  echo "  Guest power (start/stop/reboot/shutdown) is $([ "$NB_POWER" = 1 ] && echo ON || echo OFF). To allow it: NB_POWER=1 bash ./scripts/20-netbuilder.sh"
+  echo "  Config push backups: $VAR/config-backups"
   echo "  Logins and terminal sessions are logged to $NB_AUDIT_LOG; terminal output recordings are in $VAR/sessions."
   echo "  Web terminal is $([ "$NB_TERMINAL" = 1 ] && echo ON || echo OFF)$([ "$NB_TERMINAL" = 1 ] && [ "$NB_TERMINAL_ROOT" = 1 ] && echo " (SSH + root consoles)")$([ "$NB_TERMINAL" = 1 ] && [ "$NB_TERMINAL_ROOT" != 1 ] && echo " (SSH only)"). To change it, re-run with:"
   echo "    NB_TERMINAL=0 bash ./scripts/20-netbuilder.sh        # no terminal at all"

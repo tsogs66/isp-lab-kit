@@ -25,6 +25,7 @@ lab.conf.bak-*
 
 # Network Builder runtime/state (live on the host in /etc/netbuilder and /var/lib/netbuilder)
 netbuilder/state/
+netbuilder/.state-dev/
 netbuilder/plans/
 netbuilder/sessions/
 ssh-known-hosts.json

@@ -1,7 +1,8 @@
 """Data adapters: where live guest data comes from.
 
   ProxmoxAPI  - the real thing: https://127.0.0.1:8006/api2/json with a dedicated API token (read: VM.Audit,
-                cable edits: VM.Config.Network + SDN.Use on the lab bridges only).
+                cable edits: VM.Config.Network + SDN.Use on the lab bridges only, guest power: VM.PowerMgmt
+                only when NB_POWER=1).
   MockAdapter - reads sample 'qm list' / 'pct list' / 'qm config' / 'pct config' text (netbuilder/mock/) and keeps
                 edits in a JSON state file. Used for development and tests; the UI shows a MOCK badge.
 
@@ -154,6 +155,13 @@ class ProxmoxAPI:
             data["digest"] = digest
         self._req("PUT", "/nodes/%s/%s/%d/config" % (self.node, "qemu" if kind == "vm" else "lxc", int(vmid)), data)
 
+    def power(self, kind, vmid, action):
+        """start / stop / reboot / shutdown. Caller must already have proved this is a lab guest."""
+        if action not in ("start", "stop", "reboot", "shutdown"):
+            raise AdapterError("unknown power action %s" % action)
+        ep = "qemu" if kind == "vm" else "lxc"
+        self._req("POST", "/nodes/%s/%s/%d/status/%s" % (self.node, ep, int(vmid), action), {})
+
     def bridges(self):
         return None  # not readable without Sys.Audit; the lab bridges come from lab.conf
 
@@ -211,6 +219,33 @@ class MockAdapter:
             raise AdapterError("config changed since it was read (digest mismatch); reload and try again")
         time.sleep(0.05)
         g["config"][key] = value
+        self._save()
+
+    def power(self, kind, vmid, action):
+        """Mock start / stop / reboot / shutdown. Same guest record the UI reads back."""
+        if action not in ("start", "stop", "reboot", "shutdown"):
+            raise AdapterError("unknown power action %s" % action)
+        g = self.state["guests"].get(str(vmid))
+        if not g or g["kind"] != kind:
+            raise AdapterError("no %s %s" % (kind, vmid))
+        st = g.get("status")
+        if action == "start":
+            if st == "running":
+                raise AdapterError("%s is already running" % g["name"])
+            g["status"] = "running"
+            g["uptime"] = 0
+        elif action in ("stop", "shutdown"):
+            if st != "running":
+                raise AdapterError("%s is not running" % g["name"])
+            g["status"] = "stopped"
+            g["uptime"] = 0
+            g["cpu"] = 0
+            g["mem"] = 0
+        elif action == "reboot":
+            if st != "running":
+                raise AdapterError("%s is not running" % g["name"])
+            g["status"] = "running"
+            g["uptime"] = 0
         self._save()
 
     def bridges(self):

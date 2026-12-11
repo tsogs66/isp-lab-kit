@@ -160,7 +160,10 @@ button:disabled{opacity:.45;cursor:default}
 .panel{
   position:fixed;right:0;top:0;bottom:0;width:min(560px,100%);z-index:30;overflow:auto;padding:18px 16px 40px;
   box-shadow:-8px 0 32px rgba(0,0,0,.45);
+  background-color:#0b1420;
 }
+.panel pre,.panel table{position:relative;z-index:1}
+.panel td{white-space:normal}
 .panel .x{position:absolute;right:14px;top:10px;background:none;border:0;color:#9eefff;font-size:26px;padding:0 8px}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{text-align:left;padding:5px 6px;border-bottom:1px solid rgba(90,160,190,.18);vertical-align:top}
@@ -308,6 +311,15 @@ main{padding-bottom:52px}
 .ccevents{max-height:320px;overflow:auto;font-size:12.5px}
 .ev{padding:3px 0;border-bottom:1px dashed rgba(90,160,190,.2)}
 .ev.warn b{color:#ffb020}.ev.bad b{color:var(--bad)}.ev.ok b{color:var(--ok)}
+.qa-actions{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.qa-actions button{margin:0}
+.qa-checks{display:flex;flex-direction:column;gap:2px;margin:8px 0}
+.qa-checks label{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--ink)}
+textarea.qa{width:100%;min-height:120px;font-family:var(--mono);font-size:12px;margin:8px 0}
+pre.diff span{display:block}
+.diff-add{color:#8dffd0}
+.diff-del{color:#ffb3ba}
+.diff-hunk{color:#7ef6ff}
 @media(max-width:900px){
   .catgrid,.ccgrid{grid-template-columns:1fr}
   .catdevs{position:static;max-height:260px}

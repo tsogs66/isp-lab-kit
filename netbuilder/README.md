@@ -1,4 +1,4 @@
-# Network Builder (part 1 + v2 phases 0-2)
+# Network Builder (part 1 + v2 phases 0-4)
 
 A small web app on the Proxmox host that shows the ISP lab as a dashboard, a topology map and a cable/rack view.
 It also lets you re-plug virtual cables (in edit mode, after a confirm step) and plan changes read-only:
@@ -11,7 +11,7 @@ v2 adds (10 Dec 2026):
   model, you can assign a model to a device and edit single ports, and catalog or cable mismatches are flagged (phase 0).
 - **Terminal**: a drawer at the bottom of every tab plus a full Terminal tab. It offers SSH to the lab devices and root
   consoles (`qm terminal` on serial0, `pct enter`), with an audit log and output recordings (phase 1).
-- **Command center**: read-only live status of guests, links, ping, interface counters, host capacity and events (phase 2).
+- **Command center**: live status of guests, links, ping, interface counters, host capacity and events (phase 2), plus four Quick Actions (phase 4): reboot a lab guest, shut/no-shut a port, run one command on many devices, and push a config with a diff and rollback.
 
 **Lab only.** It reads and changes only guests with VMID 9000-9799 **and** a name starting with lab-,
 and only the lab bridges (labswa, labswb, labsvc, labisp1-5, ...). It never touches vmbr0 or non-lab guests.
@@ -39,7 +39,8 @@ Set NB_ALLOW_EDIT=0 for view only. The token then has no VM.Config.Network and t
 | NB_TERMINAL=0 | 1 | No web terminal at all |
 | NB_TERMINAL_ROOT=0 | 1 | SSH only: no root consoles, and no console sudoers line |
 | NB_POOL=1 | 0 | Create the Proxmox pool `isplab` and put the lab guests in it (ACLs stay per guest) |
-| NB_AUDIT_LOG=path | /var/log/netbuilder-audit.log | Login and terminal audit log |
+| NB_POWER=1 | 0 | Grant VM.PowerMgmt on lab guests and allow Command Center start/stop/reboot/shutdown. Mock mode does this without the flag. |
+| NB_AUDIT_LOG=path | /var/log/netbuilder-audit.log | Login, terminal and quick-action audit log |
 
 ## Login (v2 phase 1)
 
@@ -102,7 +103,7 @@ Set NB_ALLOW_EDIT=0 for view only. The token then has no VM.Config.Network and t
   - Terminal output, not keystrokes, is recorded as asciicast in /var/lib/netbuilder/sessions (0600). You can view it in the Terminal tab.
   - At most 8 sessions run at once.
 
-## Command center (v2 phase 2, read-only)
+## Command center (v2 phase 2)
 
 - Live updates over Server-Sent Events (/api/cc/stream) every few seconds:
   - Proxmox guest status, CPU and RAM
@@ -113,8 +114,16 @@ Set NB_ALLOW_EDIT=0 for view only. The token then has no VM.Config.Network and t
   - warn when running guests commit 80% of RAM
   - stop if a change would leave less than 4 GB free
   - warn above 48 vCPUs (3 per thread)
-- An event feed shows guest state changes, plug and unplug, bridge moves, ping lost or back, logins and terminal sessions.
-- Quick actions (reboot, shut a port, run a command on many devices, push a config) are shown but **disabled** until the next phase.
+- An event feed shows guest state changes, plug and unplug, bridge moves, ping lost or back, logins, terminal sessions and quick actions.
+
+## Quick actions (v2 phase 4)
+
+Each button opens a confirm panel. Nothing is sent until you press the button on that panel. Every POST needs the session cookie and the `X-NB-CSRF` header. Only lab guests (VMID 9000–9799 and a name starting with `lab-`) and the lab SSH allowlist can be selected.
+
+1. **Reboot guest** — start, stop, reboot or shutdown. The panel shows the guest, the action, the `qm`/`pct` command and the Proxmox API call (`POST /api2/json/nodes/<node>/qemu|lxc/<vmid>/status/<action>`). In live mode this needs `VM.PowerMgmt`. The installer grants that only when you run `NB_POWER=1 bash ./scripts/20-netbuilder.sh`. If power is off, the panel explains that command and does not call Proxmox. `NB_MODE=mock` performs the same actions on the mock inventory with no token. Every action is written to the audit log and to the Command Center event feed.
+2. **Shut / no-shut a port** — pick a lab guest and one NIC whose bridge is a lab bridge. `vmbr*` and any other non-lab bridge are refused. Shut sets `link_down=1`, no-shut sets `link_down=0`. The panel shows before and after, the exact `qm set` / `pct set` command, the API call and the undo command. Apply sends the config digest, so a NIC that changed since the preview is refused. The change is appended to `/var/log/netbuilder-actions.log` (`NB_ACTION_LOG`) and can be undone from the Log tab. `NB_ALLOW_EDIT=0` blocks the apply.
+3. **Run a command on many devices** — pick one or more of `pf-main`, `pf-backup`, `pf-home`, `mt-bng`, `vyos`, `subsim`, `admin`. The command runs concurrently over asyncssh with the systemd-loaded lab key (`LoadCredential=lab-ssh-key`), with a per-device timeout (1–60 s, default 15). The panel shows each device's exit code, stdout and stderr. In mock mode the output is simulated and no socket is opened. The audit log records the command and the exit codes, not the output. A command that mentions `/var/lib/isp-lab/secrets.env`, the API token or a private key is refused, and secret-looking assignments in the output are replaced with `<hidden>`.
+4. **Push config with diff and rollback** — pick a lab device, paste a snippet or load a builtin preset or a staged plan/scenario whose steps name that guest. Preview shows a unified diff. Apply writes the previous text to `$NB_STATE_DIR/config-backups/<device>-YYYYmmdd-HHMMSS.conf` and then stores the new text under `$NB_STATE_DIR/device-config/`. **Rollback** opens its own diff and confirm step, then restores that snapshot (and keeps a backup of what it replaced). Mock mode saves the snapshot only. Live mode also uploads `netbuilder-staged.conf` to the device; VyOS `set`/`delete` lines and RouterOS `/` lines are applied, and anything else stays a file (pfSense is not loaded into `config.xml`). The audit log records the device, the backup name and the byte count, not the config text.
 
 ## Why a host service and not a CT
 
@@ -136,8 +145,8 @@ A CT would need root SSH back into the host, which is worse. So the app runs as 
 | NetBuilderCable | VM.Config.Network (+ VM.PowerMgmt only with NB_POWER=1) | the same lab guests; not granted when NB_ALLOW_EDIT=0 |
 | NetBuilderBridge | SDN.Use | /sdn/zones/localnetwork/<lab bridge> for the 17 lab bridges, never vmbr0 |
 
-Not granted: Sys.*, Datastore.*, VM.Allocate, VM.Console, VM.PowerMgmt (by default), and anything on non-lab guests.
-VM.PowerMgmt is left out because nothing in part 1 starts or stops guests.
+Not granted: Sys.*, Datastore.*, VM.Allocate, VM.Console, VM.PowerMgmt (unless `NB_POWER=1`), and anything on non-lab guests.
+`NB_POWER=1` adds VM.PowerMgmt to NetBuilderCable so Command Center can start, stop, reboot and shutdown lab guests. It is off by default.
 
 ## Cable edits
 
@@ -207,9 +216,9 @@ A difference is highlighted as MISMATCH. Device-side values, such as the address
     python3 netbuilder/tools/make-mock.py                     # regenerate netbuilder/mock from the kit
     printf 'devpassword123\n' | python3 netbuilder/tools/nb-passwd.py --file /tmp/nbdev/auth.json --stdin
     NB_MODE=mock NB_STATE_DIR=/tmp/nbdev python3 -m uvicorn app:app --app-dir netbuilder/backend --port 8090
-    python3 -m unittest discover -s netbuilder/tests           # 81 tests (the HTTP ones need fastapi + httpx, the SSH ones asyncssh)
+    python3 -m unittest discover -s netbuilder/tests           # 110 tests (HTTP ones need fastapi + httpx, SSH ones asyncssh)
 
-In mock mode, the terminal runs `tools/mock-console.py`, a fake shell, instead of SSH or the wrapper. The command center uses synthetic counters.
+In mock mode, the terminal runs `tools/mock-console.py`, a fake shell, instead of SSH or the wrapper. The command center uses synthetic counters, and the four Quick Actions run against the mock inventory (power, link_down, simulated command output, and config snapshots under `$NB_STATE_DIR/config-backups`).
 
 The mock includes a stopped lab-cloudflared and a hand-moved lab-iot on VLAN 45, which shows as a MISMATCH.
 It also includes two non-lab guests (VM 100, CT 101 on vmbr0) that must stay hidden.
