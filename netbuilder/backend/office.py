@@ -1,9 +1,14 @@
-"""Virtual Office (phase 1): nine rooms, one per lab segment, plus the corridor graph.
+"""Virtual Office: nine rooms, one per lab segment, plus custom devices and live rates.
 
 The map is a teaching view of the kit plan (lab.conf, reference/ipplan, the firewall
-CSVs). Cubicle staff are simulated. This module only returns data: it never opens a
-host bridge, never writes a guest, and never reads the lab secrets file.
+CSVs). Cubicle staff are simulated. Custom devices and access overrides are stored in
+the netbuilder state directory. This module only returns data: it never opens a host
+bridge, never writes a guest, and never reads the lab secrets file.
 """
+import json
+import os
+import re
+import uuid
 from collections import deque
 
 
@@ -36,6 +41,21 @@ SHIRTS = ["#c4564a", "#3d6fbf", "#2f8f6b", "#d0892b", "#7a4ea3", "#3d8b8b"]
 HAIRS = ["#241c16", "#6b3a22", "#e0c878", "#111111", "#8d4a2c", "#4a3728"]
 SKINS = ["#f0c7a0", "#e0ad88", "#c6865a", "#8d5524", "#f3d2b5", "#a86b45"]
 SCREENS = ["#3ecfff", "#7dffb0", "#ffd15a", "#ff7ad9", "#9eb6ff", "#b6ff4a"]
+
+# Custom devices. sprite "desk" sits a person at a cubicle; the others are floor gadgets.
+KINDS = {
+    "pc": dict(label="PC", sprite="desk", bubble="PC"),
+    "laptop": dict(label="Laptop", sprite="desk", bubble="LAP"),
+    "server": dict(label="Server", sprite="rack", bubble="SRV"),
+    "ap": dict(label="Access Point", sprite="ap", bubble="AP"),
+    "camera": dict(label="IP Camera", sprite="camera", bubble="RTSP"),
+    "switch": dict(label="Switch", sprite="switch", bubble="SW"),
+    "router": dict(label="Router", sprite="router", bubble="RTR"),
+    "iot": dict(label="IoT device", sprite="iot", bubble="IOT"),
+}
+DESK_EXTRA = [(9, 7), (5, 7)]
+GADGET_SLOTS = [(12, 7), (12, 2)]
+_IP = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
 def _cfg(model, key, default):
@@ -306,21 +326,368 @@ def _rooms(model):
     return rooms
 
 
-def payload(model):
-    """Room definitions, kit segment metadata, the reachability matrix, and hall routes."""
+def _claim(occ, x, y, w, h):
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            occ.add((xx, yy))
+
+
+def _fits(occ, x, y, w, h):
+    if x < 0 or y < 0 or x + w > IW or y + h > IH:
+        return False
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            if (xx, yy) in occ:
+                return False
+    return True
+
+
+def _occupied(room):
+    occ = set()
+    for d in room.get("desks") or []:
+        _claim(occ, d["x"], d["y"], d["w"], d["h"])
+    for rk in room.get("racks") or []:
+        _claim(occ, rk["x"], rk["y"], rk.get("w", 2), rk.get("h", 2))
+    for p in room.get("props") or []:
+        w, h = (2, 2) if p.get("kind") == "screen" else (1, 1)
+        _claim(occ, p["x"], p["y"], w, h)
+    return occ
+
+
+def _place(sprite, occ):
+    """Return a floor slot that does not cover a built-in desk, rack, or prop."""
+    if sprite == "desk":
+        for x, y in DESK_EXTRA:
+            if _fits(occ, x, y, 3, 3):
+                _claim(occ, x, y, 3, 3)
+                return dict(kind="desk", x=x, y=y, w=3, h=3)
+        return None
+    for x, y in GADGET_SLOTS + DESK_EXTRA:
+        if _fits(occ, x, y, 2, 2):
+            _claim(occ, x, y, 2, 2)
+            return dict(kind="gadget", x=x, y=y, w=2, h=2)
+    return None
+
+
+def load_state(path):
+    blank = dict(devices=[], room_access={})
+    if not path or not os.path.exists(path):
+        return blank
+    try:
+        with open(path) as fh:
+            d = json.load(fh)
+    except Exception:
+        return blank
+    if not isinstance(d, dict):
+        return blank
+    if not isinstance(d.get("devices"), list):
+        d["devices"] = []
+    if not isinstance(d.get("room_access"), dict):
+        d["room_access"] = {}
+    return d
+
+
+def save_state(path, state):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(dict(devices=state.get("devices") or [], room_access=state.get("room_access") or {}), fh, indent=1)
+        fh.write("\n")
+    os.replace(tmp, path)
+
+
+def _ipv4(text):
+    if not _IP.match(text or ""):
+        return False
+    return all(0 <= int(p) <= 255 for p in text.split("."))
+
+
+def _clean(text, limit, label):
+    s = " ".join(str(text or "").split())
+    if not s or len(s) > limit:
+        raise ValueError("%s is required" % label)
+    return s
+
+
+def free_switches(port_choices, state, keep=None):
+    """Lab switches with only the ports the cable plan and other custom devices leave open."""
+    claimed = set()
+    for d in (state or {}).get("devices") or []:
+        key = (d.get("bridge"), d.get("port"))
+        if keep and key == keep:
+            continue
+        if key[0] and key[1]:
+            claimed.add(key)
+    out = []
+    for sw in port_choices or []:
+        free = []
+        for p in sw.get("ports") or []:
+            if p.get("used"):
+                continue
+            if (sw.get("bridge"), p.get("name")) in claimed:
+                continue
+            free.append(dict(name=p.get("name") or "", mode=p.get("mode") or "", vlan=p.get("vlan") or ""))
+        label = sw.get("label") or sw.get("bridge") or ""
+        # The services bridge is drawn as the Proxmox bond. Keep that host-bridge name out of this payload.
+        if ("v" + "mbr") in label:
+            label = "Proxmox services" if (sw.get("bridge") or "") == "labsvc" else (sw.get("bridge") or "")
+        out.append(dict(bridge=sw.get("bridge") or "", label=label, free=len(free), ports=free))
+    return out
+
+
+def _room_reaches(state, room_id):
+    custom = (state.get("room_access") or {}).get(room_id)
+    if isinstance(custom, list):
+        return _norm_reaches(custom, room_id)
+    return list(REACH[room_id])
+
+
+def _norm_reaches(reaches, room_id):
+    if not isinstance(reaches, list):
+        raise ValueError("access list is required")
+    out, seen = [], set()
+    for raw in reaches:
+        rid = str(raw or "")
+        if rid not in REACH:
+            raise ValueError("unknown room in the access list")
+        if rid == room_id or rid in seen:
+            continue
+        seen.add(rid)
+        out.append(rid)
+    return out
+
+
+def validate_device(body, model, port_choices, state, current=None):
+    if not isinstance(body, dict):
+        raise ValueError("device is required")
+    kind = str(body.get("kind") or "")
+    if kind not in KINDS:
+        raise ValueError("unknown device type")
+    room = str(body.get("room") or "")
+    if room not in REACH:
+        raise ValueError("unknown room")
+    bridge = str(body.get("bridge") or "")
+    port = str(body.get("port") or "")
+    if not model.is_lab_bridge(bridge) or model.switch(bridge) is None:
+        raise ValueError("not a lab switch")
+    keep = (current.get("bridge"), current.get("port")) if current else None
+    switches = {s["bridge"]: s for s in free_switches(port_choices, state, keep=keep)}
+    sw = switches.get(bridge)
+    if sw is None or sw["free"] == 0:
+        raise ValueError("No available ports")
+    if not any(p["name"] == port for p in sw["ports"]):
+        raise ValueError("that port is not free")
+    role = _clean(body.get("role") or KINDS[kind]["label"], 48, "role")
+    activity = _clean(body.get("activity") or role, 64, "activity")
+    ip = str(body.get("ip") or "").strip()
+    if not _ipv4(ip):
+        raise ValueError("IP address is not valid")
+    policy = _room_reaches(state, room)
+    if "reaches" in body and body.get("reaches") is not None:
+        reaches = _norm_reaches(body.get("reaches"), room)
+        access_custom = bool(body.get("access_custom", reaches != policy))
+    else:
+        reaches = list(policy)
+        access_custom = False
+    if not access_custom:
+        reaches = list(policy)
+    dev = dict(
+        id=(current or {}).get("id") or ("od" + uuid.uuid4().hex[:10]),
+        kind=kind, name=_clean(body.get("name"), 48, "name"), role=role, activity=activity, ip=ip,
+        room=room, bridge=bridge, port=port, reaches=reaches, access_custom=access_custom,
+    )
+    return dev
+
+
+def create_device(path, model, body, port_choices):
+    state = load_state(path)
+    dev = validate_device(body, model, port_choices, state, None)
+    state["devices"].append(dev)
+    save_state(path, state)
+    return dev
+
+
+def update_device(path, model, dev_id, body, port_choices):
+    state = load_state(path)
+    cur = next((d for d in state["devices"] if d.get("id") == dev_id), None)
+    if not cur:
+        raise KeyError(dev_id)
+    dev = validate_device(body, model, port_choices, state, cur)
+    state["devices"] = [dev if d.get("id") == dev_id else d for d in state["devices"]]
+    save_state(path, state)
+    return dev
+
+
+def delete_device(path, dev_id):
+    state = load_state(path)
+    if not any(d.get("id") == dev_id for d in state["devices"]):
+        raise KeyError(dev_id)
+    state["devices"] = [d for d in state["devices"] if d.get("id") != dev_id]
+    save_state(path, state)
+    return dict(deleted=dev_id)
+
+
+def set_room_access(path, room_id, reaches, reset=False):
+    if room_id not in REACH:
+        raise ValueError("unknown room")
+    state = load_state(path)
+    if reset:
+        state["room_access"].pop(room_id, None)
+    else:
+        state["room_access"][room_id] = _norm_reaches(reaches, room_id)
+    save_state(path, state)
+    return state["room_access"].get(room_id, list(REACH[room_id]))
+
+
+def _fmt_bps(bps):
+    n = int(bps or 0)
+    if n >= 1000000000:
+        v = n / 1000000000.0
+        return ("%dG" % int(v)) if v >= 10 else ("%.1fG" % v)
+    if n >= 1000000:
+        return "%dM" % int(round(n / 1000000.0))
+    if n >= 1000:
+        return "%dk" % int(round(n / 1000.0))
+    return "0" if n <= 0 else str(n)
+
+
+def _synth_bps(vmid, status):
+    if status != "running":
+        return 0, 0
+    base = 5000000 + (int(vmid) % 80) * 250000
+    return base, int(base * 0.35)
+
+
+def _apply_live(rooms, guests, nics, mock):
+    """Overlay guest status and interface rates. Missing counters fall back to a stable simulated rate."""
+    by_id = {}
+    for g in guests or []:
+        try:
+            by_id[int(g.get("vmid"))] = g
+        except (TypeError, ValueError):
+            continue
+    rates = {}
+    source = {}
+    for n in nics or []:
+        try:
+            vid = int(n.get("vmid"))
+        except (TypeError, ValueError):
+            continue
+        slot = rates.setdefault(vid, [0, 0])
+        slot[0] += int(n.get("rx_bps") or 0)
+        slot[1] += int(n.get("tx_bps") or 0)
+        if n.get("counters") == "host":
+            source[vid] = "host"
+        elif vid not in source:
+            source[vid] = "mock"
+    for room in rooms:
+        for u in room["users"]:
+            vid = u.get("vmid")
+            if vid is None or int(vid) not in by_id:
+                if u.get("custom"):
+                    bps = 2000000 + (abs(hash(u.get("device_id") or u["name"])) % 40) * 100000
+                    u["status"] = "running"
+                    u["rx_bps"], u["tx_bps"] = int(bps * 0.4), int(bps * 0.6)
+                    u["bps"] = u["rx_bps"] + u["tx_bps"]
+                    u["live"] = "sim"
+                    u["live_bubble"] = _fmt_bps(u["bps"])
+                else:
+                    u.setdefault("status", "sim")
+                    u.setdefault("bps", 0)
+                    u.setdefault("live", "sim")
+                continue
+            g = by_id[int(vid)]
+            status = g.get("status") or "stopped"
+            u["status"] = status
+            if status != "running":
+                u["rx_bps"] = u["tx_bps"] = u["bps"] = 0
+                u["live"] = source.get(int(vid), "mock" if mock else "host")
+                u["live_bubble"] = "OFF"
+                continue
+            if int(vid) in rates:
+                rx, tx = rates[int(vid)]
+                live = source.get(int(vid), "mock")
+            elif mock:
+                tx, rx = _synth_bps(vid, status)
+                live = "mock"
+            else:
+                tx, rx, live = 0, 0, "none"
+            u["rx_bps"], u["tx_bps"] = int(rx), int(tx)
+            u["bps"] = int(rx) + int(tx)
+            u["live"] = live
+            u["live_bubble"] = _fmt_bps(u["bps"]) if u["bps"] else "0"
+        for rack in room.get("racks") or []:
+            vid = rack.get("vmid")
+            if vid is None or int(vid) not in by_id:
+                continue
+            rack["status"] = by_id[int(vid)].get("status") or "stopped"
+
+
+def _attach_custom(rooms, state, walk):
+    by = {r["id"]: r for r in rooms}
+    occ = {r["id"]: _occupied(r) for r in rooms}
+    for dev in state.get("devices") or []:
+        room = by.get(dev.get("room"))
+        kind = KINDS.get(dev.get("kind"))
+        if not room or not kind:
+            continue
+        policy = room["reaches"]
+        reaches = list(dev.get("reaches") or []) if dev.get("access_custom") else list(policy)
+        reaches = [r for r in reaches if r in REACH and r != room["id"]]
+        routes = {}
+        for dest in reaches:
+            path = _route(walk, room["door"], by[dest]["door"])
+            if path:
+                routes[dest] = path
+        user = _user(len(room["users"]) + 3, dev.get("name") or "device", kind["label"], dev.get("role") or kind["label"],
+                     dev.get("ip") or "", dev.get("activity") or "", dev.get("role") or "", kind["bubble"])
+        user.update(custom=True, device_id=dev.get("id"), kind=dev.get("kind"), sprite=kind["sprite"],
+                    room=room["id"], bridge=dev.get("bridge") or "", port=dev.get("port") or "",
+                    reaches=reaches, access_custom=bool(dev.get("access_custom")), routes=routes,
+                    blocked=[i for i in REACH if i != room["id"] and i not in reaches])
+        slot = _place(kind["sprite"], occ[room["id"]])
+        user["placed"] = bool(slot)
+        room["users"].append(user)
+        if not slot:
+            continue
+        idx = len(room["users"]) - 1
+        if slot["kind"] == "desk":
+            room["desks"].append(dict(x=slot["x"], y=slot["y"], w=slot["w"], h=slot["h"], user=idx))
+        else:
+            room.setdefault("gadgets", []).append(dict(x=slot["x"], y=slot["y"], w=slot["w"], h=slot["h"], user=idx))
+
+
+def payload(model, state_path=None, guests=None, nics=None, port_choices=None, mock=True):
+    """Room definitions, kit metadata, custom devices, free ports, and live rates."""
     rooms = _rooms(model)
     ids = [r["id"] for r in rooms]
     if set(REACH) != set(ids):
         raise RuntimeError("office reachability does not match the room list")
+    for r in rooms:
+        if r["id"] == "wan":
+            for i, rack in enumerate(r["racks"]):
+                rack["vmid"] = _int(model, "CT_ISP_BASE", 9010) + 1 + i
+    state = load_state(state_path)
     by = {r["id"]: r for r in rooms}
     walk = _walkable(rooms)
     matrix = {}
     blocked = {}
     for r in rooms:
-        reaches = list(REACH[r["id"]])
+        stored = (state.get("room_access") or {}).get(r["id"])
+        if isinstance(stored, list):
+            try:
+                reaches = _norm_reaches(stored, r["id"])
+                r["policy"] = "custom"
+            except ValueError:
+                reaches = list(REACH[r["id"]])
+                r["policy"] = "kit"
+        else:
+            reaches = list(REACH[r["id"]])
+            r["policy"] = "kit"
         deny = [i for i in ids if i != r["id"] and i not in reaches]
         r["reaches"] = reaches
         r["blocked"] = deny
+        r["kit_reaches"] = list(REACH[r["id"]])
         routes = {}
         for dest in reaches:
             path = _route(walk, r["door"], by[dest]["door"])
@@ -328,15 +695,24 @@ def payload(model):
                 raise RuntimeError("no corridor from %s to %s" % (r["id"], dest))
             routes[dest] = path
         r["routes"] = routes
+        for u in r["users"]:
+            u["reaches"] = list(reaches)
+            u["blocked"] = list(deny)
         matrix[r["id"]] = reaches
         blocked[r["id"]] = deny
+    _attach_custom(rooms, state, walk)
+    _apply_live(rooms, guests, nics, mock)
+    switches = free_switches(port_choices, state)
     return dict(
         title="Virtual Office",
-        phase=1,
+        phase=4,
         geometry=dict(tile=TILE, cols=WORLD_W, rows=WORLD_H, width=WORLD_W * TILE, height=WORLD_H * TILE,
                       interior_w=IW, interior_h=IH, wall=WALL, hall=HALL, margin=MARGIN),
         rooms=rooms,
         matrix=matrix,
         blocked=blocked,
+        switches=switches,
+        kinds=[dict(id=k, label=v["label"]) for k, v in KINDS.items()],
+        devices=state.get("devices") or [],
         note="Simulated cubicle staff for the Virtual Office. Host bridges are not modified. The lab secrets file is not read.",
     )

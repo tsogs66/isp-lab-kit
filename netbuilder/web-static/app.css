@@ -344,6 +344,19 @@ main:has(#tab-office.on){max-width:none}
 .lg.shut{background:#5a6570}
 .lg.tx{background:#ffe14a;box-shadow:0 0 6px #ffe14a}
 .lg.rx{background:#3dff7a;box-shadow:0 0 6px #3dff7a}
+#tab-office{position:relative}
+.officedrawer{
+  position:absolute;top:46px;right:12px;bottom:8px;width:min(380px,94vw);z-index:6;overflow:auto;
+  padding:14px 16px 18px;background:linear-gradient(180deg,rgba(16,28,44,.98),rgba(8,14,24,.98));
+  border:1px solid rgba(61,240,255,.45);box-shadow:-8px 0 28px rgba(0,0,0,.45);
+}
+.officedrawer.hidden{display:none}
+.officedrawer h2{margin-top:0}
+.officedrawer label{display:flex;flex-direction:column;gap:3px;margin:8px 0;font-size:12px;color:var(--mut)}
+.officedrawer input,.officedrawer select{padding:6px 8px;background:#0c1826;color:#e7f4ff;border:1px solid rgba(61,240,255,.35);font:inherit}
+.office-access-set{border:1px solid rgba(61,240,255,.25);margin:8px 0;padding:6px 8px}
+.office-access-set legend{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9eefff;padding:0 4px}
+.office-access{display:flex;flex-direction:row;align-items:center;gap:6px;margin:3px 0;font-size:12px;color:var(--ink)}
 @media(max-width:900px){
   .office-shell{grid-template-columns:1fr;grid-template-rows:minmax(420px,1fr) minmax(200px,34vh)}
   #tab-office.on{height:auto;min-height:0}

@@ -224,8 +224,8 @@ def api_inventory():
 
 @app.get("/api/office")
 def api_office():
-    """Virtual Office phase 1. Read-only: room plan, segment metadata, reachability, simulated staff."""
-    return OFF.payload(M)
+    """Virtual Office: rooms, custom devices, free ports, and live rates. Read-only."""
+    return _office_view()
 
 
 # ----------------------------------------------------------------------------- ports, rack, topology
@@ -302,6 +302,78 @@ def switch_port_choices(inv=None):
                               host=p.get("host") or "", used=used, occupant=(o or {}).get("name") or ""))
         out.append(dict(bridge=s["bridge"], label=s["label"], model=s["model"], free=free, ports=ports))
     return out
+
+
+OFFICE_LOCK = threading.Lock()
+
+
+def _office_live():
+    """Guest status from inventory, interface rates from the command center when it has polled."""
+    inv = inventory()
+    guests = [dict(vmid=g["vmid"], status=g["status"], name=g["name"]) for g in inv["guests"]]
+    nics = []
+    if CC.state.get("updated") and CC.state.get("nics"):
+        nics = list(CC.state["nics"].values())
+    return guests, nics
+
+
+def _office_view():
+    guests, nics = _office_live()
+    with OFFICE_LOCK:
+        return OFF.payload(M, os.path.join(STATE, "office.json"), guests, nics, switch_port_choices(), mock=(A.mode == "mock"))
+
+
+def _office_body(request_json):
+    if not isinstance(request_json, dict):
+        raise HTTPException(400, "device is required")
+    return request_json
+
+
+@app.post("/api/office/devices")
+async def api_office_add(request: Request):
+    body = _office_body(await request.json())
+    with OFFICE_LOCK:
+        try:
+            dev = OFF.create_device(os.path.join(STATE, "office.json"), M, body, switch_port_choices())
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    return dict(device=dev, office=_office_view())
+
+
+@app.put("/api/office/devices/{dev_id}")
+async def api_office_update(dev_id: str, request: Request):
+    body = _office_body(await request.json())
+    with OFFICE_LOCK:
+        try:
+            dev = OFF.update_device(os.path.join(STATE, "office.json"), M, dev_id, body, switch_port_choices())
+        except KeyError:
+            raise HTTPException(404, "no such device")
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    return dict(device=dev, office=_office_view())
+
+
+@app.delete("/api/office/devices/{dev_id}")
+def api_office_delete(dev_id: str):
+    with OFFICE_LOCK:
+        try:
+            done = OFF.delete_device(os.path.join(STATE, "office.json"), dev_id)
+        except KeyError:
+            raise HTTPException(404, "no such device")
+    return dict(device=done, office=_office_view())
+
+
+@app.put("/api/office/rooms/{room_id}")
+async def api_office_room(room_id: str, request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(400, "room access is required")
+    with OFFICE_LOCK:
+        try:
+            reaches = OFF.set_room_access(os.path.join(STATE, "office.json"), room_id, body.get("reaches") or [], reset=bool(body.get("reset")))
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    return dict(room=room_id, reaches=reaches, office=_office_view())
 
 
 @app.get("/api/rack")
