@@ -198,8 +198,8 @@ function termOpen(tid) {
   const s = {id: "s" + Date.now(), target: t, state: "connecting"};
   s.el = document.createElement("div"); s.el.className = "termpane";
   $("#termPanes").appendChild(s.el);
-  s.term = new Terminal({fontSize: 13, cursorBlink: true, scrollback: 5000, convertEol: false, fontFamily: "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace",
-    theme: {background: "#0b1220", foreground: "#d9e4f5", cursor: "#4f8cff"}});
+  s.term = new Terminal({fontSize: 13, cursorBlink: !window.matchMedia("(prefers-reduced-motion: reduce)").matches, scrollback: 5000, convertEol: false, fontFamily: "ui-monospace,SFMono-Regular,Menlo,Consolas,monospace",
+    theme: {background: "#070e18", foreground: "#d7f6ff", cursor: "#3df0ff", selectionBackground: "#13485c"}});
   s.fit = new FitAddon.FitAddon(); s.term.loadAddon(s.fit); s.term.open(s.el);
   TERM.sessions.push(s); termSelect(s.id); termToggle(true);
   try { s.fit.fit(); } catch (e) {}
@@ -289,15 +289,19 @@ function ccRender(s) {
   CC.events = CC.events.slice(-200);
   const su = s.summary, cap = s.capacity || {}, host = s.host || {};
   const memPct = host.mem_total ? Math.round(100 * (1 - host.mem_avail / host.mem_total)) : 0;
-  let h = '<div class="kpis"><div class="kpi"><b>' + su.running + "/" + su.guests + '</b><span>guests running</span></div><div class="kpi"><b style="color:' + (su.links_down ? "var(--warn)" : "var(--ok)") + '">' + (su.nics - su.links_down) + "/" + su.nics + '</b><span>NIC links up</span></div>' +
-    '<div class="kpi"><b style="color:' + (su.ping_ok < su.ping_total ? "var(--bad)" : "var(--ok)") + '">' + su.ping_ok + "/" + su.ping_total + '</b><span>devices answer ping</span></div>' +
-    '<div class="kpi"><b>' + memPct + '%</b><span>host RAM used · ' + esc(cap.total_gb || "") + ' GB</span></div><div class="kpi"><b style="color:' + (cap.state === "ok" ? "var(--ok)" : cap.state === "warn" ? "var(--warn)" : "var(--bad)") + '">' + esc(cap.state || "-") + '</b><span>capacity</span></div></div>';
+  const cpuLoad = host.threads ? Math.min(100, Math.round(100 * ((host.load && host.load[0]) || 0) / host.threads)) : 0;
+  let h = '<div class="gauges">' +
+    gauge(cpuLoad, "CPU", (host.load && host.load[0] != null ? host.load[0] : "–"), esc(host.cpu || "") + (host.threads ? " · " + host.threads + " thr" : ""), cpuLoad > 75 ? "warn" : "info") +
+    gauge(memPct, "RAM", memPct + "%", esc(cap.free_gb != null ? cap.free_gb + " GB free" : ""), cap.state === "warn" ? "warn" : cap.state === "bad" ? "bad" : "ok") +
+    gauge(su.ping_total ? 100 * su.ping_ok / su.ping_total : 0, "SESS", su.ping_ok + "/" + su.ping_total, "devices answering", su.ping_ok < su.ping_total ? "bad" : "ok") +
+    gauge(su.nics ? 100 * (su.nics - su.links_down) / su.nics : 0, "LINK", (su.nics - su.links_down) + "/" + su.nics, "NICs up", su.links_down ? "warn" : "ok") +
+    "</div>";
   h += '<div class="ccgrid"><div>';
   h += '<div class="card"><h3 style="margin-top:0">Devices</h3><div class="ccdevs">' + s.guests.map(g => {
     const p = Object.values(s.pings).find(x => x.vmid === g.vmid);
     const cpu = g.status === "running" ? Math.round((g.cpu || 0) * 100) : 0, mem = g.maxmem ? Math.round(100 * (g.mem || 0) / g.maxmem) : 0;
     return '<div class="ccdev ' + g.status + '"><div><i class="dot ' + g.status + '"></i><b>' + esc(g.name) + '</b> <span class="cite">' + g.vmid + " " + esc(g.type || "") + "</span></div>" +
-      '<div class="bars"><span title="CPU">CPU<i style="width:' + Math.min(100, cpu) + '%"></i></span><span title="RAM">RAM<i style="width:' + mem + '%"></i></span></div>' +
+      '<div class="mrings">' + miniRing(cpu, "CPU") + miniRing(mem, "RAM") + "</div>" +
       '<div class="cite">' + (p ? (p.rtt != null ? "ping " + p.rtt + " ms" : '<b style="color:var(--bad)">no ping</b>') + " · " + esc(p.ip) : "") + "</div></div>";
   }).join("") + "</div></div>";
   const nics = s.nics.filter(n => n.cable || n.bridge !== "labjump").sort((a, b) => (b.tx_bps || 0) + (b.rx_bps || 0) - (a.tx_bps || 0) - (a.rx_bps || 0));

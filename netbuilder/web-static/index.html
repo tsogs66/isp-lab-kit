@@ -31,7 +31,7 @@
   <section id="tab-topo" class="tab">
     <div class="toolbar"><label><input type="checkbox" id="topoSetup"> show SETUP net (labjump)</label><label><input type="checkbox" id="topoLabels"> link labels (VLAN · IP · cable)</label>
       <span class="legend"><i class="lg up"></i>up <i class="lg down"></i>unplugged <i class="lg off"></i>guest off <i class="lg mm"></i>plan mismatch</span>
-      <button id="topoFit" class="small">Fit</button></div>
+      <button id="topoOut" class="small" title="Zoom out">−</button><button id="topoIn" class="small" title="Zoom in">+</button><button id="topoFit" class="small">Fit</button><span id="topoZoom" class="cite"></span></div>
     <div id="cy"></div>
   </section>
   <section id="tab-rack" class="tab">
@@ -39,7 +39,7 @@
       <label>Show <select id="rackFilter"></select></label>
       <label><input type="checkbox" id="rackSetup"> SETUP net</label>
       <label class="edit"><input type="checkbox" id="editMode"> Edit mode</label>
-      <button id="zoomOut" class="small">−</button><button id="zoomIn" class="small">+</button>
+      <button id="zoomOut" class="small" title="Zoom out">−</button><button id="zoomIn" class="small" title="Zoom in">+</button><button id="rackFit" class="small" title="Fit the diagram to the screen">Fit</button><span id="zoomLbl" class="cite"></span>
       <span class="legend"><i class="lg up"></i>up <i class="lg down"></i>unplugged <i class="lg off"></i>guest off <i class="lg mm"></i>mismatch · thick = trunk &nbsp;·&nbsp; connector: <b style="color:#f5b82e">SFP+</b> = 10G cage (gold outline) · <b style="color:#6b86a8">SFP</b> = 1G cage · <b style="color:#3aa79b">combo</b> = 1G RJ45/SFP · <b style="color:#8a63c9">PON</b> = EPON SFP · square with notch = RJ45 · dashed = lab-only VM NIC</span>
     </div>
     <div id="editHint" class="hint hidden">Edit mode: drag the round end of a cable (at the switch) to another switch port, or click a cable to unplug / plug it. Nothing changes until you confirm.</div>
@@ -63,6 +63,7 @@
 </div>
 <aside id="panel" class="panel hidden"><button class="x" id="panelClose" aria-label="close">×</button><div id="panelBody"></div></aside>
 <div id="toast" class="toast hidden"></div>
+<div id="cableInfo" class="cableinfo hidden" role="status"></div>
 <script src="/static/vendor/cytoscape.min.js"></script>
 <script src="/static/vendor/xterm.js"></script>
 <script src="/static/vendor/xterm-addon-fit.js"></script>
