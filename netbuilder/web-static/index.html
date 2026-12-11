@@ -15,6 +15,7 @@
     <button data-tab="dash" class="on">Dashboard</button>
     <button data-tab="topo">Topology</button>
     <button data-tab="rack">Cables</button>
+    <button data-tab="office">Virtual Office</button>
     <button data-tab="plan">Port planner</button>
     <button data-tab="sim">Plug in a device</button>
     <button data-tab="qos">QoS</button>
@@ -53,6 +54,21 @@
     <div id="rackWrap"><svg id="rack"></svg></div>
     <div id="tip" class="tip hidden"></div>
   </section>
+  <section id="tab-office" class="tab">
+    <div class="toolbar" id="officeBar">
+      <button type="button" id="officePlay" class="small">Pause</button>
+      <button type="button" id="officeOut" class="small" title="Zoom out">−</button>
+      <button type="button" id="officeIn" class="small" title="Zoom in">+</button>
+      <button type="button" id="officeFit" class="small">Fit</button>
+      <span id="officeZoom" class="cite"></span>
+      <span class="legend"><i class="lg sel"></i>selected <i class="lg open"></i>reachable <i class="lg shut"></i>blocked · <i class="lg tx"></i>TX <i class="lg rx"></i>RX</span>
+      <span class="cite">Click a room or a person at a desk</span>
+    </div>
+    <div class="office-shell">
+      <div id="officeView"><canvas id="officeCanvas" aria-label="Virtual office map"></canvas></div>
+      <aside id="officeInspector" class="card"></aside>
+    </div>
+  </section>
   <section id="tab-plan" class="tab"></section>
   <section id="tab-sim" class="tab"></section>
   <section id="tab-qos" class="tab"></section>
@@ -75,6 +91,7 @@
 <script src="/static/vendor/xterm.js"></script>
 <script src="/static/vendor/xterm-addon-fit.js"></script>
 <script src="/static/app.js"></script>
+<script src="/static/office.js"></script>
 <script src="/static/v2.js"></script>
 </body>
 </html>

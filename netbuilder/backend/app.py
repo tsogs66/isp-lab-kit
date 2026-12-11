@@ -28,6 +28,7 @@ from fwmodel import FlowEngine
 from labmodel import LabModel, mac_for, port_media
 from planner import Planner, plan_to_scenario
 from simulator import DEVICE_TYPES, Simulator
+import office as OFF
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NB_DIR = os.path.dirname(HERE)
@@ -219,6 +220,12 @@ def meta():
 @app.get("/api/inventory")
 def api_inventory():
     return inventory()
+
+
+@app.get("/api/office")
+def api_office():
+    """Virtual Office phase 1. Read-only: room plan, segment metadata, reachability, simulated staff."""
+    return OFF.payload(M)
 
 
 # ----------------------------------------------------------------------------- ports, rack, topology
