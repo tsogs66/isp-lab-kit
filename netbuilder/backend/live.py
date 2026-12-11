@@ -1,5 +1,5 @@
-"""Command center (phase 2, read-only): live status of every lab guest, NIC link and cable counters, reachability,
-host capacity and an event feed. Quick actions are listed but disabled until phase 4.
+"""Command center: live status of every lab guest, NIC link and cable counters, reachability,
+host capacity and an event feed. Phase 4 turns on the four quick actions (power, link_down, multi-command, config push).
 
 Sources (no new Proxmox rights needed):
 - Proxmox guest list (VM.Audit): status, CPU, RAM, uptime                       every 5 s
@@ -20,10 +20,36 @@ HOST_DEFAULT = dict(cpu="AMD Ryzen 7 H255 (8 cores / 16 threads)", cores=8, thre
 # Capacity rules (shown on the Host tile now; phase 3 provisioning will enforce them before any create/clone).
 CAPACITY = dict(ram_warn_pct=80, ram_block_free_gb=4, vcpu_warn_ratio=3, disk_warn_pct=85,
                 note="64 GB host: keep at least 4 GB free after a change; warn at 80% of RAM committed or more than 3 vCPUs per thread (48 on 16 threads).")
-QUICK_ACTIONS = [dict(id="reboot", label="Reboot guest", needs="VM.PowerMgmt"),
-                 dict(id="shut_port", label="Shut / no-shut a port (link_down)", needs="VM.Config.Network (already granted)"),
-                 dict(id="run_cmd", label="Run a command on many devices", needs="terminal allowlist + confirm"),
-                 dict(id="push_config", label="Push config with diff and rollback", needs="phase 4")]
+QUICK_ACTIONS = [dict(id="reboot", label="Reboot guest", needs="VM.PowerMgmt (NB_POWER=1) or NB_MODE=mock"),
+                 dict(id="shut_port", label="Shut / no-shut a port (link_down)", needs="VM.Config.Network (NB_ALLOW_EDIT=1)"),
+                 dict(id="run_cmd", label="Run a command on many devices", needs="lab SSH allowlist + confirm"),
+                 dict(id="push_config", label="Push config with diff and rollback", needs="staged snapshot + confirm")]
+
+
+def quick_action_view(mock, power, allow_edit, terminal=True):
+    """Button state for the Command Center. Mock mode can reboot guests without VM.PowerMgmt."""
+    power_ok = bool(mock or power)
+    specs = {
+        "reboot": (power_ok,
+                   "Start, stop, reboot or shutdown one lab guest. Confirm shows the guest, the qm/pct command and the Proxmox API call."
+                   if power_ok else
+                   "Power actions are off in live mode (the token has no VM.PowerMgmt). Enable them with: NB_POWER=1 bash ./scripts/20-netbuilder.sh"),
+        "shut_port": (bool(allow_edit),
+                      "Shut or no-shut one lab-bridge NIC (link_down). vmbr* and other non-lab bridges are refused."
+                      if allow_edit else
+                      "Port changes are off (NB_ALLOW_EDIT=0). The token has no VM.Config.Network."),
+        "run_cmd": (bool(terminal),
+                    "Run one command on the lab SSH allowlist, concurrently, with a per-device timeout."
+                    if terminal else
+                    "Device commands are off because the terminal is off (NB_TERMINAL=0)."),
+        "push_config": (True,
+                        "Preview a unified diff, then apply. A timestamped backup under the state dir can be rolled back."),
+    }
+    out = []
+    for a in QUICK_ACTIONS:
+        enabled, why = specs[a["id"]]
+        out.append(dict(a, enabled=bool(enabled), why=why))
+    return out
 
 
 def host_info(mock=False):
@@ -104,10 +130,11 @@ async def ping(ip, timeout=1):
 
 
 class CommandCenter:
-    def __init__(self, adapter, model, inventory_fn, ping_targets, mock):
+    def __init__(self, adapter, model, inventory_fn, ping_targets, mock, flags_fn=None):
         self.A, self.M, self.inventory_fn = adapter, model, inventory_fn
         self.ping_targets = ping_targets   # [(name, vmid, ip)]
         self.mock = mock
+        self.flags_fn = flags_fn or (lambda: dict(power=False, allow_edit=True, terminal=True))
         self.events = []
         self.seq = 0
         self.state = dict(guests={}, nics={}, pings={}, host={}, capacity={}, updated=0, errors=[])
@@ -127,7 +154,7 @@ class CommandCenter:
             self.task = asyncio.ensure_future(self.loop())
 
     async def loop(self):
-        self.event("info", "netbuilder", "command center started (read-only%s)" % (", MOCK data" if self.mock else ""))
+        self.event("info", "netbuilder", "command center started%s" % (" (MOCK data)" if self.mock else ""))
         while True:
             try:
                 await self.poll()
@@ -230,9 +257,14 @@ class CommandCenter:
         g = list(s["guests"].values())
         up = sum(1 for x in g if x["status"] == "running")
         nics = list(s["nics"].values())
+        fl = dict(power=False, allow_edit=True, terminal=True)
+        fl.update(self.flags_fn() or {})
         return dict(updated=s["updated"], mock=self.mock, errors=s["errors"],
                     summary=dict(guests=len(g), running=up, stopped=len(g) - up, nics=len(nics),
                                  links_down=sum(1 for n in nics if n["link_down"]),
                                  ping_ok=sum(1 for p in s["pings"].values() if p["rtt"] is not None), ping_total=len(s["pings"])),
                     guests=sorted(g, key=lambda x: x["vmid"]), nics=nics, pings=s["pings"], host=s["host"], capacity=s["capacity"],
-                    events=[e for e in self.events if e["id"] > since][-100:], quick_actions=[dict(a, enabled=False, why="disabled until phase 4 (next round)") for a in QUICK_ACTIONS])
+                    events=[e for e in self.events if e["id"] > since][-100:],
+                    quick_actions=quick_action_view(self.mock, fl["power"], fl["allow_edit"], fl.get("terminal", True)),
+                    capabilities=dict(power=bool(self.mock or fl["power"]), edit=bool(fl["allow_edit"]),
+                                      terminal=bool(fl.get("terminal", True)), mock=self.mock))

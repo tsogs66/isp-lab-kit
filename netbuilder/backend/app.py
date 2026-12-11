@@ -1,6 +1,6 @@
-"""Network Builder backend (FastAPI): part 1 + v2 phases 0-2 (catalog, login, terminal, command center). Lab only: every read and write is limited to lab-* guests (VMID
-9000-9799) and the lab bridges from lab.conf. Proxmox is reached with a dedicated API token; the token, the lab
-secrets and the SSH key never leave this process.
+"""Network Builder backend (FastAPI): part 1 + v2 phases 0-4 (catalog, login, terminal, command center, quick actions).
+Lab only: every read and write is limited to lab-* guests (VMID 9000-9799) and the lab bridges from lab.conf.
+Proxmox is reached with a dedicated API token; the token, the lab secrets and the SSH key never leave this process.
 
 Run (dev):  NB_MODE=mock uvicorn app:app --app-dir netbuilder/backend --port 8090
 """
@@ -22,6 +22,7 @@ import catalog as CAT
 import links as LK
 import live as LIVE
 import qos as Q
+import quick as QU
 import terminal as TERM
 from adapters import AdapterError, MockAdapter, ProxmoxAPI, parse_net, parse_kv, set_net_fields
 from fwmodel import FlowEngine
@@ -36,6 +37,7 @@ MODE = os.environ.get("NB_MODE", "mock")
 STATE = os.environ.get("NB_STATE_DIR") or os.path.join(NB_DIR, ".state-dev")
 ACTION_LOG = os.environ.get("NB_ACTION_LOG") or os.path.join(STATE, "netbuilder-actions.log")
 ALLOW_EDIT = os.environ.get("NB_ALLOW_EDIT", "1") == "1"
+POWER = os.environ.get("NB_POWER", "0") == "1"
 CHECK_CMD = os.environ.get("NB_CHECK_CMD", "sudo -n /usr/local/sbin/netbuilder-check").split()
 PUBLIC_HOST = os.environ.get("NB_PUBLIC_HOST", "192.168.100.2")
 PORT = int(os.environ.get("NB_PORT", "8090"))
@@ -69,6 +71,19 @@ def audit(entry):
             CC.event("info", "terminal", "%s %s %s" % (e.get("user", ""), "opened" if e["event"] == "term_open" else "closed", e.get("target", "")))
         elif e["event"] in ("login_ok", "login_fail", "login_locked", "logout"):
             CC.event("warn" if e["event"] != "login_ok" and e["event"] != "logout" else "info", "login", "%s %s" % (e["event"], e.get("user", "")))
+        elif e["event"] == "cc_power":
+            CC.event("warn" if e.get("action") in ("stop", "shutdown") else "info", e.get("guest") or "power",
+                     "%s (%s)" % (e.get("action"), e.get("command")))
+        elif e["event"] == "cc_port":
+            CC.event("warn" if e.get("action") == "unplug" else "ok", e.get("guest") or "port",
+                     "%s %s" % (e.get("key"), "shut (link_down=1)" if e.get("action") == "unplug" else "no-shut (link_down=0)"))
+        elif e["event"] == "cc_run":
+            CC.event("info", "command", "ran on %s" % ", ".join(e.get("targets") or []))
+        elif e["event"] == "cc_config":
+            CC.event("info", e.get("target") or "config", "config %s (backup %s)" % (
+                "rolled back" if e.get("rollback") else "applied", e.get("backup") or ""))
+        elif e["event"] == "cc_refuse":
+            CC.event("warn", "command", e.get("reason") or "refused")
 
 
 AUTH = AU.Auth(AUTH_FILE, audit)
@@ -86,7 +101,7 @@ def make_adapter():
 
 
 A = make_adapter()
-app = FastAPI(title="ISP Lab Network Builder", version="2.0-phase2", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
+app = FastAPI(title="ISP Lab Network Builder", version="2.0-phase4", docs_url="/api/docs", redoc_url=None, openapi_url="/api/openapi.json")
 PUBLIC = {"/login", "/api/login", "/api/session", "/api/health", "/favicon.ico"}
 
 
@@ -123,6 +138,11 @@ async def require_login(request: Request, call_next):
 @app.exception_handler(AdapterError)
 def _adapter_err(request, exc):
     return JSONResponse(status_code=502, content=dict(error=str(exc)))
+
+
+@app.exception_handler(QU.QuickError)
+def _quick_err(request, exc):
+    return JSONResponse(status_code=exc.status, content=dict(detail=exc.detail))
 
 
 # ----------------------------------------------------------------------------- inventory
@@ -212,7 +232,8 @@ def inventory():
 def meta():
     return dict(mode=A.mode, edit_allowed=ALLOW_EDIT, kit=KIT, port=PORT, public_host=PUBLIC_HOST,
                 tunnel="ssh -L %d:127.0.0.1:%d root@%s" % (PORT, PORT, PUBLIC_HOST), lab_bridges=M.lab_bridges,
-                flags=dict(NB_ALLOW_EDIT=ALLOW_EDIT, NB_TERMINAL=TERMINAL, NB_TERMINAL_ROOT=TERMINAL_ROOT, provisioning=False, quick_actions=False),
+                flags=dict(NB_ALLOW_EDIT=ALLOW_EDIT, NB_TERMINAL=TERMINAL, NB_TERMINAL_ROOT=TERMINAL_ROOT, NB_POWER=POWER,
+                           provisioning=False, quick_actions=True),
                 catalog=dict(models=len(CATALOG.models), library_commit=(CATALOG.meta.get("commit") or "")[:12], imported=CATALOG.meta.get("imported", "")))
 
 
@@ -573,11 +594,10 @@ def _actions():
     return out
 
 
-@app.post("/api/cable/apply")
-async def cable_apply(request: Request):
+def _apply_cable(req):
+    """Apply a previewed cable change. Digest is sent to Proxmox; a stale preview token is refused."""
     if not ALLOW_EDIT:
         raise HTTPException(403, "edits are disabled (NB_ALLOW_EDIT=0)")
-    req = await request.json()
     with LOCK:
         pv = _preview(req)
         if req.get("token") != pv["token"]:
@@ -585,13 +605,19 @@ async def cable_apply(request: Request):
         A.set_net(pv["kind"], pv["vmid"], pv["key"], pv["new"], pv["digest"] or None)
         aid = "a%d" % int(time.time() * 1000)
         entry = dict(id=aid, time=time.strftime("%Y-%m-%d %H:%M:%S %z"), mode=A.mode, action=pv["action"], vmid=pv["vmid"], guest=pv["guest"],
-                     key=pv["key"], old=pv["old"], new=pv["new"], command=pv["command"], undo_command=pv["undo_command"], effect=pv["effect"])
+                     key=pv["key"], old=pv["old"], new=pv["new"], command=pv["command"], undo_command=pv["undo_command"], effect=pv["effect"],
+                     digest=pv.get("digest") or "")
         _log(entry)
         if pv["action"] == "move" and pv.get("port"):
             st = _ports_state()
             st["%s:%s" % (pv["vmid"], pv["idx"])] = dict(bridge=parse_net(pv["kind"], pv["new"])["bridge"], port=pv["port"])
             _save_ports_state(st)
     return entry
+
+
+@app.post("/api/cable/apply")
+async def cable_apply(request: Request):
+    return _apply_cable(await request.json())
 
 
 @app.post("/api/cable/undo/{aid}")
@@ -1031,12 +1057,73 @@ async def ws_term(ws: WebSocket):
         pass
 
 
-# ----------------------------------------------------------------------------- v2 phase 2: command center (read-only)
+# ----------------------------------------------------------------------------- v2 phase 2 + 4: command center and quick actions
 def _ping_targets():
     return [(tid, vmid, ip) for tid, vmid, _u, ip, _l, _o in TERM.ssh_target_table(M.c)]
 
 
-CC = LIVE.CommandCenter(A, M, inventory, _ping_targets(), A.mode == "mock")
+def _cc_flags():
+    return dict(power=POWER, allow_edit=ALLOW_EDIT, terminal=TERMINAL)
+
+
+def _pve_node():
+    return getattr(A, "node", None) or os.environ.get("NB_NODE") or ("mock" if A.mode == "mock" else "pve")
+
+
+def _user(request):
+    return getattr(request.state, "user", "") or ""
+
+
+def _choices():
+    return QU.ssh_choices(M.c, A.list_guests(), M)
+
+
+def _one_target(tid):
+    row = next((c for c in _choices() if c["id"] == tid), None)
+    if not row:
+        raise QU.QuickError(403, "refused: %s is not an allowed lab SSH target" % tid)
+    return row
+
+
+def _port_preview(req):
+    shut = req.get("shut", req.get("action"))
+    if shut in (True, 1, "1", "true", "shut", "unplug"):
+        action, shutting = "unplug", True
+    elif shut in (False, 0, "0", "false", "noshut", "no-shut", "plug"):
+        action, shutting = "plug", False
+    else:
+        raise QU.QuickError(400, "shut must be true (link_down=1) or false (link_down=0)")
+    pv = dict(_preview(dict(vmid=req.get("vmid"), idx=req.get("idx"), action=action)))
+    br = parse_net(pv["kind"], pv["old"]).get("bridge")
+    QU.assert_lab_bridge(M, br)
+    pv["shut"] = shutting
+    pv["before_link"] = "up (link_down=0)" if shutting else "down (link_down=1)"
+    pv["after_link"] = "down (link_down=1)" if shutting else "up (link_down=0)"
+    return pv
+
+
+def _config_text(target, req, allow_empty=False):
+    text = req.get("text")
+    if req.get("preset") and not (isinstance(text, str) and text.strip()):
+        text = QU.preset_by_id(target, _scenarios(), req.get("preset"))["text"]
+    return QU.assert_config(text, allow_empty=allow_empty)
+
+
+async def _push_config(target, text):
+    kind = QU.push_kind(target.get("os"), text)
+    if A.mode == "mock":
+        return dict(ok=True, mode="mock", kind=kind, rc=0,
+                    note="MOCK: snapshot saved locally; no device was contacted")
+    try:
+        return await QU.push_remote(target, text, SSH_KEY, BROKER.known)
+    except QU.QuickError as e:
+        return dict(ok=False, mode="live", kind=kind, rc=1, note=e.detail)
+    except Exception as e:  # noqa: BLE001 — the local snapshot is already saved; surface why the push failed
+        return dict(ok=False, mode="live", kind=kind, rc=1, note=type(e).__name__)
+
+
+CC = LIVE.CommandCenter(A, M, inventory, _ping_targets(), A.mode == "mock", flags_fn=_cc_flags)
+CFG = QU.ConfigStore(STATE)
 
 
 @app.on_event("startup")
@@ -1072,9 +1159,137 @@ async def api_cc_stream(request: Request):
     return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
-@app.post("/api/cc/action/{aid}")
-def api_cc_action(aid: str):
-    raise HTTPException(403, "quick actions are disabled until the next phase (read-only command center)")
+@app.get("/api/cc/targets")
+def api_cc_targets():
+    return dict(targets=_choices())
+
+
+@app.post("/api/cc/power/preview")
+async def api_cc_power_preview(request: Request):
+    req = await request.json()
+    g = QU.lab_guest(A, M, req.get("vmid"))
+    return QU.power_preview(g, req.get("action"), _pve_node(), POWER, A.mode == "mock")
+
+
+@app.post("/api/cc/power/apply")
+async def api_cc_power_apply(request: Request):
+    req = await request.json()
+    g = QU.lab_guest(A, M, req.get("vmid"))
+    pv = QU.power_apply(A, g, req.get("action"), req.get("token"), _pve_node(), POWER, A.mode == "mock")
+    audit(dict(event="cc_power", user=_user(request), guest=pv["guest"], vmid=pv["vmid"], action=pv["action"],
+               command=pv["command"], api=pv["api"], mock=pv["mock"]))
+    return pv
+
+
+@app.post("/api/cc/port/preview")
+async def api_cc_port_preview(request: Request):
+    return _port_preview(await request.json())
+
+
+@app.post("/api/cc/port/apply")
+async def api_cc_port_apply(request: Request):
+    req = await request.json()
+    pv = _port_preview(req)
+    entry = _apply_cable(dict(vmid=pv["vmid"], idx=pv["idx"], action=pv["action"], token=req.get("token")))
+    audit(dict(event="cc_port", user=_user(request), guest=entry["guest"], vmid=entry["vmid"], key=entry["key"],
+               action=entry["action"], command=entry["command"]))
+    entry["before_link"] = pv["before_link"]
+    entry["after_link"] = pv["after_link"]
+    entry["api"] = pv["api"]
+    return entry
+
+
+@app.post("/api/cc/run")
+async def api_cc_run(request: Request):
+    if not TERMINAL:
+        raise QU.QuickError(403, "Device commands are off because the terminal is off (NB_TERMINAL=0).")
+    req = await request.json()
+    try:
+        targets = QU.resolve_targets(req.get("targets"), _choices())
+        timeout = QU.clamp_timeout(req.get("timeout"))
+        runner = QU.make_runner(A.mode == "mock", SSH_KEY, BROKER.known, timeout)
+        command, timeout, results = await QU.run_targets(targets, req.get("command"), timeout, runner)
+    except QU.QuickError as e:
+        if e.status == 403 and "secret" in e.detail:
+            audit(dict(event="cc_refuse", user=_user(request), reason="refused a command that would read lab secrets"))
+        raise
+    audit(dict(event="cc_run", user=_user(request), targets=[t["id"] for t in targets], command=command, mock=A.mode == "mock",
+               results=[dict(id=r["id"], rc=r["rc"], seconds=r["seconds"]) for r in results]))
+    return dict(command=command, timeout=timeout, mock=A.mode == "mock", results=results)
+
+
+@app.get("/api/cc/config/presets")
+def api_cc_presets(target: str):
+    t = _one_target(target)
+    return [dict(id=p["id"], title=p["title"], origin=p["origin"]) for p in QU.presets_for(t, _scenarios())]
+
+
+@app.get("/api/cc/config/preset")
+def api_cc_preset(target: str, id: str):
+    t = _one_target(target)
+    p = QU.preset_by_id(t, _scenarios(), id)
+    return dict(id=p["id"], title=p["title"], origin=p["origin"], text=p["text"])
+
+
+@app.get("/api/cc/config/backups")
+def api_cc_backups(target: str):
+    t = _one_target(target)
+    return CFG.backups(t["id"])
+
+
+@app.post("/api/cc/config/preview")
+async def api_cc_config_preview(request: Request):
+    req = await request.json()
+    t = _one_target(req.get("target"))
+    text = _config_text(t, req)
+    pv = CFG.preview(t["id"], text)
+    pv["guest"] = t["guest"]
+    pv["os"] = t["os"]
+    pv["kind"] = QU.push_kind(t["os"], text)
+    return pv
+
+
+@app.post("/api/cc/config/apply")
+async def api_cc_config_apply(request: Request):
+    req = await request.json()
+    t = _one_target(req.get("target"))
+    allow_empty = bool(req.get("allow_empty"))
+    text = _config_text(t, req, allow_empty=allow_empty)
+    pv = CFG.apply(t["id"], text, req.get("token"), _user(request), allow_empty=allow_empty)
+    remote = await _push_config(t, pv["after"])
+    pv["remote"] = remote
+    pv["guest"] = t["guest"]
+    audit(dict(event="cc_config", user=_user(request), target=t["id"], guest=t["guest"], backup=pv["backup"],
+               bytes=pv["bytes"], rollback=False, remote=remote.get("mode"), remote_ok=bool(remote.get("ok")), kind=remote.get("kind")))
+    return pv
+
+
+@app.post("/api/cc/config/rollback/preview")
+async def api_cc_rollback_preview(request: Request):
+    req = await request.json()
+    t = _one_target(req.get("target"))
+    text = CFG.read_backup(t["id"], req.get("backup"))
+    pv = CFG.preview(t["id"], text, allow_empty=True)
+    pv["guest"] = t["guest"]
+    pv["rollback_of"] = req.get("backup")
+    pv["kind"] = QU.push_kind(t["os"], text)
+    return pv
+
+
+@app.post("/api/cc/config/rollback")
+async def api_cc_rollback(request: Request):
+    req = await request.json()
+    t = _one_target(req.get("target"))
+    text = CFG.read_backup(t["id"], req.get("backup"))
+    pv = CFG.apply(t["id"], text, req.get("token"), _user(request), allow_empty=True)
+    remote = await _push_config(t, pv["after"])
+    pv["remote"] = remote
+    pv["guest"] = t["guest"]
+    pv["rollback_of"] = req.get("backup")
+    audit(dict(event="cc_config", user=_user(request), target=t["id"], guest=t["guest"], backup=pv["backup"],
+               bytes=pv["bytes"], rollback=True, of=req.get("backup"), remote=remote.get("mode"),
+               remote_ok=bool(remote.get("ok")), kind=remote.get("kind")))
+    return pv
 
 
 # ----------------------------------------------------------------------------- static frontend

@@ -1,4 +1,4 @@
-/* Network Builder v2 tabs: Catalog (phase 0), Terminal drawer + tab (phase 1), Command center (phase 2, read-only).
+/* Network Builder v2 tabs: Catalog (phase 0), Terminal drawer + tab (phase 1), Command center (phase 2) and quick actions (phase 4).
    Plain JS, loaded after app.js (uses its helpers: $, $$, esc, api, panel, toast, sv, portShape, BADGE_COL, MEDIA_TAG). */
 "use strict";
 
@@ -267,14 +267,33 @@ function termLeaveTab() {
   if (TERM.enabled) $("#termDrawer").classList.remove("hidden");
 }
 
-/* ================= Command center (read-only) ================= */
+/* ================= Command center + quick actions ================= */
 const CC = {es: null, snap: null, events: [], filter: "", all: false};
+function qaClose() { $("#panel").classList.add("hidden"); }
+function qaAction(id) {
+  return ((CC.snap && CC.snap.quick_actions) || []).find(a => a.id === id) || {id: id, enabled: false, label: id, why: "Command center has not loaded yet."};
+}
+function qaBlocked(a) {
+  panel("<h2>" + esc(a.label) + '</h2><div class="verdict chg">' + esc(a.why) + "</div>" +
+    (a.id === "reboot" ? "<p>In live mode the API token needs <b>VM.PowerMgmt</b> on lab guests only. Turn it on with:</p><pre>NB_POWER=1 bash ./scripts/20-netbuilder.sh</pre><p class=\"cite\">NB_MODE=mock runs start, stop, reboot and shutdown with no token, so this page can be used without Proxmox.</p>" : "") +
+    '<p><button class="ghost" id="qaCancel">Close</button></p>');
+  $("#qaCancel").onclick = qaClose;
+}
+function diffHtml(diff) {
+  return '<pre class="diff">' + String(diff || "").split("\n").map(ln => {
+    let c = "";
+    if (ln.indexOf("+") === 0 && ln.indexOf("+++") !== 0) c = "diff-add";
+    else if (ln.indexOf("-") === 0 && ln.indexOf("---") !== 0) c = "diff-del";
+    else if (ln.indexOf("@@") === 0) c = "diff-hunk";
+    return '<span class="' + c + '">' + esc(ln) + "</span>";
+  }).join("\n") + "</pre>";
+}
 function fmtBps(b) { if (b == null) return "–"; if (b >= 1e9) return (b / 1e9).toFixed(1) + " Gb/s"; if (b >= 1e6) return (b / 1e6).toFixed(1) + " Mb/s"; if (b >= 1e3) return (b / 1e3).toFixed(0) + " kb/s"; return b + " b/s"; }
 function ccStop() { if (CC.es) { CC.es.close(); CC.es = null; } }
 window.ccStop = ccStop;
 async function loadCC() {
   const el = $("#tab-cc");
-  el.innerHTML = '<div class="toolbar"><b>Command center</b><span id="ccLive" class="tag">connecting…</span><span class="cite">Read-only: live status from Proxmox and the host. Quick actions arrive in the next phase.</span></div><div id="ccBody"><p class="muted">Loading…</p></div>';
+  el.innerHTML = '<div class="toolbar"><b>Command center</b><span id="ccLive" class="tag">connecting…</span><span class="cite">Live status from Proxmox and the host. Quick actions ask you to confirm the exact command first.</span></div><div id="ccBody"><p class="muted">Loading…</p></div>';
   try { ccRender(await api("cc/snapshot")); } catch (e) { $("#ccBody").innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; return; }
   ccStop();
   CC.es = new EventSource("/api/cc/stream");
@@ -314,10 +333,181 @@ function ccRender(s) {
   h += '<div class="card"><h3 style="margin-top:0">Host</h3><div>' + esc(host.cpu || "") + " · " + esc(host.threads || "") + ' threads</div><div class="cite">load ' + (host.load || []).join(" / ") + " · RAM available " + esc(cap.free_gb) + " GB of " + esc(cap.total_gb) + " GB · running guests commit " + esc(cap.committed_running_gb) + " GB (" + esc(cap.committed_pct) + "%) · " + esc(cap.vcpus_running) + " vCPUs</div>" +
     (cap.messages && cap.messages.length ? cap.messages.map(m => '<div class="verdict chg">' + esc(m) + "</div>").join("") : "") + '<div class="cite">' + esc((cap.rules || {}).note || "") + "</div></div>";
   h += '<div class="card"><h3 style="margin-top:0">Events</h3><div class="ccevents">' + CC.events.slice().reverse().slice(0, 60).map(e => '<div class="ev ' + e.level + '"><span class="cite">' + esc(e.time) + "</span> <b>" + esc(e.source) + "</b> " + esc(e.text) + "</div>").join("") + "</div></div>";
-  h += '<div class="card"><h3 style="margin-top:0">Quick actions</h3>' + s.quick_actions.map(a => '<button class="ghost small" disabled title="' + esc(a.why) + '">' + esc(a.label) + "</button> ").join("") + '<div class="cite">Disabled: the command center is read-only in this phase.</div></div>';
+  h += '<div class="card" id="qaCard"><h3 style="margin-top:0">Quick actions</h3><div class="qa-actions">' + (s.quick_actions || []).map(a =>
+    '<button type="button" class="small' + (a.enabled ? "" : " ghost") + '" data-qa="' + esc(a.id) + '" title="' + esc(a.why) + '">' + esc(a.label) + "</button>").join("") +
+    '</div><div class="cite">Lab guests only (VMID 9000–9799, name lab-*). Nothing runs until the confirm step shows the exact command.</div></div>';
   h += "</div></div>";
   const q = document.activeElement && document.activeElement.id === "ccNicQ";
   body.innerHTML = h;
   const inp = $("#ccNicQ"); inp.oninput = e => { CC.filter = e.target.value; ccRender(CC.snap); const i2 = $("#ccNicQ"); i2.focus(); i2.setSelectionRange(i2.value.length, i2.value.length); };
   if (q) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
+  body.querySelectorAll("[data-qa]").forEach(b => { b.onclick = () => qaOpen(b.getAttribute("data-qa")); });
 }
+function qaGuests() { return ((CC.snap && CC.snap.guests) || []).slice().sort((a, b) => a.vmid - b.vmid); }
+function qaNics(vmid) {
+  return ((CC.snap && CC.snap.nics) || []).filter(n => String(n.vmid) === String(vmid) && n.bridge && n.bridge.indexOf("vmbr") !== 0);
+}
+async function qaOpen(id) {
+  const a = qaAction(id);
+  if (!a.enabled) { qaBlocked(a); return; }
+  if (id === "reboot") return qaPower();
+  if (id === "shut_port") return qaPort();
+  if (id === "run_cmd") return qaRun();
+  if (id === "push_config") return qaConfig();
+}
+async function qaPower() {
+  const guests = qaGuests();
+  panel('<h2>Reboot guest</h2><p class="cite">Lab guests only (VMID 9000–9799, name lab-*). Non-lab guests are refused. Confirm shows the qm/pct command and the Proxmox API call before anything runs.</p>' +
+    '<div class="form"><label>Guest<select id="qaGuest">' + guests.map(g => '<option value="' + g.vmid + '">' + esc(g.name) + " (" + g.vmid + ", " + esc(g.status) + ")</option>").join("") + "</select></label>" +
+    '<label>Action<select id="qaAct"><option value="reboot">reboot</option><option value="shutdown">shutdown</option><option value="stop">stop</option><option value="start">start</option></select></label></div>' +
+    '<p><button id="qaPrev">Preview</button> <button class="ghost" id="qaCancel">Cancel</button></p>');
+  $("#qaCancel").onclick = qaClose;
+  $("#qaPrev").onclick = async () => {
+    try {
+      const pv = await api("cc/power/preview", {vmid: Number($("#qaGuest").value), action: $("#qaAct").value});
+      panel('<h2>Confirm ' + esc(pv.action) + "</h2><div class=\"verdict chg\">" + esc(pv.guest) + " · VMID " + pv.vmid + " · " + esc(pv.action) + "</div>" +
+        "<p>" + esc(pv.effect) + "</p><p>Command</p><pre>" + esc(pv.command) + "</pre><p>Proxmox API call</p><pre>" + esc(pv.api) + "</pre>" +
+        '<p class="cite">' + (pv.mock ? "MOCK: this updates the mock inventory only. No Proxmox call is made." : "The token must have VM.PowerMgmt (NB_POWER=1).") + "</p>" +
+        '<p><button id="qaGo"' + (pv.action === "stop" || pv.action === "shutdown" ? ' class="danger"' : "") + ">Run " + esc(pv.action) + '</button> <button class="ghost" id="qaBack">Back</button></p>');
+      $("#qaBack").onclick = qaPower;
+      $("#qaGo").onclick = async () => {
+        try {
+          const r = await api("cc/power/apply", {vmid: pv.vmid, action: pv.action, token: pv.token});
+          qaClose(); toast(r.action + " " + r.guest + ": " + r.command, 5000);
+        } catch (e) { toast(e.message, 6000); }
+      };
+    } catch (e) { toast(e.message, 7000); }
+  };
+}
+async function qaPort() {
+  const guests = qaGuests();
+  panel('<h2>Shut / no-shut a port</h2><p class="cite">One lab-bridge NIC. vmbr* and any bridge that is not a lab bridge are refused. The confirm step shows before, after, the qm/pct command, the API call and the undo command.</p>' +
+    '<div class="form"><label>Guest<select id="qaGuest">' + guests.map(g => '<option value="' + g.vmid + '">' + esc(g.name) + " (" + g.vmid + ")</option>").join("") + "</select></label>" +
+    '<label>NIC<select id="qaNic"></select></label><label>Action<select id="qaShut"><option value="1">Shut (link_down=1)</option><option value="0">No-shut (link_down=0)</option></select></label></div>' +
+    '<p><button id="qaPrev">Preview</button> <button class="ghost" id="qaCancel">Cancel</button></p>');
+  const syncShut = () => {
+    const opt = $("#qaNic").selectedOptions && $("#qaNic").selectedOptions[0];
+    if (opt && opt.getAttribute("data-down") === "1") $("#qaShut").value = "0"; else $("#qaShut").value = "1";
+  };
+  const fillNics = () => {
+    const nics = qaNics($("#qaGuest").value);
+    $("#qaNic").innerHTML = nics.map(n => '<option value="' + n.idx + '" data-down="' + (n.link_down ? "1" : "0") + '">' + esc(n.key) + " · " + esc(n.bridge) + (n.cable ? " · " + esc(n.cable) : "") + " · " + (n.link_down ? "shut" : "up") + "</option>").join("") || '<option value="">no lab-bridge NIC</option>';
+    syncShut();
+  };
+  $("#qaGuest").onchange = fillNics;
+  $("#qaNic").onchange = syncShut;
+  fillNics();
+  $("#qaCancel").onclick = qaClose;
+  $("#qaPrev").onclick = async () => {
+    const idx = $("#qaNic").value;
+    if (idx === "") { toast("This guest has no lab-bridge NIC"); return; }
+    try {
+      const pv = await api("cc/port/preview", {vmid: Number($("#qaGuest").value), idx: Number(idx), shut: $("#qaShut").value === "1"});
+      panel('<h2>Confirm ' + (pv.shut ? "shut" : "no-shut") + "</h2><div class=\"verdict chg\">" + esc(pv.guest) + " " + esc(pv.key) + "</div>" +
+        "<p>Before: <b>" + esc(pv.before_link) + "</b><br>After: <b>" + esc(pv.after_link) + "</b></p>" +
+        "<p>Command</p><pre>" + esc(pv.command) + "</pre><p>Proxmox API call</p><pre>" + esc(pv.api) + "</pre>" +
+        "<p>Undo</p><pre>" + esc(pv.undo_command) + "</pre><p class=\"cite\">Config digest " + esc(pv.digest || "(none)") + ". Apply is refused if the NIC changed. Logged to the action log, so the Log tab can undo it.</p>" +
+        "<p>" + esc(pv.effect) + "</p>" +
+        '<p><button id="qaGo"' + (pv.shut ? ' class="danger"' : "") + ">" + (pv.shut ? "Shut port" : "No-shut port") + '</button> <button class="ghost" id="qaBack">Back</button></p>');
+      $("#qaBack").onclick = qaPort;
+      $("#qaGo").onclick = async () => {
+        try {
+          const r = await api("cc/port/apply", {vmid: pv.vmid, idx: pv.idx, shut: pv.shut, token: pv.token});
+          qaClose(); toast((r.action === "unplug" ? "Shut " : "No-shut ") + r.guest + " " + r.key, 5000);
+        } catch (e) { toast(e.message, 6000); }
+      };
+    } catch (e) { toast(e.message, 7000); }
+  };
+}
+async function qaRun() {
+  let tg;
+  try { tg = (await api("cc/targets")).targets; } catch (e) { toast(e.message, 6000); return; }
+  panel('<h2>Run a command on many devices</h2><p class="cite">Lab SSH allowlist on labjump only: pf-main, pf-backup, pf-home, mt-bng, vyos, subsim, admin. Commands run concurrently. secrets.env, the API token and the lab key are refused and never logged.</p>' +
+    '<div class="qa-checks" id="qaTg">' + tg.map(t => '<label><input type="checkbox" value="' + esc(t.id) + '"> ' + esc(t.label) + ' <span class="cite">' + esc(t.guest) + " · " + esc(t.host) + "</span></label>").join("") + "</div>" +
+    '<label class="cite">Command<textarea id="qaCmd" class="qa" rows="3" placeholder="show version"></textarea></label>' +
+    '<label class="cite">Per-device timeout (seconds) <input id="qaTo" type="number" min="1" max="60" value="15" style="width:80px"></label>' +
+    '<p><button id="qaPrev">Review</button> <button class="ghost" id="qaCancel">Cancel</button></p>');
+  $("#qaCancel").onclick = qaClose;
+  $("#qaPrev").onclick = () => {
+    const ids = $$("#qaTg input:checked").map(el => el.value);
+    const command = $("#qaCmd").value, timeout = Number($("#qaTo").value || 15);
+    if (!ids.length) { toast("Pick at least one device"); return; }
+    if (!command.trim()) { toast("Enter a command"); return; }
+    panel("<h2>Confirm command</h2><div class=\"verdict chg\">" + ids.length + " device" + (ids.length > 1 ? "s" : "") + "</div>" +
+      "<p>Targets</p><pre>" + esc(ids.join(", ")) + "</pre><p>Command</p><pre>" + esc(command) + "</pre>" +
+      "<p class=\"cite\">Timeout " + esc(timeout) + "s per device. The audit log records the command and exit codes, not the output. Output shown here is scrubbed.</p>" +
+      '<p><button id="qaGo">Run</button> <button class="ghost" id="qaBack">Back</button></p>');
+    $("#qaBack").onclick = qaRun;
+    $("#qaGo").onclick = async () => {
+      try {
+        const r = await api("cc/run", {targets: ids, command: command, timeout: timeout});
+        const rows = r.results.map(x => "<tr><td>" + esc(x.guest) + ' <span class="cite">' + esc(x.id) + "</span></td><td>" + (x.rc === 0 ? '<span class="tag ok">0</span>' : '<span class="tag bad">' + esc(x.rc) + "</span>") + "</td><td>" + esc(x.seconds) + "s</td><td><pre>" + esc(x.stdout || "") + (x.stderr ? "\n" + esc(x.stderr) : "") + "</pre></td></tr>").join("");
+        panel("<h2>Command output</h2><p class=\"cite\">" + esc(r.command) + (r.mock ? " · MOCK (simulated device output)" : " · live SSH") + "</p><div class=\"tablewrap\"><table><tr><th>Device</th><th>Exit</th><th>Time</th><th>Output</th></tr>" + rows + "</table></div><p><button class=\"ghost\" id=\"qaCancel\">Close</button></p>");
+        $("#qaCancel").onclick = qaClose;
+      } catch (e) { toast(e.message, 7000); }
+    };
+  };
+}
+async function qaConfig() {
+  let tg;
+  try { tg = (await api("cc/targets")).targets; } catch (e) { toast(e.message, 6000); return; }
+  panel('<h2>Push config</h2><p class="cite">Pick a lab device, paste a snippet or load a preset / staged plan, then preview the unified diff. Apply saves a timestamped backup under the state dir first. Rollback previews its own diff.</p>' +
+    '<div class="form"><label>Device<select id="qaDev">' + tg.map(t => '<option value="' + esc(t.id) + '">' + esc(t.label) + "</option>").join("") + "</select></label>" +
+    '<label>Preset<select id="qaPre"><option value="">(paste a snippet)</option></select></label></div>' +
+    '<textarea id="qaText" class="qa" rows="8" placeholder="# config snippet"></textarea>' +
+    '<div id="qaBaks"></div>' +
+    '<p><button id="qaPrev">Preview diff</button> <button class="ghost" id="qaCancel">Cancel</button></p>');
+  $("#qaCancel").onclick = qaClose;
+  async function loadSide() {
+    const id = $("#qaDev").value;
+    try {
+      const [presets, baks] = await Promise.all([api("cc/config/presets?target=" + encodeURIComponent(id)), api("cc/config/backups?target=" + encodeURIComponent(id))]);
+      $("#qaPre").innerHTML = '<option value="">(paste a snippet)</option>' + presets.map(p => '<option value="' + esc(p.id) + '">' + esc(p.title) + "</option>").join("");
+      $("#qaBaks").innerHTML = baks.length ? "<h3>Snapshots</h3>" + baks.slice(0, 8).map(b => '<div class="cite">' + esc(b.time || b.id) + " · " + esc(b.id) + ' <button type="button" class="small ghost" data-bak="' + esc(b.id) + '">Rollback</button></div>').join("") : '<p class="cite">No backups yet for this device.</p>';
+      $$("#qaBaks [data-bak]").forEach(b => { b.onclick = () => qaRollback(id, b.getAttribute("data-bak")); });
+    } catch (e) { toast(e.message, 6000); }
+  }
+  $("#qaDev").onchange = loadSide;
+  $("#qaPre").onchange = async () => {
+    const pid = $("#qaPre").value;
+    if (!pid) return;
+    try {
+      const p = await api("cc/config/preset?target=" + encodeURIComponent($("#qaDev").value) + "&id=" + encodeURIComponent(pid));
+      $("#qaText").value = p.text;
+    } catch (e) { toast(e.message, 6000); }
+  };
+  $("#qaPrev").onclick = async () => {
+    const target = $("#qaDev").value, text = $("#qaText").value;
+    try {
+      const pv = await api("cc/config/preview", {target: target, text: text});
+      qaConfigConfirm(pv, false);
+    } catch (e) { toast(e.message, 7000); }
+  };
+  loadSide();
+}
+function qaConfigConfirm(pv, rollback) {
+  panel("<h2>" + (rollback ? "Confirm rollback" : "Confirm config push") + "</h2><div class=\"verdict chg\">" + esc(pv.guest || pv.target) + " · " + esc(pv.target) + (rollback ? " · restore " + esc(pv.rollback_of) : "") + "</div>" +
+    "<p class=\"cite\">" + (pv.kind === "file" ? "This text is stored as a snapshot. On pfSense and Debian it is uploaded as a file and not auto-committed." : "Native " + esc(pv.kind) + " lines are pushed on a live host. Mock mode only saves the snapshot.") + "</p>" +
+    diffHtml(pv.diff) +
+    '<p><button id="qaGo">' + (rollback ? "Rollback" : "Apply") + '</button> <button class="ghost" id="qaBack">Back</button></p>');
+  $("#qaBack").onclick = qaConfig;
+  $("#qaGo").onclick = async () => {
+    try {
+      const path = rollback ? "cc/config/rollback" : "cc/config/apply";
+      const body = rollback ? {target: pv.target, backup: pv.rollback_of, token: pv.token} : {target: pv.target, text: pv.after, token: pv.token};
+      const r = await api(path, body);
+      const note = (r.remote && r.remote.note) || "";
+      panel("<h2>" + (rollback ? "Rolled back" : "Applied") + "</h2><div class=\"verdict " + (r.remote && r.remote.ok ? "ok" : "chg") + "\">backup " + esc(r.backup) + "</div>" +
+        (note ? "<pre>" + esc(note) + "</pre>" : "") + '<p class="cite">A new snapshot of the previous text is in the backup list. Rollback asks for its own diff before it restores anything.</p><p><button class="ghost" id="qaCancel">Close</button></p>');
+      $("#qaCancel").onclick = qaClose;
+      toast((rollback ? "Rolled back " : "Applied ") + r.target, 4000);
+    } catch (e) { toast(e.message, 7000); }
+  };
+}
+async function qaRollback(target, backup) {
+  try {
+    const pv = await api("cc/config/rollback/preview", {target: target, backup: backup});
+    qaConfigConfirm(pv, true);
+  } catch (e) { toast(e.message, 7000); }
+}
+window.qaOpen = qaOpen;
