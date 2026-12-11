@@ -1,0 +1,43 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-policy-routing-classes
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: policy routing by class across the gateway groups, keeping failover'
+summary: Send latency-sensitive classes (EF/AF41) out the lowest-latency WAN group and bulk (CS1) out a separate group, with failover tiers kept.
+briefer: |-
+  The edge already uses gateway groups (GW_SUBS ISP1-3 tier 1, GW_HOME ISP4, GW_LAB ISP5). New groups add class-aware egress: GW_RT (real-time): ISP4 tier 1, ISP5 tier 2, ISP1-3 tier 3; GW_BULK: ISP1-3 tier 1, ISP4/5 tier 3. Each group keeps lower tiers, so a WAN failure still moves traffic.
+  Remember: a pass rule with a gateway also forces traffic to internal destinations out the WAN unless a rule above it passes internal traffic without a gateway. Keep the kit's internal pass rules above the class rules.
+steps:
+- id: groups
+  title: Create GW_RT and GW_BULK
+  device: edge pfSense
+  plan: Create GW_RT and GW_BULK
+  why: Tiers give ordered failover; the same tier = load share.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'System > Routing > Gateway Groups > Add: GW_RT (ISP4 T1, ISP5 T2, ISP1-3 T3, trigger Packet Loss or High Latency); GW_BULK (ISP1-3 T1, ISP4-5
+      T3).'
+  verify: []
+  rollback: []
+- id: rules
+  title: Class rules using the groups
+  device: edge pfSense
+  plan: Class rules using the groups
+  why: Matching the same ports as the DSCP classes keeps both plans consistent.
+  apply:
+    method: kit csv + php
+    commands:
+    - '# firewall-rules.csv, above the subscriber rule:'
+    - '# RT1,TR_MT,pass,UDP,100.64.0.0/10,!PRIVATE_NETS,"53,3478:3481,5060,10000:20000",GW_RT,real-time class'
+    - python3 tools/make-pfsense-php.py && php /tmp/apply-rules.php apply
+  verify: []
+  rollback:
+  - remove the RT*/BK* rows, regenerate, apply
+verify:
+- failover-test.sh --check still passes
+- pfctl -ss | grep 3478 shows the state on ISP4
+- 'isp-ctl down on ISP4: RT traffic moves to ISP5 within the gateway monitor window'
+rollback:
+- Remove the class rules, then the groups

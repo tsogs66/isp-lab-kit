@@ -1,0 +1,19 @@
+# Firewall > Aliases on pfSense MAIN (synced to BACKUP). From the design page.
+PRIVATE_NETS   (Network)  10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10
+MGMT_DEVS      (Host)     10.99.0.2 10.99.0.3 10.99.0.21 10.99.0.22 10.41.0.4 10.51.0.4 10.52.0.4 10.42.0.2 10.43.0.2 10.50.0.2 10.43.0.11-10.43.0.14
+MGMT_TARGETS   (Network)  10.99.0.0/24 10.21.0.4 10.22.0.2
+ONU_MGMT_NET   (Network)  10.23.0.0/20
+ACS_IP         (Host)     10.60.0.41
+PAYMONGO_API   (Host)     api.paymongo.com
+ADMIN_HOSTS    (Host)     10.99.0.100-10.99.0.109   (range, lab admin CT = 10.99.0.100)
+SUBS_NETS      (Network)  100.64.0.0/10
+# Added 7 Dec 2026: home Wi-Fi, IoT, automation and test benches
+HA_IP          (Host)     10.60.0.50   (Home Assistant OS VM 120, production)
+OMADA_IP       (Host)     10.60.0.51   (Omada controller CT 113, production)
+IOT_NET        (Network)  10.44.0.0/24
+OT_NET         (Network)  10.46.0.0/24
+AP_MGMT        (Host)     10.43.0.11-10.43.0.13   (EAP225 x2, EAP610)
+HOME_WATCH     (Host)     10.43.0.11-10.43.0.14 10.46.0.10 10.50.0.3 10.24.0.2
+LAB_NETS       (Network)  10.50.0.0/24 10.55.0.0/24
+# Added 10 Dec 2026: fixes H2/H3 (their old 10.40.0.0/22 10.44.0.0/22 only covered 10.40.0-3.x and 10.44.0-3.x)
+HOME_NETS      (Network)  10.40.0.0/24 10.42.0.0/24 10.43.0.0/24 10.44.0.0/24 10.45.0.0/24 10.46.0.0/24   (home VLANs 40 HOME, 42 CCTV, 43 POE-LAN, 44 IOT, 45 GUEST, 46 AUTOMATION)

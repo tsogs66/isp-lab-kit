@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# netbuilder-check <name> - the ONLY root command the Network Builder service may run (sudoers allows exactly
+# these five names). It runs the kit's own health checks and hides anything that looks like a secret.
+# Installed by scripts/20-netbuilder.sh as /usr/local/sbin/netbuilder-check (KIT path filled in).
+set -u
+KIT="@KIT_DIR@"
+case "${1:-}" in
+  failover_check|panel_paths|mt_ppp|bng_count|acs_devices) ;;
+  *) echo "usage: netbuilder-check failover_check|panel_paths|mt_ppp|bng_count|acs_devices" >&2; exit 2;;
+esac
+# shellcheck source=/dev/null
+. "$KIT/scripts/lib/common.sh" >/dev/null 2>&1 || { echo "kit not found at $KIT"; exit 3; }
+MT="admin@$MT_SETUP_IP"; SUB="$SUBSIM_USER@$SUBSIM_SETUP_IP"
+redact() { sed -E 's/((secret|password|passwd|token|_PASS)[[:space:]]*[=:])[[:space:]]*[^[:space:]]+/\1<hidden>/Ig'; }
+case "$1" in
+  failover_check) timeout 170 bash "$KIT/scripts/failover-test.sh" --check 2>&1 ;;
+  panel_paths)    timeout 110 pct exec "$CT_PANEL" -- /opt/panel/test-paths.sh 2>&1 ;;
+  mt_ppp)         ssh_lab "$MT" ':put [/ppp active print count-only]' 2>/dev/null | tr -dc 0-9; echo ;;
+  bng_count)      ssh_lab "$SUB" "sudo /usr/local/sbin/bng count" 2>/dev/null | tr -dc 0-9; echo ;;
+  acs_devices)    pct exec "$CT_GENIEACS" -- curl -s -m 8 "http://$IP_GENIEACS:7557/devices/?projection=_id" 2>/dev/null | grep -o '"_id"' | wc -l ;;
+esac | redact
+exit "${PIPESTATUS[0]}"

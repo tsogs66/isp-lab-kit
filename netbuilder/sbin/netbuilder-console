@@ -1,0 +1,29 @@
+#!/bin/bash
+# Network Builder terminal wrapper (root). The netbuilder service may run ONLY this, through sudoers:
+#   netbuilder-console qm  <vmid>   -> qm terminal <vmid> -iface serial0   (leave with Ctrl+O)
+#   netbuilder-console pct <vmid>   -> pct enter <vmid>                    (root shell in the container)
+# Checks, in order: exactly 2 arguments, kind is qm or pct, VMID is 9000-9799, the guest exists,
+# its name starts with lab-, and (qm) it has a serial0 socket. Anything else exits 2 and runs nothing.
+set -u
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+export PATH
+die() { echo "netbuilder-console: $*" >&2; exit 2; }
+[ "$#" -eq 2 ] || die "usage: netbuilder-console qm|pct <vmid>"
+kind="$1"; vmid="$2"
+case "$kind" in qm|pct) ;; *) die "kind must be qm or pct";; esac
+[[ "$vmid" =~ ^9[0-7][0-9][0-9]$ ]] || die "VMID must be 9000-9799"
+if [ "$kind" = qm ]; then
+  conf="$(qm config "$vmid" 2>/dev/null)" || die "no VM $vmid"
+  name="$(printf '%s\n' "$conf" | sed -n 's/^name: //p' | head -n1)"
+  printf '%s\n' "$conf" | grep -q '^serial0: socket' || die "VM $vmid has no serial0 socket"
+else
+  conf="$(pct config "$vmid" 2>/dev/null)" || die "no CT $vmid"
+  name="$(printf '%s\n' "$conf" | sed -n 's/^hostname: //p' | head -n1)"
+fi
+[[ "$name" == lab-* ]] || die "$vmid is not a lab guest (name '$name')"
+logger -t netbuilder-console "user=${SUDO_USER:-unknown} $kind $vmid ($name)" 2>/dev/null || true
+if [ "$kind" = qm ]; then
+  exec qm terminal "$vmid" -iface serial0
+else
+  exec pct enter "$vmid"
+fi

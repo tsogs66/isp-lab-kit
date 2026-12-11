@@ -1,0 +1,33 @@
+# Generic unmanaged / managed L2 switches. In the lab a switch is an Open vSwitch or Linux bridge (no VM).
+models:
+  - id: generic-l2-switch-8
+    vendor: Generic
+    model: "Generic L2 switch · 8×1G"
+    cls: switch
+    emulation: {default: ovs-bridge}
+    ports:
+      - {name: "P{1..8}", label: "{1..8}", media: rj45, speed: 1G RJ45}
+  - id: generic-l2-switch-16-2sfp
+    vendor: Generic
+    model: "Generic L2 switch · 16×1G + 2×SFP"
+    cls: switch
+    emulation: {default: ovs-bridge}
+    ports:
+      - {name: "P{1..16}", label: "{1..16}", media: rj45, speed: 1G RJ45}
+      - {name: "P{17..18}", label: "{17..18}", media: sfp, speed: 1G SFP}
+  - id: generic-l2-switch-24-4sfpp
+    vendor: Generic
+    model: "Generic L2 switch · 24×1G + 4×SFP+"
+    cls: switch
+    emulation: {default: ovs-bridge}
+    ports:
+      - {name: "P{1..24}", label: "{1..24}", media: rj45, speed: 1G RJ45}
+      - {name: "P{25..28}", label: "{25..28}", media: sfp+, speed: 10G SFP+}
+  - id: generic-l2-switch-48-4sfpp
+    vendor: Generic
+    model: "Generic L2 switch · 48×1G + 4×SFP+"
+    cls: switch
+    emulation: {default: ovs-bridge}
+    ports:
+      - {name: "P{1..48}", label: "{1..48}", media: rj45, speed: 1G RJ45}
+      - {name: "P{49..52}", label: "{49..52}", media: sfp+, speed: 10G SFP+}

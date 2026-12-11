@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Log in · Network Builder</title>
+<link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="data:,">
+</head>
+<body class="loginpage">
+<form id="f" class="logincard" autocomplete="on">
+  <div class="brand"><b>Network Builder</b> <span class="sub">ISP lab</span></div>
+  <h2>Log in</h2>
+  <label>User <input id="u" name="username" autocomplete="username" value="admin" required></label>
+  <label>Password <input id="p" name="password" type="password" autocomplete="current-password" required autofocus></label>
+  <button id="b" type="submit">Log in</button>
+  <div id="e" class="verdict bad hidden"></div>
+  <p class="cite">Set or change the password on the Proxmox host:<br><code>cd /root/lab &amp;&amp; bash ./scripts/20-netbuilder.sh passwd</code></p>
+  <p class="cite">Sessions end after 2 hours idle or 12 hours. 5 wrong passwords in a minute lock the login for a minute.</p>
+</form>
+<script src="/static/login.js"></script>
+</body>
+</html>

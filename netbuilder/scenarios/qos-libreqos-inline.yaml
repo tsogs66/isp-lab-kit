@@ -1,0 +1,134 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-libreqos-inline
+kind: scenario
+version: 1
+status: plan (do not deploy in part 1)
+title: 'QoS: LibreQoS as an inline transparent bridge on the MikroTik-edge path (TR_MT)'
+summary: 'VM 9034 lab-libreqos bridges MikroTik ether1 and SW-A P1 (VLAN 21), shaping every subscriber with CAKE from ShapedDevices.csv. Goal: A+ bufferbloat
+  for all subscribers.'
+briefer: |-
+  LibreQoS is a box you put in the middle of the cable between the BNG and the core. It does not route: it is a transparent bridge, so nothing else changes. For every subscriber IP it builds a CAKE queue at the plan speed (from ShapedDevices.csv), plus parent limits for the upstream (network.json). Result: each subscriber gets low latency under load and fair sharing.
+  Placement: on the MikroTik-to-edge link (TR_MT, VLAN 21, cable C19). bond-up on the MikroTik is active-backup with primary=ether1, so while ether1 is up all subscriber traffic flows through the shaper; ether2 (C20 to SW-B) stays as backup (unshaped if used). mii link monitoring can't see a dead LibreQoS behind a live virtual link, so switch bond-up to ARP monitoring (arp-ip-targets=10.21.0.1) before going inline.
+  On the Ryzen 7 H255 host + virtio: XDP runs in generic (skb) mode, slower than native but fine for several hundred Mbit to about 1 Gbit in a lab. Give it 2 vCPUs (CPU type host), 4 GB RAM (2 GB minimum), virtio multiqueue 2.
+  The real A+ must be measured on the real ISP line; the lab proves the method.
+requirements:
+- Ubuntu Server 24.04 ISO in local storage
+- '4 GB free RAM on the host (check: free -g)'
+- lab-mt-bng running; bond-up on ARP monitoring
+inputs:
+  vmid: 9034
+  name: lab-libreqos
+  nics:
+    net0: labswa tag 21 (to_internet, edge side, takes over SW-A P1 / C19)
+    net1: labqos (to_network, new bridge, MikroTik side)
+    net2: labjump 172.31.254.34/24 (management, UI :9123)
+  mac: 02:1A:90:34:00:0N (mac_for)
+  cpu: 2 vCPU type host
+  ram: 4096 MB
+  disk: 16 GB local-lvm
+steps:
+- id: bridge
+  title: Create the labqos bridge
+  device: Proxmox host
+  plan: Create the labqos bridge
+  why: A new isolated bridge for the MikroTik side of the inline box. No IP, no other ports. Only the edge-side NIC keeps the VLAN 21 tag.
+  apply:
+    method: ifupdown2
+    commands:
+    - |-
+      cat >> /etc/network/interfaces.d/isp-lab <<'EOF'
+      auto labqos
+      iface labqos inet manual
+          bridge-ports none
+          bridge-stp off
+          bridge-fd 0
+      #ISP lab: LibreQoS inline (MikroTik side)
+      EOF
+    - ifreload -a
+  verify:
+  - ip link show labqos
+  rollback:
+  - remove the labqos block; ifreload -a
+- id: vm
+  title: Create VM 9034
+  device: Proxmox host
+  plan: Create VM 9034
+  why: 'Not on the path yet: install and configure first, with the MikroTik still on SW-A.'
+  apply:
+    method: qm create
+    commands:
+    - qm create 9034 --name lab-libreqos --memory 4096 --cores 2 --cpu host --scsihw virtio-scsi-single --scsi0 local-lvm:16 --ostype l26 --cdrom local:iso/ubuntu-24.04-live-server-amd64.iso
+      --net0 virtio=02:1A:90:34:00:00,bridge=labswa,tag=21,queues=2,link_down=1 --net1 virtio=02:1A:90:34:00:01,bridge=labqos,queues=2 --net2 virtio=02:1A:90:34:00:02,bridge=labjump
+      --onboot 0
+  verify: []
+  rollback:
+  - qm stop 9034; qm destroy 9034 --purge
+- id: install
+  title: Install LibreQoS
+  device: lab-libreqos
+  plan: Install LibreQoS
+  why: Install from the official .deb; bridge mode with XDP. Management IP on the net2 NIC.
+  apply:
+    method: shell in the VM
+    commands:
+    - '# netplan: ens20 172.31.254.34/24 (labjump has no internet: use a temporary NIC for apt)'
+    - sudo apt install ./libreqos_<version>_amd64.deb
+    - '# /etc/lqos.conf: [bridge] use_xdp_bridge=true, to_internet="ens18", to_network="ens19"; [queues] default_sqm="cake diffserv4", uplink_bandwidth_mbps=186,
+      downlink_bandwidth_mbps=186'
+    - sudo systemctl enable --now lqosd lqos_scheduler
+  verify:
+  - systemctl is-active lqosd
+  - 'UI: ssh -L 9123:172.31.254.34:9123 root@192.168.100.2 then http://localhost:9123'
+  rollback: []
+- id: csv
+  title: Generate ShapedDevices.csv and network.json
+  device: Proxmox host
+  plan: Generate ShapedDevices.csv and network.json
+  why: One row per PPPoE subscriber (sub1@lab ... and the BNG Blaster sessions) with the RADIUS plan rates; network.json caps the BNG at 93% of GW_SUBS.
+  apply:
+    method: kit tool
+    commands:
+    - python3 ./netbuilder/tools/libreqos-gen.py --kit /root/lab --out /root/libreqos-out
+    - scp /root/libreqos-out/* root@172.31.254.34:/opt/libreqos/src/
+  verify:
+  - 'wc -l /root/libreqos-out/ShapedDevices.csv   # 201 + header'
+  rollback: []
+- id: arp
+  title: Switch bond-up to ARP monitoring
+  device: lab-mt-bng (9031)
+  plan: Switch bond-up to ARP monitoring
+  why: mii only sees the local link; with a bridge in the middle the link stays up even if LibreQoS dies. ARP monitoring to the edge VIP detects a dead
+    path and fails over to ether2.
+  apply:
+    method: RouterOS
+    commands:
+    - /interface bonding set bond-up link-monitoring=arp arp-ip-targets=10.21.0.1 arp-interval=100ms
+  verify: []
+  rollback:
+  - /interface bonding set bond-up link-monitoring=mii mii-interval=100ms
+- id: cutover
+  title: 'Cut over: MikroTik ether1 to labqos, LibreQoS edge leg up'
+  device: Proxmox host
+  plan: 'Cut over: MikroTik ether1 to labqos, LibreQoS edge leg up'
+  why: The MikroTik ether1 leaves SW-A P1 and plugs into the shaper; the shaper's edge leg takes P1 with tag 21. Untagged on labqos because the MikroTik
+    never saw the tag (Proxmox did the tagging).
+  apply:
+    method: qm set
+    commands:
+    - qm set 9031 --net0 'virtio=02:1A:90:31:00:00,bridge=labqos'
+    - qm set 9034 --net0 'virtio=02:1A:90:34:00:00,bridge=labswa,tag=21,queues=2'
+  verify:
+  - 'MikroTik: /ping 10.21.0.1 works'
+  - LibreQoS UI shows traffic per circuit
+  rollback:
+  - qm set 9031 --net0 'virtio=02:1A:90:31:00:00,bridge=labswa,tag=21'
+  - qm set 9034 --net0 'virtio=02:1A:90:34:00:00,bridge=labswa,tag=21,queues=2,link_down=1'
+verify:
+- bng_count check still shows all sessions
+- 'bufferbloat test from subsim: grade before/after'
+- 'Stop lqosd: bond-up fails over to ether2 (ARP monitor) within about 1 s'
+rollback:
+- 'qm set 9031 --net0 ''virtio=02:1A:90:31:00:00,bridge=labswa,tag=21''   # restores the direct link C19'
+- qm stop 9034 && qm destroy 9034 --purge
+- remove labqos from /etc/network/interfaces.d/isp-lab; ifreload -a
+- /interface bonding set bond-up link-monitoring=mii mii-interval=100ms

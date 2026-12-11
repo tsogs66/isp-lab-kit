@@ -1,0 +1,41 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-congestion-sim
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: congestion simulation (BNG Blaster streams or tc netem)'
+summary: 'Create realistic congestion on purpose to test the shapers: BNG Blaster traffic streams per session, or tc tbf/netem on the ISP sims.'
+briefer: |-
+  To see QoS work you need a full link. Two ways:
+  - BNG Blaster (in subsim) can add traffic streams to its 200 PPPoE sessions, e.g. 200 x 1 Mbit down = 200 Mbit: more than GW_SUBS in the lab. This is the realistic 'evening peak'.
+  - tc on the ISP sims: isp-ctl already supports latency/loss (netem); ISP_SHAPE=1 adds tbf at the MBIT rate. Lower it for a quick test (e.g. 10 Mbit on ISP5).
+  Always stop the streams afterwards; they load the host CPU (watch it in the Command center).
+steps:
+- id: bng
+  title: BNG Blaster streams
+  device: lab-subsim (9033)
+  plan: BNG Blaster streams
+  why: Many small flows like real subscribers.
+  apply:
+    method: bngblaster config
+    commands:
+    - '# add to the bngblaster json: "streams": [{"name":"down","type":"ipv4","direction":"downstream","pps":100,"length":1400}]'
+    - '# restart the blaster run (configs/bngblaster)'
+  verify: []
+  rollback: []
+- id: tc
+  title: Squeeze an ISP sim
+  device: lab-isp5 (9015)
+  plan: Squeeze an ISP sim
+  why: A narrow line makes bufferbloat obvious.
+  apply:
+    method: tc
+    commands:
+    - pct exec 9015 -- tc qdisc replace dev eth1 root tbf rate 10mbit burst 256k latency 200ms
+  verify: []
+  rollback:
+  - 'pct exec 9015 -- tc qdisc del dev eth1 root   # or re-run the isp-sim step'
+verify:
+- bufferbloat-test.sh shows the grade drop without QoS and recover with QoS
+rollback:
+- Stop the streams; tc qdisc del dev eth1 root on the ISP sims (or re-run setup-isp.sh)

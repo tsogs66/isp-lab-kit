@@ -1,0 +1,42 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-mikrotik-cake
+kind: scenario
+version: 1
+status: plan (optional)
+title: 'QoS: CAKE on the MikroTik BNG uplink (alternative to pfSense limiters)'
+summary: RouterOS 7 queue type cake on bond-up at 90-95% of the subscriber gateway group capacity.
+briefer: |-
+  CAKE combines a shaper, fair queueing per host and AQM in one qdisc, and handles PPPoE overhead. On the BNG it protects all subscribers from upstream bufferbloat with one queue tree.
+  Caveat: the CHR free licence limits each interface to 1 Mbit/s upload, so in the lab this proves the config, not the speed. The pfSense FQ-CoDel plan or LibreQoS is the better lab test.
+steps:
+- id: type
+  title: Create the CAKE queue types
+  device: lab-mt-bng (9031)
+  plan: Create the CAKE queue types
+  why: Separate down/up types so the bandwidth can differ; triple-isolate gives fairness by host.
+  apply:
+    method: RouterOS
+    commands:
+    - /queue type add name=cake-down kind=cake cake-bandwidth=186M cake-diffserv=besteffort cake-flowmode=triple-isolate
+    - /queue type add name=cake-up kind=cake cake-bandwidth=186M cake-diffserv=besteffort cake-flowmode=triple-isolate
+  verify: []
+  rollback:
+  - /queue type remove cake-down,cake-up
+- id: tree
+  title: Attach to bond-up
+  device: lab-mt-bng
+  plan: Attach to bond-up
+  why: 186M = 93% of GW_SUBS (ISP1+2+3 = 200 Mbit in the lab).
+  apply:
+    method: RouterOS
+    commands:
+    - /queue tree add name=up-cake parent=bond-up queue=cake-up max-limit=186M
+  verify:
+  - /queue tree print stats
+  rollback:
+  - /queue tree remove up-cake
+verify:
+- /queue tree print stats shows packets
+- bufferbloat test from subsim (PPPoE client) before/after
+rollback:
+- /queue tree remove up-cake; /queue type remove cake-down,cake-up

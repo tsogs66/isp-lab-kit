@@ -1,0 +1,30 @@
+# Gear the kit uses that is not in the NetBox library (specs from the vendor pages the kit already cites).
+models:
+  - id: hikvision-ds-3e1326p-e
+    vendor: Hikvision
+    model: DS-3E1326P-E
+    cls: switch
+    ref: "Hikvision DS-3E1326P-E: 24x 10/100M RJ45 PoE + 2x gigabit uplinks, each RJ45/SFP multiplex (combo)"
+    emulation: {default: linux-bridge}
+    ports:
+      - {name: "P{1..24}", label: "{1..24}", media: rj45, speed: 100M RJ45, poe: pse}
+      - {name: "G{1..2}", media: combo, speed: 1G RJ45/SFP combo}
+  - id: wolck-wk-olt-8pe
+    vendor: Wolck
+    model: WK-OLT-8PE (EPON)
+    cls: olt
+    ref: "Wolck WK-OLT-8PE: 8 EPON (SFP) PON ports; uplinks GE1/GE2 10G SFP+, SFP1-4 1G SFP, GE3-GE6 RJ45 (the exact SFP+ count differs between Wolck pages)"
+    emulation: {default: linux-bridge}
+    ports:
+      - {name: "GE{1..2}", media: sfp+, speed: 10G SFP+}
+      - {name: "SFP{1..4}", media: sfp, speed: 1G SFP}
+      - {name: "GE{3..6}", media: rj45, speed: 1G RJ45}
+      - {name: "PON{1..8}", media: pon, speed: EPON SFP (1.25G)}
+  - id: generic-isp-modem-4lan
+    vendor: Generic
+    model: "ISP modem / ONT · 4×LAN"
+    cls: onu
+    ref: "Typical ISP fibre modem: 4x gigabit LAN, router function bridged for the lab"
+    emulation: {default: linux-bridge}
+    ports:
+      - {name: "LAN{1..4}", media: rj45, speed: 1G RJ45}

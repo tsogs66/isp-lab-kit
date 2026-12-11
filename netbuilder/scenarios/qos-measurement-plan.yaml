@@ -1,0 +1,58 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-measurement-plan
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: measurement plan (iperf3, latency under load, SmokePing, before/after)'
+summary: One repeatable way to measure throughput and latency under load between the subscriber simulator and the ISP sims, before and after every QoS change.
+briefer: |-
+  Without numbers every QoS change is a guess. This plan fixes the test points and the method:
+  1. Throughput: iperf3 from subsim (PPPoE client linuxsub1@lab) and lab-lab-pc to the ISP sims (192.168.1N.1), 4 streams, 20 s, both directions.
+  2. Latency under load: ping (or flent rrul) during each iperf3; record idle median and loaded median/p95; the difference is the bufferbloat; grade it (A+ <5 ms ... F). Grades are approximate.
+  3. Long term: SmokePing (lab-smokeping 9637) already probes targets; add the ISP sim .1 addresses so the before/after shows on graphs.
+  4. Change one thing at a time, measure, keep the record.
+steps:
+- id: tools
+  title: Install the tools in the test CTs
+  device: lab-lab-pc, lab-isp1..5
+  plan: Install the tools in the test CTs
+  why: iperf3 servers on the ISP sims, clients inside the lab.
+  apply:
+    method: pct exec
+    commands:
+    - for c in 9011 9012 9013 9014 9015 9750; do pct exec $c -- apt-get install -y iperf3; done
+    - for c in 9011 9012 9013 9014 9015; do pct exec $c -- iperf3 -s -D; done
+  verify: []
+  rollback: []
+- id: run
+  title: Run the before test
+  device: Proxmox host
+  plan: Run the before test
+  why: Same command before and after.
+  apply:
+    method: kit script
+    commands:
+    - bash ./netbuilder/tools/bufferbloat-test.sh 9750 5 20 | tee /root/qos-before.txt
+  verify: []
+  rollback: []
+- id: smokeping
+  title: Add the ISP sims to SmokePing
+  device: lab-smokeping (9637)
+  plan: Add the ISP sims to SmokePing
+  why: Graphs show latency over days, catching problems a 20 s test misses.
+  apply:
+    method: edit Targets
+    commands:
+    - '# add to /etc/smokeping/config.d/Targets in CT 9637:'
+    - + ispsims
+    - menu = ISP sims
+    - ++ isp5
+    - host = 192.168.15.1
+    - pct exec 9637 -- systemctl reload smokeping
+  verify: []
+  rollback: []
+verify:
+- qos-before.txt and qos-after.txt both exist with grades
+- The SmokePing graph for isp5 shows data
+rollback:
+- pkill iperf3 in the ISP sims; remove the SmokePing target block

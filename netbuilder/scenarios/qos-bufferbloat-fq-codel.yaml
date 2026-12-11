@@ -1,0 +1,78 @@
+# Network Builder scenario (format: scenarios/FORMAT.md). Read-only in part 1.
+id: qos-bufferbloat-fq-codel
+kind: scenario
+version: 1
+status: plan
+title: 'QoS: fix bufferbloat with FQ-CoDel limiters on the pfSense WANs (home ISP4 and lab ISP5)'
+summary: 'Shape each WAN at 90-95% of the line rate with FQ-CoDel so the queue lives in pfSense, not in the modem. Target: bufferbloat grade A or A+.'
+briefer: |-
+  Bufferbloat is latency that appears only when the line is busy: a big download fills the modem's buffer and every ping, game packet and video call waits behind it (often 100-500 ms). The fix is to send slightly slower than the line (90-95%), so the modem buffer stays empty and the queue forms in pfSense, where FQ-CoDel gives each flow its own small queue and drops early.
+  In the lab the 'line' is the isp-sim tc shaping: ISP4 = 20 Mbit, ISP5 = 20 Mbit (ISP_SHAPE_MBIT, 1/10 of the real speeds). So the limiters are 18.5 Mbit (92.5%) each way. Turn on ISP_SHAPE=1 first, or there is no bottleneck to fix.
+  On the real line, measure the real speed first (several runs, off-peak) and use 90-95% of the lowest stable result. The real A+ must be measured on the real ISP line (waveform bufferbloat test from a home PC); the lab only shows the method works.
+inputs:
+  wan_home: edge ISP4 (vtnet3, 192.168.14.3), line 20 Mbit
+  wan_lab: edge ISP5 (vtnet4, 192.168.15.3), line 20 Mbit
+  shape_at: 92.5% = 18.5 Mbit down and up
+  scheduler: FQ_CODEL, quantum 300, limit 10240, flows 1024, target 5 ms, interval 100 ms
+steps:
+- id: baseline
+  title: Measure the baseline grade
+  device: lab-lab-pc (9750)
+  plan: Measure the baseline grade
+  why: You need a before number to prove the fix.
+  apply:
+    method: kit script
+    commands:
+    - 'sed -i ''s/^ISP_SHAPE=0/ISP_SHAPE=1/'' lab.conf   # then re-run the isp-sim setup step so tc is applied'
+    - bash ./netbuilder/tools/bufferbloat-test.sh 9750 5 20
+  verify:
+  - 'grade printed (expect C/D: tbf latency 50ms buffer)'
+  rollback: []
+- id: limiters
+  title: Create the WAN limiters
+  device: lab-pf-main and lab-pf-backup
+  plan: Create the WAN limiters
+  why: One down and one up limiter per WAN. The FQ-CoDel queue inside the limiter is what keeps latency low; the rate is what moves the queue out of the
+    modem.
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Traffic Shaper > Limiters: ISP4_DOWN 18.5 Mbit/s, scheduler FQ_CODEL (target 5, interval 100, quantum 300, limit 10240, flows 1024),
+      queue management Tail Drop; add child queue ISP4_DOWNQ. Same for ISP4_UP, ISP5_DOWN, ISP5_UP.'
+  verify: []
+  rollback:
+  - delete the limiters
+- id: floating
+  title: Attach the limiters with floating rules
+  device: lab-pf-main and lab-pf-backup
+  plan: Attach the limiters with floating rules
+  why: 'A floating ''match'' rule on the WAN, direction out, catches all traffic using that WAN, including policy-routed traffic from GW_HOME/GW_LAB, without
+    touching the pass rules. On an ''out'' rule pfSense swaps the pipes: In pipe = UP, Out pipe = DOWN.'
+  apply:
+    method: pfSense GUI
+    commands: []
+    gui: 'Firewall > Rules > Floating > Add: action Match, interface ISP4, direction out, protocol any (IPv4), gateway ISP4_GW, In/Out pipe = ISP4_UPQ /
+      ISP4_DOWNQ. Repeat for ISP5.'
+  verify:
+  - Diagnostics > Limiter Info shows packets in ISP4_DOWNQ while a download runs
+  rollback:
+  - delete the floating rules
+- id: after
+  title: Measure again
+  device: lab-lab-pc (9750)
+  plan: Measure again
+  why: The added latency under load should drop from tens of ms to a few ms.
+  apply:
+    method: kit script
+    commands:
+    - bash ./netbuilder/tools/bufferbloat-test.sh 9750 5 20
+  verify:
+  - grade A or A+ (approximate)
+  rollback: []
+verify:
+- Before/after grades recorded
+- Throughput still about 18 Mbit/s each way
+- 'Failover still works: bash ./scripts/failover-test.sh --check'
+rollback:
+- Delete the floating match rules, then the limiters, on both edge units
+- Set ISP_SHAPE=0 again if you want the old lab behaviour

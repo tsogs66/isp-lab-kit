@@ -1,0 +1,56 @@
+# Generic firewall appliances and mini PCs (our own models, not from NetBox). Any OS: pfSense, OPNsense, VyOS, OpenWrt, Proxmox.
+# Port names use ranges: LAN{1..10} = LAN1..LAN10.
+models:
+  - id: generic-fw-1u-10x-4sfpp
+    vendor: Generic
+    model: "Generic 1U firewall · 10×RJ45 + 4×SFP+"
+    cls: firewall
+    u_height: 1
+    ears: true
+    brand: "#1c2a3a"
+    ref: "Reference: Partaker R13 1U firewall appliance (Intel Atom C3000), 10x RJ45 LAN (2x I211 1G + 4x I350 1G + 4x I225-V 2.5G) + 4x 10G SFP+ (X553)"
+    ref_url: "https://www.inctel.com.cn/product/1u-firewall-appliance-intel-atom-c3000-10x-lan-4x-sfp/"
+    emulation: {default: pfsense-ce, allowed: [pfsense-ce, opnsense, vyos, mikrotik-chr, openwrt]}
+    resources: {cores: 2, memory_mb: 2048, disk_gb: 16}
+    ports:
+      - {name: "LAN{1..6}", media: rj45, speed: 1G RJ45}
+      - {name: "LAN{7..10}", media: rj45, speed: 2.5G RJ45}
+      - {name: "SFP+{1..4}", media: sfp+, speed: 10G SFP+}
+    layout:
+      rows: [["LAN{1..10}"], ["SFP+{1..4}"]]
+  - id: generic-minipc-4x2.5g
+    vendor: Generic
+    model: "Generic mini PC · 4×2.5G RJ45"
+    cls: firewall
+    ref: "Typical fanless N100/N150 mini PC firewall with 4x Intel i226-V 2.5G"
+    emulation: {default: opnsense, allowed: [pfsense-ce, opnsense, vyos, openwrt, mikrotik-chr, debian]}
+    resources: {cores: 2, memory_mb: 2048, disk_gb: 16}
+    ports:
+      - {name: "eth{0..3}", label: "LAN{1..4}", media: rj45, speed: 2.5G RJ45}
+  - id: generic-minipc-6x2.5g
+    vendor: Generic
+    model: "Generic mini PC · 6×2.5G RJ45"
+    cls: firewall
+    ref: "Typical fanless mini PC firewall with 6x Intel i226-V 2.5G"
+    emulation: {default: opnsense, allowed: [pfsense-ce, opnsense, vyos, openwrt, mikrotik-chr, debian]}
+    resources: {cores: 2, memory_mb: 2048, disk_gb: 16}
+    ports:
+      - {name: "eth{0..5}", label: "LAN{1..6}", media: rj45, speed: 2.5G RJ45}
+  - id: generic-minipc-4x2.5g-2sfpp
+    vendor: Generic
+    model: "Generic mini PC · 4×2.5G RJ45 + 2×SFP+"
+    cls: firewall
+    ref: "Typical mini PC firewall with 4x i226-V 2.5G and 2x 10G SFP+ (Intel 82599)"
+    emulation: {default: opnsense, allowed: [pfsense-ce, opnsense, vyos, openwrt, mikrotik-chr, debian]}
+    resources: {cores: 2, memory_mb: 2048, disk_gb: 16}
+    ports:
+      - {name: "eth{0..3}", label: "LAN{1..4}", media: rj45, speed: 2.5G RJ45}
+      - {name: "sfp{0..1}", label: "SFP+{1..2}", media: sfp+, speed: 10G SFP+}
+  - id: generic-server-2nic
+    vendor: Generic
+    model: "Generic server · 2×1G RJ45"
+    cls: server
+    emulation: {default: debian-lxc, allowed: [debian-lxc, debian-vm]}
+    resources: {cores: 1, memory_mb: 512, disk_gb: 4}
+    ports:
+      - {name: "eth{0..1}", label: "NIC{1..2}", media: rj45, speed: 1G RJ45}
