@@ -46,6 +46,9 @@ set service dhcp-server shared-network-name LABTEST subnet 10.55.0.0/24 option n
 set service dhcp-server shared-network-name LABTEST subnet 10.55.0.0/24 range 0 start '10.55.0.100'
 set service dhcp-server shared-network-name LABTEST subnet 10.55.0.0/24 range 0 stop '10.55.0.250'
 set service ssh listen-address '@@VYOS_SETUP_IP@@'
+set service snmp community '@@SNMP_RO@@' authorization 'ro'
+set service snmp community '@@SNMP_RO@@' client '10.60.0.32'
+set service snmp community '@@SNMP_RO@@' client '172.31.254.32'
 set system login user vyos authentication public-keys isp-lab type 'ssh-rsa'
 set system login user vyos authentication public-keys isp-lab key '@@LAB_PUBKEY_B64@@'
 # KNOWN DESIGN GAP TEST: the edge has ONE static route 10.50.0.0/24 via 10.51.0.4. When WAN1 dies the

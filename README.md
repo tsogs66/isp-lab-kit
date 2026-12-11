@@ -72,6 +72,9 @@ The PDF guide `ISP-Lab-Kit-Guide.pdf` is in the zip; the repo may not include it
 | `bash ./scripts/all-in-one.sh build` | From scratch: preflight, host network, images, VMs, CTs, base, services, then the pfSense / MikroTik / VyOS / subsim steps, then `finish`. Manual GUI steps (pfSense installer, CHR and VyOS console prep) stop with a message and wait for Enter. Finished steps are remembered in `/var/lib/isp-lab/build-done/` and skipped (`--redo` repeats them). |
 | `bash ./scripts/all-in-one.sh update <zip>` | Unzips a new kit over `/root/lab` (`--dest DIR` to change), keeps `lab.conf` (new settings are appended, a backup is kept), makes the scripts executable, runs `bash -n` on them. Then run `finish`. |
 | `bash ./scripts/all-in-one.sh pull [branch]` | Downloads the kit from GitHub (tsogs66/isp-lab-kit) and installs it into `/root/lab` like `update`. See **Updating from GitHub**. |
+| `bash ./scripts/all-in-one.sh librenms` | Creates CT 9632 if it is missing, installs LibreNMS (official Docker compose), stores the admin login in `/var/lib/isp-lab/secrets.env`, turns on SNMP, and adds the lab devices. Safe to run again. `finish` reconciles it only after the CT exists (`--no-librenms` skips that). |
+| `bash ./scripts/all-in-one.sh libreqos` | Creates VM 9034 (Ubuntu 24.04 cloud image) and inserts it as a transparent bridge on the MikroTik-to-edge cable (TR_MT, VLAN 21). |
+| `bash ./scripts/all-in-one.sh libreqos off` | Puts MikroTik ether1 straight back on SW-A and sets bond-up to mii again. The VM stays installed. |
 
 **pfSense needs SSH once.** The script talks to MAIN (172.31.254.2) and BACKUP (172.31.254.3) as `root` over SSH with the lab key. If it cannot connect it tells you what to do: on each pfSense console choose menu option **14 (Enable Secure Shell)** (or GUI System > Advanced > Admin Access > Secure Shell Server), run the script again, and type the pfSense admin password **once** when it asks (it installs the lab key). It never prints secrets.
 
@@ -189,6 +192,7 @@ continue from Step 0. Full download, Windows-feature, NIC, Hyper-V-alternative a
 | 9031 | lab-mt-bng | MikroTik CHR | ether1 SW-A(21), ether2 SW-B(21), ether3-4 labpon, ether5 labolt, ether6 labjump | 10.21.0.4, 10.22.0.1, 10.23.0.1, 100.64.0.1, 100.64.128.1 |
 | 9032 | lab-olt | OLT management stub | labolt | 10.22.0.2 |
 | 9033 | lab-subsim | BNG Blaster, pppd, genieacs-sim | net0 labjump, net1+2 labpon | 100.64.x / 10.23.x via DHCP/PPPoE |
+| 9034 | lab-libreqos (optional) | LibreQoS inline bridge on TR_MT | net0 labswa tag 21, net1 labqos, net2 labjump | 172.31.254.34 (management). Not created until `all-in-one.sh libreqos` |
 | 9041 | lab-pf-home | home pfSense | net0 SW-A(41), net1 SW-B(41), net2 labhome, net3 labcctv, net4 labjump | 10.41.0.4, 10.40-45.0.1 |
 | 9051 | lab-vyos-er7206 | ER7206 stand-in | eth0 SW-A(51), eth1 SW-B(52), eth2 lablan, eth3 labjump | 10.51.0.4, 10.52.0.4, 10.50.0.1 |
 | 9631 | lab-cloudflared | Cloudflare tunnel (test) | labsvc tag 60 | 10.60.0.31 |
@@ -197,7 +201,7 @@ continue from Step 0. Full download, Windows-feature, NIC, Hyper-V-alternative a
 | 9638 | lab-kuma | Uptime Kuma | labsvc tag 60 | 10.60.0.38 |
 | 9640 | lab-isp-panel | panel placeholder (80, 9080) | labsvc tag 60 | 10.60.0.40 |
 | 9641 | lab-genieacs | GenieACS + MongoDB | labsvc tag 60 | 10.60.0.41 |
-| 9632 | lab-librenms (optional) | LibreNMS (Docker) | labsvc tag 60 | 10.60.0.32 |
+| 9632 | lab-librenms (optional) | LibreNMS (Docker) | labsvc tag 60 + labjump | 10.60.0.32 and 172.31.254.32. Not created until `all-in-one.sh librenms` |
 | 9740/9744/9745 | lab-home-pc / lab-iot / lab-guest | test clients | labhome tag 40/44/45 | DHCP |
 | 9746 | lab-ot | stands in for the ESP32 Deye reader (automation VLAN) | labhome tag 46 | DHCP 10.46.0.x |
 | 9742 | lab-camera | CCTV test client | labcctv | DHCP 10.42.0.x |
@@ -217,7 +221,20 @@ Every lab NIC has a fixed MAC: `02:1A:<first 2 digits of ID>:<last 2>:00:<NIC>`,
 | MikroTik + VyOS + home pfSense (steps 8-10) | 1-1.5 h |
 | Subscriber simulator + checks (steps 11-13) | 30-45 min |
 | One full failover test run (13 scenarios) | about 35 min, unattended |
+| LibreNMS (`all-in-one.sh librenms`), after the lab is up | about 15-25 min, mostly the container pull |
+| LibreQoS (`all-in-one.sh libreqos`), after the lab is up | about 15-20 min, plus the Ubuntu cloud image if it is not cached |
 | **Total first build** | **about 4-6 h** (second time, from a backup: under 1 h) |
+
+### Internet data
+
+Roughly what a new install pulls from the internet. The LibreNMS and LibreQoS rows are only for those commands; a normal `finish` does not download them.
+
+| Step | What crosses the internet |
+|---|---|
+| `02-download-images.sh` | Debian 12 LXC template, MikroTik CHR image, VyOS rolling ISO, Debian 12 cloud image. The pfSense installer ISO is a manual download. |
+| `05-configure-base.sh` and `06-install-services.sh` | apt packages inside the CTs (via `ct_with_internet`), plus the GenieACS, Uptime Kuma and cloudflared downloads those scripts already do. |
+| `all-in-one.sh librenms` | Official compose images, sizes checked 11 Dec 2026: `librenms/librenms` 192 MB, `mariadb:12` 108 MB, `redis:7.2-alpine` 16 MB, `crazymax/msmtpd` 19 MB (about 320 MB of images, each image once), plus `docker.io` from Debian. |
+| `all-in-one.sh libreqos` | Ubuntu 24.04 cloud image from cloud-images.ubuntu.com (the script prints the byte size it saved) and the LibreQoS 2.2 .deb `libreqos_2.2.202608181534-1_amd64.deb` (44,756,816 bytes, about 43 MB) from download.libreqos.com, plus apt dependencies inside the VM. |
 
 ## 5. Build it, step by step
 
@@ -275,6 +292,24 @@ pct exec 9011 -- ping -c2 1.1.1.1        # the ISP has internet
 bash ./scripts/06-install-services.sh         # radius genieacs panel smokeping kuma cloudflared
 ```
 Each service ends on VLAN 60 with its production IP. They cannot reach anything until pfSense is up (that is correct).
+
+### Step 6b. LibreNMS (optional, one command)
+
+CT **9632** `lab-librenms` at **10.60.0.32** (VLAN 60) plus **172.31.254.32** on labjump, so it can poll the Proxmox host. Rule **S2** already allowed SNMP from 10.60.0.32; it now also includes the edge units' own addresses 10.60.0.2 and 10.60.0.3. Home pfSense gets rule **W0** (UDP 161 from 10.60.0.32 to itself).
+
+```bash
+cd /root/lab && bash ./scripts/all-in-one.sh librenms
+```
+
+The admin username and password, the SNMP community, and the SNMPv3 passphrases are written to `/var/lib/isp-lab/secrets.env`. The script does not print them. pfSense CE only speaks SNMPv2c. MikroTik, VyOS, the host and the Linux service CTs get v2c and v3. Devices are added through the LibreNMS API.
+
+From the Windows PC **192.168.100.3**, in PowerShell (leave it open):
+
+```bash
+ssh -L 8000:172.31.254.32:8000 root@192.168.100.2
+```
+
+Then open http://localhost:8000 . In the UI, enable the device-down, port-down and high-utilisation alert rules (Alerts > Alert Rules). Running `finish` again refreshes SNMP and the device list once the CT exists. It does not create the CT.
 
 ### Step 7. Edge pfSense MAIN and BACKUP (by hand, the most important practice)
 Follow **`configs/pfsense/01-edge-MAIN-steps.md`**, then **`02-edge-BACKUP-steps.md`**. Values to copy are in
@@ -337,6 +372,30 @@ Checks (build guide): bond-up active on ether1, `ping 10.22.0.2` (OLT stub) work
 ssh -i /var/lib/isp-lab/isp-lab_rsa admin@172.31.254.4 '/ping 1.1.1.1 src-address=100.64.128.1 count=10'
 ssh -i /var/lib/isp-lab/isp-lab_rsa admin@172.31.254.4 ':put [:resolve google.com server=10.21.0.1]'
 ```
+### Step 8b. LibreQoS inline (optional, one command)
+
+VM **9034** `lab-libreqos` is an Ubuntu 24.04 cloud-init guest (2 vCPU, 4 GB RAM, 16 GB disk). It sits on the MikroTik ether1 to SW-A P1 cable: VLAN **21**, subnet **10.21.0.0/29**. The MikroTik side is a new bridge **labqos** (no IP). The edge side stays on **labswa** tag 21. Management is **172.31.254.34** on labjump, web UI port **9123**.
+
+```bash
+cd /root/lab && bash ./scripts/all-in-one.sh libreqos
+```
+
+That installs the LibreQoS 2.2 .deb, writes the two bridge interfaces, and builds `network.json` and `ShapedDevices.csv` from the FreeRADIUS plans plus the MikroTik `/ppp active` list (`netbuilder/tools/libreqos-gen.py`). `LQOS_MAX_DEVICES` in `lab.conf` (default 1000) caps the CSV, because BNG Blaster can run about 200,000 sessions and a 4 GB VM cannot shape one CAKE queue per session. The parent cap defaults to 93% of ISP1+ISP2+ISP3. bond-up switches to ARP monitoring so a dead shaper fails over to ether2. If the subscriber path does not pass traffic after the cut, the script puts the direct cable back.
+
+```bash
+bash ./scripts/all-in-one.sh libreqos off
+```
+
+`off` moves MikroTik ether1 back to SW-A VLAN 21 and sets bond-up to mii. The VM stays. `failover-test.sh` reads the live bridge of each NIC, so with the shaper inline `swa_down` pulls the LibreQoS edge leg (the port that is actually on SW-A), not the MikroTik NIC that moved to labqos.
+
+From the Windows PC **192.168.100.3**:
+
+```bash
+ssh -L 9123:172.31.254.34:9123 root@192.168.100.2
+```
+
+Then open http://localhost:9123 . The first visit creates the WebUI admin. If the page says Setup Required, choose Manual files.
+
 Do **not** test with a plain `ping 10.21.0.1` or `ping 1.1.1.1` from the MikroTik. Its own address 10.21.0.4 is only allowed
 RADIUS, syslog, flow and DNS/NTP by the TR_MT rules (M1, M2, M3, M6), and pinging 10.21.0.1 is blocked, all by design.
 The `src-address=100.64.128.1` ping uses the subscriber gateway address, which M9 lets out to the internet through GW_SUBS.
@@ -443,7 +502,8 @@ the ISP rows. Write the numbers into your build-guide test log.
 
 ## 6. Secrets used by the lab
 `/var/lib/isp-lab/secrets.env` (root only) is created on first run: RADIUS secret, CARP password, panel API password,
-CT root password, test subscriber password `lab123`. `/var/lib/isp-lab/isp-lab_rsa` is the lab SSH key.
+CT root password, test subscriber password `lab123`, and (when you install them) the SNMP community, SNMPv3 passphrases
+and the LibreNMS admin login. `/var/lib/isp-lab/isp-lab_rsa` is the lab SSH key. Scripts never print those values.
 These are **lab-only**. Never copy production secrets into the lab, and never reuse the lab ones in production.
 
 ## 7. Files
@@ -456,10 +516,12 @@ These are **lab-only**. Never copy production secrets into the lab, and never re
 | `scripts/03-create-vms.sh` | qm create for pfSense x3, CHR, VyOS, subsim (fixed MACs, firewall off) |
 | `scripts/04-create-cts.sh` | pct create for ISP sims, OLT stub, services, clients |
 | `scripts/05-configure-base.sh` | ISP simulators (NAT, DHCP, isp-ctl), OLT stub, client tools |
-| `scripts/06-install-services.sh` | FreeRADIUS, GenieACS 1.2.16 + MongoDB 8, panel placeholder, Smokeping, Uptime Kuma, cloudflared, (LibreNMS) |
+| `scripts/06-install-services.sh` | FreeRADIUS, GenieACS 1.2.16 + MongoDB 8, panel placeholder, Smokeping, Uptime Kuma, cloudflared, (LibreNMS if it is in SERVICES) |
+| `scripts/08-librenms.sh` | `all-in-one.sh librenms`: CT 9632, Docker LibreNMS, SNMP, API device add |
+| `scripts/09-libreqos.sh` | `all-in-one.sh libreqos` / `libreqos off`: VM 9034 inline on TR_MT, or the direct cable again |
 | `scripts/07-push-configs.sh` | Renders and pushes the MikroTik .rsc, VyOS config, subsim setup (BNG Blaster, pppd, genieacs-sim) |
 | `scripts/failover-test.sh` | 13 failure scenarios, continuous probes, outage times, PASS/FAIL report |
-| `scripts/all-in-one.sh` | ONE command: `finish` (live fixes, checks, failover, tunnel, snapshots, backups), `build` (everything from scratch), `update <zip>`, `pull [branch]` (update from GitHub) |
+| `scripts/all-in-one.sh` | ONE command: `finish` (live fixes, checks, failover, tunnel, snapshots, backups; reconciles LibreNMS and LibreQoS only if those guests already exist), `build`, `update <zip>`, `pull [branch]`, `librenms`, `libreqos` / `libreqos off` |
 | `bash ./scripts/all-in-one.sh rules` | Re-apply the kit aliases + firewall rules to edge MAIN over SSH (BACKUP by XMLRPC sync). Backs up both `config.xml` first, dry run, writes only if MAIN differs. Use it for the H2/H3 HOME_NETS fix. `--check-only` = look only |
 | `configs/pfsense/kit-sysopts.php` | Run on a pfSense by all-in-one.sh: sets State Killing on Gateway Failure and DNS Resolver forwarding (per unit, not XMLRPC-synced); checks rules S11b/S7 |
 | `scripts/20-netbuilder.sh` | Optional: installs/updates the Network Builder web app (host service, 127.0.0.1:8090, least-privilege API token, web login); `status`, `remove`, `passwd` |
@@ -531,7 +593,7 @@ The production design now has VLAN 46 AUTOMATION (10.46.0.0/24, TL-SG1008P and t
 ## 10. Versions checked on 7 Dec 2026 (re-check before you build)
 pfSense CE **2.9.2** (Netgate Installer) · RouterOS/CHR **7.25.2** stable · VyOS **rolling** 2026.12.07 · BNG Blaster **1.2.0**
 (bookworm/trixie .deb) · GenieACS **1.2.16** · genieacs-sim (last commit Feb 2021, works on Node 18-24) · Uptime Kuma **2.5.13** ·
-cloudflared **2026.12.0** · MongoDB **8.0** (Debian bookworm repo) · VMware Workstation Pro **26H1u1** (build 25688693; download
+cloudflared **2026.12.0** · MongoDB **8.0** (Debian bookworm repo) · LibreNMS Docker image **26.11.0** (tag `latest` on 11 Dec 2026) · LibreQoS **2.2** .deb `libreqos_2.2.202608181534-1` (v2 XDP/Linux bridge; v3 is DPDK and does not fit a 4 GB VM) · VMware Workstation Pro **26H1u1** (build 25688693; download
 the latest from the Broadcom portal) · Proxmox VE ISO **9.3-1** (25 Nov 2026, re-check). See `docs/VERIFY.md` and
 `docs/WINDOWS.md` section 6 for everything that still needs checking.
 

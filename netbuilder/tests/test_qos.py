@@ -75,6 +75,16 @@ class LibreQoSGenTests(unittest.TestCase):
         csv_text, _ = lqgen.build(M.c, auth, active_text=act)
         self.assertIn("100.64.9.9", next(r for r in csv_text.splitlines() if r.startswith("sub1@lab,")))
 
+    def test_cap_keeps_the_linux_subscriber(self):
+        auth = _read(os.path.join(KIT, "configs", "freeradius", "authorize.tpl"))
+        csv_text, net = lqgen.build(M.c, auth, max_devices=5, down_mbps=50, up_mbps=40)
+        rows = [r for r in csv_text.strip().splitlines() if r and not r.startswith("Circuit ID")]
+        self.assertEqual(len(rows), 5)
+        self.assertTrue(rows[0].startswith("sub1@lab,"))
+        self.assertTrue(rows[-1].startswith("linuxsub1@lab,"))
+        self.assertEqual(net["BNG-MT"]["downloadBandwidthMbps"], 50)
+        self.assertEqual(net["BNG-MT"]["uploadBandwidthMbps"], 40)
+
 
 if __name__ == "__main__":
     unittest.main()

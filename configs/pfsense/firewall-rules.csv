@@ -1,6 +1,6 @@
 id,interface,action,proto,source,destination,ports,gateway,note
 S1,SERVICES,pass,TCP,10.60.0.40,10.21.0.4,"8728,8729,22",default,RouterOS API/API-SSL and SSH from the panel only
-S2,SERVICES,pass,UDP,"10.60.0.32,10.60.0.40","10.21.0.4,10.22.0.2,MGMT_DEVS",161,default,SNMP
+S2,SERVICES,pass,UDP,"10.60.0.32,10.60.0.40","10.21.0.4,10.22.0.2,10.60.0.2,10.60.0.3,MGMT_DEVS",161,default,SNMP including the edge units themselves
 S3,SERVICES,pass,TCP,10.60.0.40,10.22.0.2,"22,23,80,443",default,Open only what the OLT really offers
 S4,SERVICES,pass,TCP,10.60.0.39,"10.21.0.4,10.22.0.2,MGMT_DEVS","22,443",default,Oxidized backups
 S5,SERVICES,pass,UDP,10.60.0.36,10.21.0.4,3799,default,CoA and Disconnect

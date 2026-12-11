@@ -16,6 +16,8 @@
 #   lab   lab-lab-pc   VLAN 50 -> VyOS -> TR_LAB1 -> GW_LAB (ISP5 first)
 #   svc   lab-isp-panel VLAN 60 -> edge -> GW_HOME
 #   sub   Linux PPPoE subscriber (subsim ppp0) -> MikroTik -> TR_MT -> GW_SUBS (ISP1-3)
+#         Short pings that re-resolve ppp0 each time (configs/subsim/ppp-probe.sh). A single
+#         long `ping -I ppp0` stays bound to the old interface after pppd recreates it.
 #   web   lab-lab-pc -> http://10.60.0.40/ (internal routed path through the edge)
 #   sess  PPPoE sessions on the MikroTik (/ppp active) and BNG Blaster established sessions
 # =====================================================================
@@ -109,7 +111,9 @@ start_probes() { # dir duration
   ( pct exec "$CT_PANEL"  -- ping -n -i "$PING_INTERVAL" -w "$dur" "$PROBE_IP" > "$d/svc.ping" 2>&1 ) & PIDS+=($!)
   sip="$(sub_ip)"
   if [ -n "$sip" ]; then
-    ( ssh_lab "$SUB" "ping -n -i $PING_INTERVAL -w $dur -I ppp0 $PROBE_IP" > "$d/sub.ping" 2>&1 ) & PIDS+=($!)
+    # Re-resolve ppp0 every slot. One long ping -I ppp0 stays on the dead ifindex after a
+    # MikroTik reboot recreates ppp0, so the probe looks "still down" after sessions recover.
+    ( ssh_lab "$SUB" bash -s -- "$dur" "$PING_INTERVAL" "$PROBE_IP" < "$KIT_DIR/configs/subsim/ppp-probe.sh" > "$d/sub.ping" 2>&1 ) & PIDS+=($!)
   else echo "no ppp0 address" > "$d/sub.ping"; fi
   ( pct exec "$CT_LABPC" -- bash -c "end=\$((SECONDS+$dur)); while [ \$SECONDS -lt \$end ]; do t=\$(date +%s.%N); if curl -fs -o /dev/null -m 2 http://$IP_PANEL/; then echo \"\$t 1\"; else echo \"\$t 0\"; fi; sleep 0.5; done" > "$d/web.http" 2>&1 ) & PIDS+=($!)
   ( end=$((SECONDS+dur)); while [ $SECONDS -lt $end ]; do

@@ -50,8 +50,17 @@ def parse_active(text):
     return m
 
 
-def build(conf, authorize_text, active_text=None, isp_mbit=(100, 60, 40, 20, 20), parent="BNG-MT", min_ratio=0.1, headroom=0.93):
+def build(conf, authorize_text, active_text=None, isp_mbit=(100, 60, 40, 20, 20), parent="BNG-MT", min_ratio=0.1, headroom=0.93,
+         max_devices=None, down_mbps=None, up_mbps=None):
     subs = subscribers(conf, authorize_text)
+    # BNG Blaster can be ~200k sessions. Cap the CSV (the test user stays on the last row).
+    if max_devices is not None:
+        max_devices = int(max_devices)
+        if max_devices < 1:
+            subs = []
+        elif len(subs) > max_devices:
+            test = subs[-1]
+            subs = subs[:max(0, max_devices - 1)] + [test]
     act = parse_active(active_text) if active_text else {}
     pool = ipaddress.ip_address("100.64.0.2")
     buf = io.StringIO()
@@ -61,9 +70,11 @@ def build(conf, authorize_text, active_text=None, isp_mbit=(100, 60, 40, 20, 20)
         ip = act.get(u) or str(pool + i)
         w.writerow([u, u, "dev-" + u.split("@")[0], u, parent, "", ip, "", max(1, round(dn * min_ratio, 2)), max(1, round(up * min_ratio, 2)),
                     round(dn, 2), round(up, 2), "from /ppp active" if u in act else "assumed IP (refresh from /ppp active)"])
-    cap = int(sum(isp_mbit[:3]) * headroom)  # GW_SUBS = ISP1-3, shaped at ~93%
-    network = {parent: {"downloadBandwidthMbps": cap, "uploadBandwidthMbps": cap, "type": "site",
-                        "children": {"OLT-1": {"downloadBandwidthMbps": cap, "uploadBandwidthMbps": cap, "type": "ap"}}}}
+    auto = int(sum(isp_mbit[:3]) * headroom)  # GW_SUBS = ISP1-3, shaped at ~93%
+    cap_down = int(down_mbps) if down_mbps else auto
+    cap_up = int(up_mbps) if up_mbps else cap_down
+    network = {parent: {"downloadBandwidthMbps": cap_down, "uploadBandwidthMbps": cap_up, "type": "site",
+                        "children": {"OLT-1": {"downloadBandwidthMbps": cap_down, "uploadBandwidthMbps": cap_up, "type": "ap"}}}}
     return buf.getvalue(), network
 
 
@@ -72,13 +83,21 @@ def main():
     ap.add_argument("--kit", default=os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
     ap.add_argument("--out", default="/tmp/lqos")
     ap.add_argument("--active")
+    ap.add_argument("--max-devices", type=int, default=None, help="cap circuits (BNG Blaster can be ~200k sessions)")
+    ap.add_argument("--down-mbps", type=int, default=None)
+    ap.add_argument("--up-mbps", type=int, default=None)
     a = ap.parse_args()
     from labmodel import load_conf
     conf = load_conf(a.kit)
     m = re.search(r"ISP_SHAPE_MBIT=\(([^)]*)\)", open(os.path.join(a.kit, "lab.conf")).read())
     mbit = [int(x) for x in re.findall(r"\d+", m.group(1))] if m else [100, 60, 40, 20, 20]
+    cap = a.max_devices
+    if cap is None and conf.get("LQOS_MAX_DEVICES"):
+        cap = int(conf["LQOS_MAX_DEVICES"])
+    down = a.down_mbps or (int(conf["LQOS_DOWN_MBPS"]) if conf.get("LQOS_DOWN_MBPS") else None)
+    up = a.up_mbps or (int(conf["LQOS_UP_MBPS"]) if conf.get("LQOS_UP_MBPS") else None)
     csvtext, net = build(conf, open(os.path.join(a.kit, "configs/freeradius/authorize.tpl")).read(),
-                         open(a.active).read() if a.active else None, mbit)
+                         open(a.active).read() if a.active else None, mbit, max_devices=cap, down_mbps=down, up_mbps=up)
     os.makedirs(a.out, exist_ok=True)
     open(os.path.join(a.out, "ShapedDevices.csv"), "w").write(csvtext)
     json.dump(net, open(os.path.join(a.out, "network.json"), "w"), indent=2)

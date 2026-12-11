@@ -165,7 +165,7 @@ function kit_data()
     [
         'name' => 'S2_DST',
         'type' => 'host',
-        'entries' => ['10.21.0.4', '10.22.0.2', 'MGMT_DEVS'],
+        'entries' => ['10.21.0.4', '10.22.0.2', '10.60.0.2', '10.60.0.3', 'MGMT_DEVS'],
         'descr' => 'ISP lab kit helper for rule S2 (destination)',
     ],
     [
@@ -335,7 +335,7 @@ function kit_data()
         'dst' => ['address', 'S2_DST'],
         'dport' => '161',
         'gw' => '',
-        'descr' => '[KIT S2] SNMP',
+        'descr' => '[KIT S2] SNMP including the edge units themselves',
     ],
     [
         'id' => 'S3',

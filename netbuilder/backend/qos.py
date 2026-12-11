@@ -100,8 +100,18 @@ def state_rows(f):
     add("ISP simulators", "tc shaping per ISP", f["isp_shape"], "ISP_SHAPE=%d; rates %s Mbit; %s" % (1 if f["isp_shape"] else 0, "/".join(map(str, f["isp_mbit"])), f["isp_qdisc"] or "no qdisc"), "configs/isp-sim/setup-isp.sh, lab.conf")
     add("ISP simulators", "netem loss / delay injection", f["isp_netem"], "isp-ctl loss N | latency MS | clear", "setup-isp.sh")
     add("VyOS", "QoS / traffic-policy", f["vyos_qos"], "none", "configs/vyos/lab-router.vbash.tpl")
-    add("LibreQoS", "Per-subscriber CAKE (inline bridge VM 9034)", f["libreqos"], "planned: scenario qos-libreqos-inline", "netbuilder/scenarios")
-    add("LibreNMS", "Monitoring + alerts (CT 9632)", f["librenms"], "planned: scenario monitoring-librenms" + ("" if f["librenms"] else " (not in SERVICES)"), "lab.conf SERVICES")
+    if f.get("libreqos_inline"):
+        lq_detail = "inline on TR_MT (MikroTik ether1 is on labqos). Bypass: bash ./scripts/all-in-one.sh libreqos off"
+    elif f.get("libreqos"):
+        lq_detail = "VM 9034 exists and the direct link is in place. Insert: bash ./scripts/all-in-one.sh libreqos"
+    else:
+        lq_detail = "not installed. bash ./scripts/all-in-one.sh libreqos"
+    if f.get("librenms"):
+        ln_detail = "CT 9632 is installed (10.60.0.32). Reconcile: bash ./scripts/all-in-one.sh librenms"
+    else:
+        ln_detail = "not installed. bash ./scripts/all-in-one.sh librenms"
+    add("LibreQoS", "Per-subscriber CAKE (inline bridge VM 9034)", f.get("libreqos") or f.get("libreqos_inline"), lq_detail, "scripts/09-libreqos.sh")
+    add("LibreNMS", "Monitoring + alerts (CT 9632)", f.get("librenms"), ln_detail, "scripts/08-librenms.sh")
     return R
 
 

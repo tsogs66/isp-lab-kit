@@ -7,6 +7,19 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 CONF="${LAB_CONF:-$KIT_DIR/lab.conf}"
 # shellcheck source=../../lab.conf
 . "$CONF"
+# Defaults for settings added after a host's lab.conf was first written (pull/update appends them).
+: "${BR_QOS:=labqos}"
+: "${VM_LQOS:=9034}"
+: "${IP_LQOS_SETUP:=172.31.254.34}"
+: "${IP_LIBRENMS_SETUP:=172.31.254.32}"
+: "${LQOS_CORES:=2}"
+: "${LQOS_MEM:=4096}"
+: "${LQOS_DISK:=16}"
+: "${LQOS_MAX_DEVICES:=1000}"
+: "${LQOS_WEB_PORT:=9123}"
+: "${LIBRENMS_WEB_PORT:=8000}"
+: "${UBUNTU_CLOUD_URL:=https://cloud-images.ubuntu.com/releases/24.04/release/ubuntu-24.04-server-cloudimg-amd64.img}"
+: "${LQOS_DEB_URL:=https://download.libreqos.com/libreqos_2.2.202608181534-1_amd64.deb}"
 
 C_RED=$'\e[31m'; C_GRN=$'\e[32m'; C_YEL=$'\e[33m'; C_BLU=$'\e[36m'; C_OFF=$'\e[0m'
 log()  { printf '%s[lab]%s %s\n' "$C_BLU" "$C_OFF" "$*"; }
@@ -40,6 +53,20 @@ ensure_secrets() {
     } > "$SECRETS"
     log "Created lab secrets in $SECRETS"
   fi
+  # Keys added after the first install. Values are written once and never printed.
+  _lab_secret() {
+    local k="$1" v="$2"
+    grep -q "^${k}=" "$SECRETS" && return 0
+    [ -s "$SECRETS" ] && [ -n "$(tail -c1 "$SECRETS" 2>/dev/null)" ] && echo >> "$SECRETS"
+    printf '%s=%s\n' "$k" "$v" >> "$SECRETS"
+  }
+  _lab_secret SNMP_RO "$(openssl rand -hex 8)"
+  _lab_secret SNMP_V3_USER librenms
+  _lab_secret SNMP_V3_AUTH "$(openssl rand -hex 12)"
+  _lab_secret SNMP_V3_PRIV "$(openssl rand -hex 12)"
+  _lab_secret LIBRENMS_ADMIN_USER admin
+  _lab_secret LIBRENMS_ADMIN_PASS "$(openssl rand -hex 12)"
+  unset -f _lab_secret
   # shellcheck disable=SC1090
   . "$SECRETS"
   if [ ! -f "$LAB_KEY" ]; then
@@ -99,13 +126,31 @@ vm_link() {
   [ "$state" = down ] && cur="$cur,link_down=1"
   run qm set "$id" --"net$idx" "$cur" >/dev/null
 }
-# Every VM NIC that sits on a given bridge
+# Every VM NIC whose *live* qm config sits on a given bridge.
+# Live, not the planned map: LibreQoS moves MikroTik ether1 from labswa onto labqos,
+# and swa_down must pull the NIC that is actually on SW-A (the LibreQoS edge leg).
+_vm_nics_on_bridge_one() {
+  local id="$1" br="$2" line idx rest b
+  qm config "$id" 2>/dev/null | while IFS= read -r line; do
+    case "$line" in
+      net[0-9]:*|net[0-9][0-9]:*) ;;
+      *) continue ;;
+    esac
+    idx="${line%%:*}"; idx="${idx#net}"
+    rest="${line#*: }"
+    b="$(printf '%s\n' "$rest" | tr ',' '\n' | sed -n 's/^bridge=//p' | head -1)"
+    [ "$b" = "$br" ] && echo "$id $idx"
+  done
+}
 vm_nics_on_bridge() {
-  local br="$1" id line
+  local br="$1" id
   for id in $(ALL_VMS); do
     guest_exists_vm "$id" || continue
-    while IFS='|' read -r idx b _; do [ "$b" = "$br" ] && echo "$id $idx"; done < <(vm_nics "$id")
+    _vm_nics_on_bridge_one "$id" "$br"
   done
+  if [ -n "${VM_LQOS:-}" ] && guest_exists_vm "$VM_LQOS"; then
+    _vm_nics_on_bridge_one "$VM_LQOS" "$br"
+  fi
 }
 
 ct_running() { pct status "$1" 2>/dev/null | grep -q running; }

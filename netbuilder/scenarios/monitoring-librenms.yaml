@@ -2,7 +2,7 @@
 id: monitoring-librenms
 kind: scenario
 version: 1
-status: plan (do not deploy in part 1)
+status: deployed by bash ./scripts/all-in-one.sh librenms (idempotent)
 title: 'Monitoring: LibreNMS CT with SNMP on MikroTik, pfSense, VyOS and the OVS host, plus alerts'
 summary: CT 9632 lab-librenms on SERVICES (10.60.0.32) with an extra labjump NIC (172.31.254.32) to poll the host; SNMPv2c read-only; alerts for down devices,
   high latency and WAN saturation.
