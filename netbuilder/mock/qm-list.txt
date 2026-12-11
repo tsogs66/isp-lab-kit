@@ -5,4 +5,5 @@
       9033 lab-subsim           running    2048       12.00        109033
       9041 lab-pf-home          running    1536       12.00        109041
       9051 lab-vyos-er7206      running    1024       10.00        109051
+      9650 lab-wifi5soft        running    512        8.00         109650
        100 nextcloud            running    8192       64.00        4242

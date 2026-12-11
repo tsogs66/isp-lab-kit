@@ -45,6 +45,16 @@ for vmid, (name, cores, mem, disk, ost) in vm_spec.items():
     open(os.path.join(OUT, "qemu", "%d.conf" % vmid), "w").write("\n".join(sorted(lines)) + "\n")
     qm_list.append("      %d %-20s running    %-10d %-12s %d" % (vmid, name, mem, disk.split("size=")[1].rstrip("G") + ".00", 100000 + vmid))
     status[str(vmid)] = dict(cpu=0.03 + (vmid % 7) / 100, mem=int(mem * 1048576 * 0.55), uptime=91234)
+# lab-wifi5soft: a lab guest whose only NIC is the host bridge vmbr1. Topology and Cabling must draw it
+# as a read-only external node and must not throw.
+w = 9650
+open(os.path.join(OUT, "qemu", "%d.conf" % w), "w").write("\n".join(sorted([
+    "cores: 1", "cpu: host", "memory: 512", "name: lab-wifi5soft",
+    "net0: virtio=%s,bridge=vmbr1,firewall=0" % mac_for(w, 0),
+    "numa: 0", "onboot: 0", "ostype: l26", "tags: isp-lab",
+])) + "\n")
+qm_list.append("      %d %-20s running    %-10d %-12s %d" % (w, "lab-wifi5soft", 512, "8.00", 100000 + w))
+status[str(w)] = dict(cpu=0.02, mem=int(512 * 1048576 * 0.4), uptime=91234)
 # a production VM that must stay invisible
 open(os.path.join(OUT, "qemu", "100.conf"), "w").write("cores: 4\nmemory: 8192\nname: nextcloud\nnet0: virtio=BC:24:11:00:01:00,bridge=vmbr0,tag=60\nostype: l26\n")
 qm_list.append("       100 nextcloud            running    8192       64.00        4242")

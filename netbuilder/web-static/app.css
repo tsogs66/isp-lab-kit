@@ -118,8 +118,22 @@ button:disabled{opacity:.45;cursor:default}
 .lg{display:inline-block;width:18px;height:4px;border-radius:2px}
 .lg.up{background:var(--ok);box-shadow:0 0 6px var(--ok)}.lg.down{background:var(--bad)}.lg.off{background:var(--off)}.lg.mm{background:var(--warn)}
 
+.subtabs{display:flex;gap:6px;margin:0 0 8px;flex-wrap:wrap}
+.subtabs button{
+  background:#0c1826;color:#9ec4d8;border:1px solid rgba(61,240,255,.28);padding:6px 12px;
+  font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;cursor:pointer;
+}
+.subtabs button.on{color:#e9fdff;border-color:#3df0ff;box-shadow:0 0 12px rgba(61,240,255,.28);background:#10283a}
+.linklegend{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px}
+.linklegend button{
+  display:inline-flex;align-items:center;gap:6px;background:#0c1826;color:#d5e8f5;
+  border:1px solid rgba(61,240,255,.22);padding:4px 8px;font-family:var(--mono);font-size:11px;cursor:pointer;
+}
+.linklegend button i{width:18px;height:4px;border-radius:2px;display:inline-block;box-shadow:0 0 6px currentColor}
+.linklegend button.on{border-color:#ffb020;color:#fff;box-shadow:0 0 10px rgba(255,176,32,.35)}
+#tab-topo.on{display:flex;flex-direction:column;min-height:calc(100vh - 118px)}
 #cy{
-  height:calc(100vh - 170px);min-height:420px;
+  height:auto;flex:1 1 auto;min-height:480px;
   background-color:rgba(6,12,20,.75);
   background-image:linear-gradient(rgba(61,240,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(61,240,255,.04) 1px,transparent 1px);
   background-size:24px 24px;
@@ -199,6 +213,7 @@ svg text{font-family:var(--mono)}
 #rack.focusing .faceplate,#rack.focusing .devbox,#rack.focusing .swbox{opacity:.2}
 #rack.focusing .dev-hot{opacity:1;filter:drop-shadow(0 0 7px rgba(61,240,255,.55))}
 #rack.focusing .tierlab,#rack.focusing .tierline{opacity:.35}
+#rack .swbox.external > rect{stroke:#ffb020;stroke-dasharray:5 3;fill:#2a2110}
 #rack .port-hot{filter:drop-shadow(0 0 4px #3df0ff)}
 #rack .port-preview{filter:drop-shadow(0 0 3px #9af6ff)}
 #rack .dev-preview{filter:drop-shadow(0 0 4px rgba(154,246,255,.45))}
@@ -224,6 +239,14 @@ svg text{font-family:var(--mono)}
 .ci-end i{font-style:normal;color:#7ef6ff;font-family:var(--mono);font-size:12px}
 .ci-arrow{color:#ffb020;font-size:18px}
 .ci-meta{display:flex;gap:8px;flex-wrap:wrap;align-items:center;color:var(--mut);font-size:12px;margin-bottom:6px}
+.cableinfo.device{width:min(520px,calc(100vw - 24px));max-height:62vh}
+.ci-title{font-family:var(--mono);font-size:14px;margin:2px 0 4px;color:#e9fdff}
+.ci-sum{margin:2px 0 6px;color:#d5e8f5}
+.ci-sub{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:#ffb020;margin-top:8px}
+.ci-list{margin:3px 0 0;padding:0;list-style:none}
+.ci-list li{display:flex;gap:6px;align-items:baseline;font-size:12px;margin:3px 0;flex-wrap:wrap}
+.ci-list i.swatch{width:16px;height:4px;display:inline-block;flex:0 0 auto;border-radius:2px}
+.ci-list span{color:var(--mut)}
 .termdrawer.open ~ #cableInfo{bottom:calc(38vh + 10px)}
 
 @media(max-width:640px){
