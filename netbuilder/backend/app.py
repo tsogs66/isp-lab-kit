@@ -222,8 +222,15 @@ def api_inventory():
 
 # ----------------------------------------------------------------------------- ports, rack, topology
 def _ports_state():
+    """Cable-drag memory. Missing or unreadable files (and a non-object, such as a list left by an older build) are ignored."""
     p = os.path.join(STATE, "ports.json")
-    return json.load(open(p)) if os.path.exists(p) else {}
+    if not os.path.exists(p):
+        return {}
+    try:
+        d = json.load(open(p))
+    except Exception:
+        return {}
+    return d if isinstance(d, dict) else {}
 
 
 def _save_ports_state(d):
@@ -249,7 +256,7 @@ def assign_ports(inv):
                 continue
             o = over.get("%s:%s" % (g["vmid"], n["idx"]))
             want = None
-            if o and o.get("bridge") == br:
+            if isinstance(o, dict) and o.get("bridge") == br:
                 want = o["port"]
             elif n["planned"] and n["planned"]["bridge"] == br and n["planned"].get("port"):
                 want = n["planned"]["port"]
@@ -361,7 +368,24 @@ def api_topology():
               dict(id="svca", source="br:labswa", target="br:labsvc", label="C24 nic0 · trunk 60,99", state="up", host=True),
               dict(id="svcb", source="br:labswb", target="br:labsvc", label="C25 nic1 · trunk 60,99", state="up", host=True),
               dict(id="inet", source="br:labinet", target="internet", label="host NAT", state="up", host=True)]
+    _link_topology(nodes, edges)
     return dict(nodes=nodes, edges=edges, mode=A.mode)
+
+
+def _link_topology(nodes, edges):
+    """Every edge endpoint must be a node. A lab-* guest NIC on a host bridge (vmbr0, vmbr1, …) has no lab-switch
+    node; without one, cytoscape throws and the Topology tab stays blank. The added node is read-only: it is not a
+    lab bridge, and cable edits still refuse vmbr*."""
+    ids = {n["id"] for n in nodes}
+    for e in edges:
+        for end in (e.get("source"), e.get("target")):
+            if not end or end in ids:
+                continue
+            br = end[3:] if str(end).startswith("br:") else ""
+            name = br or "(no bridge)"
+            nodes.append(dict(id=end, label="%s\nexternal host" % name, type="switch", external=True,
+                              x=1680, y=200, note="Read-only host bridge %s. Not a lab switch: Network Builder does not edit it." % name))
+            ids.add(end)
 
 
 # ----------------------------------------------------------------------------- cable edits

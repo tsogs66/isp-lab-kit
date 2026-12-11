@@ -59,7 +59,7 @@ h2{font-size:15px;margin:4px 0 10px;color:#d8fbff}
 h3{font-size:13px;margin:14px 0 8px;color:#9eefff}
 
 .grid{display:grid;gap:10px;grid-template-columns:repeat(auto-fill,minmax(230px,1fr))}
-.card,.kpi,.tile,.step,.gauge,.panel,.hint,.verdict,#cy,#rackWrap,.logincard{
+.card,.kpi,.tile,.step,.gauge,.panel,.hint,.verdict,.logincard{
   position:relative;
   background:
     linear-gradient(#3df0ff,#3df0ff) left 0 top 0/14px 1px no-repeat,
@@ -123,6 +123,8 @@ button:disabled{opacity:.45;cursor:default}
   background-color:rgba(6,12,20,.75);
   background-image:linear-gradient(rgba(61,240,255,.04) 1px,transparent 1px),linear-gradient(90deg,rgba(61,240,255,.04) 1px,transparent 1px);
   background-size:24px 24px;
+  border:1px solid rgba(61,240,255,.28);
+  position:relative;
 }
 #rackWrap{
   overflow:auto;height:calc(100vh - 210px);min-height:420px;touch-action:none;

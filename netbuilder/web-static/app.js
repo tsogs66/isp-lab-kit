@@ -168,7 +168,7 @@ const TOPO_ROWS = [
 ];
 function layoutTopo(nodes) {
   const byId = {};
-  nodes.forEach(n => { byId[n.id] = n; });
+  (nodes || []).forEach(n => { if (n && n.id) byId[n.id] = n; });
   const placed = new Set();
   const X = 172, Y = 138;
   TOPO_ROWS.forEach((row, ri) => {
@@ -176,8 +176,43 @@ function layoutTopo(nodes) {
     const w = Math.max(0, ids.length - 1) * X;
     ids.forEach((id, i) => { byId[id].x = i * X - w / 2; byId[id].y = ri * Y; placed.add(id); });
   });
-  const rest = nodes.filter(n => !placed.has(n.id));
+  const rest = (nodes || []).filter(n => n && n.id && !placed.has(n.id));
   rest.forEach((n, i) => { n.x = (i % 6) * X - 2.5 * X; n.y = TOPO_ROWS.length * Y + Math.floor(i / 6) * Y; });
+}
+function topoElements(t, showSetup) {
+  /* A NIC on vmbr1 arrives as edge target br:vmbr1 with no node. Create that external bridge, or skip a truly
+     dangling edge. Cytoscape throws on a missing end and that used to leave the Topology tab empty. */
+  const nodes = t.nodes || (t.nodes = []);
+  const have = new Set(nodes.filter(n => n && n.id).map(n => n.id));
+  for (const e of t.edges || []) {
+    if (!e) continue;
+    for (const end of [e.source, e.target]) {
+      if (!end || have.has(end) || String(end).indexOf("br:") !== 0) continue;
+      const name = String(end).slice(3) || "(no bridge)";
+        nodes.push({id: end, label: name + "\nexternal host", type: "switch", external: 1, x: 0, y: 0,
+        note: "Read-only host bridge " + name + ". Not a lab switch."});
+      have.add(end);
+    }
+  }
+  layoutTopo(nodes);
+  const els = [], ids = new Set();
+  for (const n of nodes) {
+    if (!n || !n.id || ids.has(n.id)) continue;
+    ids.add(n.id);
+    const x = Number.isFinite(n.x) ? n.x : 0, y = Number.isFinite(n.y) ? n.y : 0;
+    els.push({group: "nodes", data: {id: n.id, label: (n.label || n.id) + (n.ips && n.ips.length ? "\n" + n.ips[0] : ""), type: n.type || "device", status: n.status || "", mism: n.mism || 0, vmid: n.vmid || "", external: n.external ? 1 : 0}, position: {x: x, y: y}});
+  }
+  const pair = {};
+  for (const e of t.edges || []) {
+    if (!e || !e.id || !e.source || !e.target || ids.has(e.id)) continue;
+    if (e.setup && !showSetup) continue;
+    if (!ids.has(e.source) || !ids.has(e.target)) continue;
+    ids.add(e.id);
+    const k = [e.source, e.target].sort().join("~");
+    const i = pair[k] || 0; pair[k] = i + 1;
+    els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label || "", state: e.state || "up", mism: e.mism || 0, vmid: e.vmid || "", idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0, turn: 14 + (i % 6) * 11}});
+  }
+  return els;
 }
 function topoZoomBy(f) {
   if (!S.cy) return;
@@ -187,25 +222,27 @@ function topoZoomBy(f) {
 function topoZoomLbl() { const el = $("#topoZoom"); if (el && S.cy) el.textContent = Math.round(S.cy.zoom() * 100) + "%"; }
 async function loadTopo() {
   clearCableFocus();
-  const [t, rack, faces] = await Promise.all([api("topology"), S.rack ? Promise.resolve(S.rack) : api("rack"), api("faceplates")]);
-  S.topo = t; S.rack = S.rack || rack; FACEPLATES = faces || FACEPLATES;
+  const box = $("#cy");
+  let t;
+  try { t = await api("topology"); }
+  catch (e) { if (box) box.innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; return; }
+  S.topo = t;
+  // Rack and faceplates only enrich the cable panel. A failure there (bad topology.yaml / ports.json) must not blank the map.
+  try {
+    const jobs = [];
+    if (!S.rack) jobs.push(api("rack").then(r => { S.rack = r; }));
+    jobs.push(api("faceplates").then(f => { if (f) FACEPLATES = f; }));
+    await Promise.all(jobs);
+  } catch (e) {}
   S.cableIdx = indexCables(S.rack);
-  layoutTopo(t.nodes);
-  const showSetup = $("#topoSetup").checked;
-  const els = [];
-  for (const n of t.nodes) els.push({group: "nodes", data: {id: n.id, label: n.label + (n.ips && n.ips.length ? "\n" + n.ips[0] : ""), type: n.type, status: n.status || "", mism: n.mism || 0, vmid: n.vmid}, position: {x: n.x, y: n.y}});
-  const pair = {};
-  for (const e of t.edges) {
-    if (e.setup && !showSetup) continue;
-    const k = [e.source, e.target].sort().join("~");
-    const i = pair[k] || 0; pair[k] = i + 1;
-    els.push({group: "edges", data: {id: e.id, source: e.source, target: e.target, label: e.label, state: e.state, mism: e.mism || 0, vmid: e.vmid, idx: e.idx, trunk: e.trunk ? 1 : 0, host: e.host ? 1 : 0, turn: 14 + (i % 6) * 11}});
-  }
-  if (S.cy) S.cy.destroy();
-  S.cy = cytoscape({container: $("#cy"), elements: els, layout: {name: "preset"}, wheelSensitivity: 0.32, minZoom: 0.15, maxZoom: 2.8, boxSelectionEnabled: false, autoungrabify: true, autounselectify: true, style: [
+  const els = topoElements(t, $("#topoSetup").checked);
+  try {
+    if (S.cy) { S.cy.destroy(); S.cy = null; }
+    S.cy = cytoscape({container: box, elements: els, layout: {name: "preset"}, wheelSensitivity: 0.32, minZoom: 0.15, maxZoom: 2.8, boxSelectionEnabled: false, autoungrabify: true, autounselectify: true, style: [
     {selector: "node", style: {"label": "data(label)", "text-wrap": "wrap", "text-max-width": 130, "font-size": 11, "font-family": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace", "color": "#e7f6ff", "text-outline-color": "#070b12", "text-outline-width": 2, "min-zoomed-font-size": 7, "text-valign": "bottom", "text-margin-y": 6, "background-color": ele => TYPE_COL[ele.data("type")] || "#4aa3ff", "width": 28, "height": 28, "border-width": 2, "border-color": "#9af6ff"}},
     {selector: "node[type='switch']", style: {"shape": "round-rectangle", "width": 108, "height": 30, "font-size": 10, "text-valign": "center", "color": "#e8fbff", "text-margin-y": 0, "text-max-width": 100, "background-color": "#102033", "border-color": "#3df0ff"}},
     {selector: "node[type='cloud']", style: {"shape": "ellipse", "width": 86, "height": 42, "text-valign": "center", "color": "#ffd48a", "background-color": "#1a1408", "border-color": "#ffb020"}},
+    {selector: "node[external = 1]", style: {"shape": "round-rectangle", "width": 132, "height": 36, "text-valign": "center", "text-margin-y": 0, "text-max-width": 124, "text-outline-width": 0, "background-color": "#2a2110", "border-color": "#ffb020", "border-style": "dashed", "color": "#ffd48a"}},
     {selector: "node[status='stopped']", style: {"border-color": "#ff5d6c", "opacity": .75}},
     {selector: "node[status='running']", style: {"border-color": "#3dffb0"}},
     {selector: "node[mism > 0]", style: {"border-color": "#ffb020", "border-width": 4}},
@@ -229,8 +266,13 @@ async function loadTopo() {
   S.cy.on("mouseout", "edge", ev => { if (!$("#topoLabels").checked && !(S.cable && S.cable.id === ev.target.id())) ev.target.removeClass("lbl"); if (!S.cable) { ev.target.removeClass("preview"); ev.target.source().removeClass("preview"); ev.target.target().removeClass("preview"); } });
   S.cy.on("zoom pan", topoZoomLbl);
   if ($("#topoLabels").checked) S.cy.edges().addClass("lbl");
-  S.cy.fit(undefined, 28);
-  topoZoomLbl();
+  const fit = () => { if (!S.cy) return; S.cy.resize(); S.cy.fit(undefined, 28); topoZoomLbl(); };
+  requestAnimationFrame(fit);
+  setTimeout(fit, 450);
+  } catch (e) {
+    S.cy = null;
+    if (box) box.innerHTML = '<div class="verdict bad">Topology could not be drawn: ' + esc(e.message) + "</div>";
+  }
 }
 function selectTopoEdge(edge) {
   if (!S.cy) return;
@@ -267,9 +309,9 @@ $("#topoOut").onclick = () => topoZoomBy(1 / 1.15);
 /* ---------------- cable focus + orthogonal routing ---------------- */
 function indexCables(rack) {
   const nic = {};
-  if (!rack) return nic;
-  for (const s of rack.switches) for (const p of s.ports) {
-    if (p.occupant) nic[p.occupant.vmid + ":" + p.occupant.idx] = {sw: s, port: p, o: p.occupant};
+  if (!rack || !rack.switches) return nic;
+  for (const s of rack.switches) for (const p of s.ports || []) {
+    if (p && p.occupant) nic[p.occupant.vmid + ":" + p.occupant.idx] = {sw: s, port: p, o: p.occupant};
   }
   return nic;
 }
