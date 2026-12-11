@@ -324,3 +324,40 @@ main{padding-bottom:52px}
   .cable-flow{stroke-dasharray:none}
   .dot.warn{animation:none}
 }
+
+/* Virtual Office — the map itself is a canvas; this is only the chrome around it. */
+main:has(#tab-office.on){max-width:none}
+#tab-office.on{display:flex;flex-direction:column;height:calc(100vh - 168px);min-height:560px}
+.office-shell{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:10px}
+#officeView{min-width:0;min-height:0;background:#100e0c;border:1px solid rgba(61,240,255,.28);position:relative;overflow:hidden}
+#officeView canvas{width:100%;height:100%;display:block;image-rendering:pixelated;image-rendering:crisp-edges;cursor:pointer;touch-action:none}
+#officeInspector{overflow:auto;min-height:0;margin:0}
+#officeInspector h2{font-size:14px}
+#officeInspector .ocards{display:flex;flex-direction:column;gap:6px}
+#officeInspector .ocard{display:block;border:1px solid rgba(61,240,255,.22);padding:6px 8px;background:rgba(8,16,28,.55);cursor:pointer;text-align:left;width:100%;color:inherit;font:inherit;margin:0 0 6px}
+#officeInspector .ocard.on{border-color:#3df0ff;box-shadow:0 0 10px rgba(61,240,255,.35)}
+#officeInspector .otag{display:inline-block;margin:2px 4px 2px 0;padding:2px 6px;font-family:var(--mono);font-size:11px;border:1px solid rgba(61,255,176,.45);color:#bfffe4;background:transparent;cursor:pointer}
+#officeInspector .otag.bad{border-color:rgba(255,93,108,.5);color:#ffb4bc}
+#officeInspector .obubble{font-family:var(--mono);color:#ffe14a;font-size:11px}
+.lg.sel{background:#3df0ff;box-shadow:0 0 6px #3df0ff}
+.lg.open{background:#3dffb0;box-shadow:0 0 6px #3dffb0}
+.lg.shut{background:#5a6570}
+.lg.tx{background:#ffe14a;box-shadow:0 0 6px #ffe14a}
+.lg.rx{background:#3dff7a;box-shadow:0 0 6px #3dff7a}
+#tab-office{position:relative}
+.officedrawer{
+  position:absolute;top:46px;right:12px;bottom:8px;width:min(380px,94vw);z-index:6;overflow:auto;
+  padding:14px 16px 18px;background:linear-gradient(180deg,rgba(16,28,44,.98),rgba(8,14,24,.98));
+  border:1px solid rgba(61,240,255,.45);box-shadow:-8px 0 28px rgba(0,0,0,.45);
+}
+.officedrawer.hidden{display:none}
+.officedrawer h2{margin-top:0}
+.officedrawer label{display:flex;flex-direction:column;gap:3px;margin:8px 0;font-size:12px;color:var(--mut)}
+.officedrawer input,.officedrawer select{padding:6px 8px;background:#0c1826;color:#e7f4ff;border:1px solid rgba(61,240,255,.35);font:inherit}
+.office-access-set{border:1px solid rgba(61,240,255,.25);margin:8px 0;padding:6px 8px}
+.office-access-set legend{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#9eefff;padding:0 4px}
+.office-access{display:flex;flex-direction:row;align-items:center;gap:6px;margin:3px 0;font-size:12px;color:var(--ink)}
+@media(max-width:900px){
+  .office-shell{grid-template-columns:1fr;grid-template-rows:minmax(420px,1fr) minmax(200px,34vh)}
+  #tab-office.on{height:auto;min-height:0}
+}

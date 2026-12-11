@@ -41,7 +41,9 @@ function showTab(t) {
   location.hash = t;
   if (t !== "cc" && window.ccStop) ccStop();
   if (t !== "term" && window.termLeaveTab) termLeaveTab();
-  ({dash: loadDash, topo: loadTopo, rack: loadRack, plan: loadPlan, sim: loadSim, qos: loadQos, scen: loadScen, dev: loadDev, log: loadLog,
+  if (t !== "office" && window.officeHide) officeHide();
+  ({dash: loadDash, topo: loadTopo, rack: loadRack, office: function () { if (window.officeShow) officeShow(); },
+    plan: loadPlan, sim: loadSim, qos: loadQos, scen: loadScen, dev: loadDev, log: loadLog,
     cat: loadCat, cc: loadCC, term: loadTermTab})[t]();
 }
 
@@ -1536,5 +1538,5 @@ window.openScen = async id => {
     wrap.addEventListener("touchend", () => { pinch = null; });
   })();
   if (window.v2Boot) v2Boot();
-  showTab(["dash", "topo", "rack", "plan", "sim", "qos", "scen", "dev", "log", "cat", "cc", "term"].includes(t) ? t : "dash");
+  showTab(["dash", "topo", "rack", "office", "plan", "sim", "qos", "scen", "dev", "log", "cat", "cc", "term"].includes(t) ? t : "dash");
 })();
