@@ -155,5 +155,76 @@ class GlowFrontEndTests(unittest.TestCase):
         self.assertIn('if (e.key !== "Escape"', JS)
 
 
+@unittest.skipIf(app is None, "fastapi not installed")
+class FreePortAndBondTests(unittest.TestCase):
+    def setUp(self):
+        if hasattr(app.A, "reset"):
+            app.A.reset()
+
+    def test_picker_hides_occupied_sw_ports(self):
+        switches = {s["bridge"]: s for s in app.switch_port_choices()}
+        for br in ("labswa", "labswb"):
+            ports = {p["name"]: p for p in switches[br]["ports"]}
+            for name in ("P1", "P2", "P3", "P4", "P25", "P26", "P27", "P28"):
+                self.assertTrue(ports[name]["used"], "%s %s should be occupied" % (br, name))
+            for name in ("P6", "P7", "P9", "P16"):
+                self.assertFalse(ports[name]["used"], "%s %s should be free" % (br, name))
+            self.assertEqual(switches[br]["free"], sum(1 for p in ports.values() if not p["used"]))
+            self.assertGreater(switches[br]["free"], 0)
+        self.assertTrue(switches["labswb"]["ports"][4]["name"] == "P5" and switches["labswb"]["ports"][4]["used"])
+        self.assertFalse(next(p["used"] for p in switches["labswa"]["ports"] if p["name"] == "P5"))
+        sync = switches["labsync1"]
+        self.assertEqual(sync["free"], 0)
+        self.assertTrue(all(p["used"] for p in sync["ports"]))
+        meta = app.sim_meta()
+        swa = next(s for s in meta["switches"] if s["bridge"] == "labswa")
+        self.assertNotIn("P1", [p["name"] for p in swa["ports"] if not p["used"]])
+        self.assertIn("P6", [p["name"] for p in swa["ports"] if not p["used"]])
+
+    def test_bond_members_are_separate_ports_and_no_port_has_two_cables(self):
+        rack = app.api_rack()
+        ends = []
+        for s in rack["switches"]:
+            for p in s["ports"]:
+                if p.get("occupant"):
+                    ends.append((s["bridge"], p["name"]))
+        for hl in rack["host_links"]:
+            ends.append(tuple(hl["a"]))
+            ends.append(tuple(hl["b"]))
+        dupes = {}
+        for end in ends:
+            dupes[end] = dupes.get(end, 0) + 1
+        dupes = {k: v for k, v in dupes.items() if v > 1}
+        self.assertEqual(dupes, {})
+        by = {hl["id"]: hl for hl in rack["host_links"]}
+        self.assertEqual(tuple(by["C24"]["b"]), ("labsvc", "nic0"))
+        self.assertEqual(tuple(by["C25"]["b"]), ("labsvc", "nic1"))
+        self.assertIn("bond0 (active-backup)", by["C24"]["label"])
+        self.assertIn("bond0 (active-backup)", by["C25"]["label"])
+        svc = next(s for s in rack["switches"] if s["bridge"] == "labsvc")
+        names = [p["name"] for p in svc["ports"]]
+        self.assertEqual(names[:2], ["nic0", "nic1"])
+        self.assertNotIn("bond0", names)
+        nic = {p["name"]: p for p in svc["ports"]}
+        self.assertIn("bond0 (active-backup)", nic["nic0"]["host"])
+        self.assertIn("C24", nic["nic0"]["host"])
+        self.assertIn("C25", nic["nic1"]["host"])
+        self.assertFalse(nic["nic0"].get("occupant"))
+        self.assertFalse(nic["nic1"].get("occupant"))
+
+
+class FreePortFrontEndTests(unittest.TestCase):
+    def test_both_pickers_filter_and_empty_state(self):
+        self.assertIn("No available ports", JS)
+        self.assertIn("function paintFreePorts", JS)
+        self.assertIn("function freePortOptions", JS)
+        self.assertIn('id="sP"', JS)
+        self.assertIn('id="pPort"', JS)
+        self.assertIn('id="sFree"', JS)
+        self.assertIn('id="pFree"', JS)
+        self.assertIn("!p.used", JS)
+        self.assertIn("btn.disabled = r.count === 0", JS)
+
+
 if __name__ == "__main__":
     unittest.main()

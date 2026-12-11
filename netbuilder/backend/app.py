@@ -273,6 +273,30 @@ def assign_ports(inv):
     return occ
 
 
+def port_is_used(port, occupant):
+    """A faceplate port is taken when a guest is plugged in, a host cable lands on it (ISL, bond member),
+    or the kit plan already names a cable for it."""
+    return bool(occupant) or bool(port.get("host")) or port.get("mode") == "isl" or bool(port.get("cable"))
+
+
+def switch_port_choices(inv=None):
+    """Every lab switch with each port marked used or free. Pickers show only the free ones."""
+    inv = inv or inventory()
+    occ = assign_ports(inv)
+    out = []
+    for s in M.switches:
+        ports, free = [], 0
+        for p in s["ports"]:
+            o = (occ.get(s["bridge"]) or {}).get(p["name"])
+            used = port_is_used(p, o)
+            if not used:
+                free += 1
+            ports.append(dict(name=p["name"], mode=p["mode"], vlan=p["vlan"] or "", cable=p.get("cable") or "",
+                              host=p.get("host") or "", used=used, occupant=(o or {}).get("name") or ""))
+        out.append(dict(bridge=s["bridge"], label=s["label"], model=s["model"], free=free, ports=ports))
+    return out
+
+
 @app.get("/api/rack")
 def api_rack():
     inv = inventory()
@@ -300,8 +324,8 @@ def api_rack():
                               lab_bridge=M.is_lab_bridge(n["live"]["bridge"])) for n in g["nics"]]) for g in inv["guests"]]
     host_links = [dict(id="C17", a=("labswa", "P27"), b=("labswb", "P27"), label="ISL C17 (LACP isl1a/isl1b)", role="isl"),
                   dict(id="C18", a=("labswa", "P28"), b=("labswb", "P28"), label="ISL C18 (LACP isl2a/isl2b)", role="isl"),
-                  dict(id="C24", a=("labswa", "P4"), b=("labsvc", "bond0"), label="C24 Proxmox nic0 (svca1, trunk 60,99)", role="trunk"),
-                  dict(id="C25", a=("labswb", "P4"), b=("labsvc", "bond0"), label="C25 Proxmox nic1 (svcb1, trunk 60,99)", role="trunk")]
+                  dict(id="C24", a=("labswa", "P4"), b=("labsvc", "nic0"), label="C24 nic0 · bond0 (active-backup) primary → SW-A P4", role="trunk"),
+                  dict(id="C25", a=("labswb", "P4"), b=("labsvc", "nic1"), label="C25 nic1 · bond0 (active-backup) backup → SW-B P4", role="trunk")]
     for hl in host_links:
         meta = LK.ROLE[hl["role"]]
         hl["role_label"], hl["color"] = meta["label"], meta["color"]
@@ -707,8 +731,7 @@ def _live_nics():
 @app.get("/api/sim/meta")
 def sim_meta():
     return dict(device_types=[dict(id=k, label=v["label"]) for k, v in DEVICE_TYPES.items()],
-                switches=[dict(bridge=s["bridge"], label=s["label"], model=s["model"], ports=[dict(name=p["name"], mode=p["mode"], vlan=p["vlan"], cable=p.get("cable", ""), host=p.get("host", "")) for p in s["ports"]])
-                          for s in M.switches])
+                switches=switch_port_choices())
 
 
 @app.post("/api/sim")

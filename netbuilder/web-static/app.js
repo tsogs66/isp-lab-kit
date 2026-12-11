@@ -1305,15 +1305,37 @@ async function loadLog() {
 }
 window.undo = async id => { if (!confirm("Undo " + id + "?")) return; try { const u = await api("cable/undo/" + id, {}); toast("Undone: " + u.command, 5000); loadLog(); } catch (e) { toast(e.message, 6000); } };
 
+/* ---------------- free switch ports (planner + plug-in) ---------------- */
+function freePortOptions(ports, prefer) {
+  const free = (ports || []).filter(p => !p.used);
+  if (!free.length) return {html: '<option value="" disabled selected>No available ports</option>', count: 0};
+  const pick = free.some(p => p.name === prefer) ? prefer : free[0].name;
+  const html = free.map(p => '<option value="' + esc(p.name) + '"' + (p.name === pick ? " selected" : "") + ">" + esc(p.name) + " · " + esc(p.mode) + (p.vlan ? " " + esc(p.vlan) : "") + "</option>").join("");
+  return {html: html, count: free.length};
+}
+function paintFreePorts(selectId, badgeId, buttonId, ports, prefer) {
+  const r = freePortOptions(ports, prefer);
+  const sel = $(selectId);
+  if (sel) sel.innerHTML = r.html;
+  const badge = $(badgeId);
+  if (badge) badge.textContent = r.count + " free";
+  const btn = $(buttonId);
+  if (btn) btn.disabled = r.count === 0;
+  return r;
+}
+
 /* ---------------- port planner ---------------- */
 async function loadPlan() {
   if (!S.inv) S.inv = await api("inventory");
+  const meta = S.simMeta || (S.simMeta = await api("sim/meta"));
   const el = $("#tab-plan");
   const pre = S.planPreset || {vmid: 9041, idx: 2};
   const opts = S.inv.guests.map(g => `<option value="${g.vmid}" ${g.vmid === pre.vmid ? "selected" : ""}>${g.vmid} ${esc(g.name)}</option>`).join("");
-  el.innerHTML = `<h2>Port planner</h2><p class="muted">Pick a port and the addressing you want. The app applies nothing: it checks feasibility against the IP plan, the L2 path (bridges, trunks, lagg, ISL, bond0) and the firewall/NAT path, then writes the ordered steps with the exact method per device.</p>
+  const swOpts = meta.switches.filter(s => s.bridge !== "labinet").map(s => `<option value="${s.bridge}" ${s.bridge === "labswa" ? "selected" : ""}>${esc(s.label)}</option>`).join("");
+  el.innerHTML = `<h2>Port planner</h2><p class="muted">Pick a free switch port and the addressing you want. Occupied ports stay out of the list. The app applies nothing: it checks feasibility against the IP plan, the L2 path (bridges, trunks, lagg, ISL, bond0) and the firewall/NAT path, then writes the ordered steps with the exact method per device.</p>
   <div class="card"><div class="form">
-    <label>Guest<select id="pG">${opts}</select></label><label>Port (NIC)<select id="pN"></select></label>
+    <label>Switch<select id="pSw">${swOpts}</select></label><label>Available port <span id="pFree" class="tag info"></span><select id="pPort"></select></label>
+    <label>Guest<select id="pG">${opts}</select></label><label>Guest NIC<select id="pN"></select></label>
     <label>VLAN<input id="pV" value="70" inputmode="numeric"></label><label>IP / prefix<input id="pI" value="10.70.0.1/24"></label>
     <label>Gateway (blank = this port is the gateway)<input id="pGw" value=""></label><label>DNS<input id="pD" value=""></label>
     <label>MTU<input id="pM" value="1500" inputmode="numeric"></label><label>Description<input id="pDesc" value="GUESTWIFI"></label>
@@ -1322,10 +1344,13 @@ async function loadPlan() {
     <label><button id="pGo">Make the plan</button></label></div>
     <p class="cite">Examples: <a href="#" data-ex="ok">new VLAN 70 on pfSense home</a> · <a href="#" data-ex="ov">overlapping subnet</a> · <a href="#" data-ex="tr">VLAN missing on a trunk</a></p></div><div id="pOut"></div>`;
   const fillN = () => { const g = S.inv.guests.find(x => x.vmid == $("#pG").value); $("#pN").innerHTML = g.nics.map(n => `<option value="${n.idx}" ${n.idx === pre.idx ? "selected" : ""}>${n.key} ${esc((n.planned || {}).ifname || "")} · ${esc(n.live.bridge)} ${esc(vlanTxt(n.live))}</option>`).join(""); };
+  const fillPlanPorts = () => { const s = meta.switches.find(x => x.bridge === $("#pSw").value); paintFreePorts("#pPort", "#pFree", "#pGo", s ? s.ports : [], ""); };
   $("#pG").onchange = fillN; fillN();
+  $("#pSw").onchange = fillPlanPorts; fillPlanPorts();
   const EX = {ok: [9041, 2, 70, "10.70.0.1/24", "", "GUESTWIFI", true], ov: [9041, 2, 70, "10.60.0.1/24", "", "BADNET", false], tr: [9638, 0, 21, "10.21.0.5/29", "10.21.0.1", "KUMA-ON-TRMT", false]};
   $$("[data-ex]").forEach(a => a.onclick = e => { e.preventDefault(); const x = EX[a.dataset.ex]; $("#pG").value = x[0]; pre.idx = x[1]; fillN(); $("#pV").value = x[2]; $("#pI").value = x[3]; $("#pGw").value = x[4]; $("#pDesc").value = x[5]; $("#pDh").checked = x[6]; $("#pGo").click(); });
   $("#pGo").onclick = async () => {
+    if ($("#pGo").disabled || !$("#pPort").value) return;
     const req = {vmid: +$("#pG").value, idx: +$("#pN").value, vlan: $("#pV").value, ip: $("#pI").value, gateway: $("#pGw").value, dns: $("#pD").value, mtu: +$("#pM").value || 1500, description: $("#pDesc").value,
       dhcp: {enable: $("#pDh").checked, start: $("#pDs").value, end: $("#pDe").value, lease: +$("#pDl").value || 3600}};
     try { const p = await api("plan", req); S.lastPlan = p; $("#pOut").innerHTML = renderPlan(p); const b = $("#pSave"); if (b) b.onclick = async () => { const r = await api("plan/save", p); toast("Saved " + r.saved, 6000); }; }
@@ -1353,16 +1378,17 @@ async function loadSim() {
   const el = $("#tab-sim");
   const meta = S.simMeta || (S.simMeta = await api("sim/meta"));
   const pre = S.simPreset || {br: "lablan", port: "P3"};
-  el.innerHTML = `<h2>Plug in a device</h2><p class="muted">Pick a switch port and a device type. Read-only analysis over the same topology and firewall model as the planner: what it gets, what it can reach (rule by rule), who can reach it, risks, and what-if variants with the steps to do them properly.</p>
+  el.innerHTML = `<h2>Plug in a device</h2><p class="muted">Pick a free switch port and a device type. Ports that already have a cable or a guest are hidden. Read-only analysis over the same topology and firewall model as the planner: what it gets, what it can reach (rule by rule), who can reach it, risks, and what-if variants with the steps to do them properly.</p>
     <div class="card"><div class="form"><label>Switch<select id="sB">${meta.switches.filter(s => s.bridge !== "labinet").map(s => `<option value="${s.bridge}" ${s.bridge === pre.br ? "selected" : ""}>${esc(s.label)} · ${esc(s.model)}</option>`).join("")}</select></label>
-    <label>Port<select id="sP"></select></label><label>Device<select id="sD">${meta.device_types.map(d => `<option value="${d.id}">${esc(d.label)}</option>`).join("")}</select></label>
+    <label>Port <span id="sFree" class="tag info"></span><select id="sP"></select></label><label>Device<select id="sD">${meta.device_types.map(d => `<option value="${d.id}">${esc(d.label)}</option>`).join("")}</select></label>
     <label>What-if<select id="sW"><option value="">none</option><option value="vlan">move to access VLAN…</option><option value="trunk">make it a trunk with VLAN…</option></select></label>
     <label>What-if VLAN<input id="sWv" placeholder="e.g. 45" inputmode="numeric"></label><label><button id="sGo">Analyse</button></label></div>
-    <p class="cite">Examples: <a href="#" data-sx="lablan,P3,pc,,">PC on a lab LAN port</a> · <a href="#" data-sx="labswb,P5,pc,,">PC on the MGMT port</a> · <a href="#" data-sx="labsvc,v9,server,,">server on SERVICES</a> · <a href="#" data-sx="labswa,P25,vlan-aware,,">device on a trunk</a> · <a href="#" data-sx="labhome,P3,phone,vlan,45">guest phone, what-if VLAN 45</a></p></div><div id="sOut"></div>`;
-  const fillP = () => { const s = meta.switches.find(x => x.bridge === $("#sB").value); $("#sP").innerHTML = s.ports.map(p => `<option value="${esc(p.name)}" ${p.name === pre.port ? "selected" : ""}>${esc(p.name)} · ${esc(p.mode)} ${esc(p.vlan || "")}${p.cable ? " · " + esc(p.cable) : ""}</option>`).join(""); };
+    <p class="cite">Examples (free ports only): <a href="#" data-sx="lablan,P3,pc,,">PC on a lab LAN port</a> · <a href="#" data-sx="labswb,P6,pc,,">PC on a free SW-B port</a> · <a href="#" data-sx="labsvc,v9,server,,">server on a free SERVICES port</a> · <a href="#" data-sx="labswa,P6,pc,,">PC on a free SW-A port</a> · <a href="#" data-sx="labhome,P4,phone,vlan,45">guest phone, what-if VLAN 45</a></p></div><div id="sOut"></div>`;
+  const fillP = () => { const s = meta.switches.find(x => x.bridge === $("#sB").value); paintFreePorts("#sP", "#sFree", "#sGo", s ? s.ports : [], pre.port); };
   $("#sB").onchange = fillP; fillP();
   $$("[data-sx]").forEach(a => a.onclick = e => { e.preventDefault(); const x = a.dataset.sx.split(","); $("#sB").value = x[0]; pre.port = x[1]; fillP(); $("#sD").value = x[2]; $("#sW").value = x[3]; $("#sWv").value = x[4]; $("#sGo").click(); });
   $("#sGo").onclick = async () => {
+    if ($("#sGo").disabled || !$("#sP").value) return;
     const req = {bridge: $("#sB").value, port: $("#sP").value, device: $("#sD").value};
     if ($("#sW").value && $("#sWv").value) req.whatif = {kind: $("#sW").value, vlan: +$("#sWv").value};
     try { $("#sOut").innerHTML = renderSim(await api("sim", req)); } catch (e) { $("#sOut").innerHTML = '<div class="verdict bad">' + esc(e.message) + "</div>"; }

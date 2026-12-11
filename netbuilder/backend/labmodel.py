@@ -78,6 +78,8 @@ def port_media(bridge, name):
         return ("rj45", "100M/1G RJ45 (OOB)")
     if bridge.startswith("labisp"):
         return ("internal", "internal") if name == "CPU" else ("rj45", "1G RJ45")
+    if bridge == "labsvc" and name in ("nic0", "nic1"):
+        return ("rj45", "1G RJ45")
     return ("virtual", "virtual bridge port")
 
 
@@ -169,7 +171,8 @@ class LabModel:
                       ("P28", "isl", "all", "C18", "ISL LACP member isl2%s" % side.lower())]
             sw(br, "SW-%s" % side, "ovs", "TL-SG3428X (OVS %s)" % br, ports, rows=2,
                note="Open vSwitch. ISL = LACP bond isl-%s (C17/C18) to SW-%s." % (side.lower(), "B" if side == "A" else "A"))
-        svc = [("bond0", "trunk", tpve, "C24/C25", "Proxmox bond0: nic0 -> SW-A P4, nic1 -> SW-B P4 (active-backup)")]
+        svc = [("nic0", "trunk", tpve, "C24", "bond0 (active-backup) primary: nic0, cable C24 to SW-A P4"),
+               ("nic1", "trunk", tpve, "C25", "bond0 (active-backup) backup: nic1, cable C25 to SW-B P4")]
         svc += [("v%d" % n, "any", "", "") for n in range(1, 11)]
         sw(c.get("BR_SVC", "labsvc"), "Proxmox vmbr0", "ovs", "Proxmox bridge (OVS labsvc)", svc,
            note="Stands for the production vmbr0 + bond0. Service CTs use tag 60.")
