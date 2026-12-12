@@ -148,6 +148,10 @@ A CT would need root SSH back into the host, which is worse. So the app runs as 
 Not granted: Sys.*, Datastore.*, VM.Allocate, VM.Console, VM.PowerMgmt (unless `NB_POWER=1`), and anything on non-lab guests.
 `NB_POWER=1` adds VM.PowerMgmt to NetBuilderCable so Command Center can start, stop, reboot and shutdown lab guests. It is off by default.
 
+## Cabinet (Cables page)
+
+Show > Cabinet draws two 12U racks you can turn (front, rear, left duct, right duct). U1 is the bottom. ISP routers (Huawei HG8145X6-10, one per ISP) and every end-user device stay outside. Their cables enter through a 1U brush cover and land on a 24-port patch panel. A short patch cord inside the rack continues to the firewall or switch. Click "Lab and physical steps" for the wording of both.
+
 ## Cable edits
 
 **Router and firewall faceplates** (added 10 Dec 2026, All equipment and the per-group views): lab-mt-bng (MikroTik RB5009-style: ether1-ether8 + SFP+),
