@@ -373,3 +373,41 @@ main:has(#tab-office.on){max-width:none}
   .office-shell{grid-template-columns:1fr;grid-template-rows:minmax(420px,1fr) minmax(200px,34vh)}
   #tab-office.on{height:auto;min-height:0}
 }
+
+/* ---- cabinet: two 12U racks, rotatable, outside gear stays outside ---- */
+#cabinetView{height:calc(100vh - 210px);min-height:480px;display:grid;grid-template-columns:minmax(0,1.4fr) minmax(280px,0.8fr);gap:12px}
+#cabinetView.hidden{display:none}
+.cab-stage{perspective:1600px;background:radial-gradient(ellipse at 50% 40%,#132033,#070b12);border:1px solid rgba(61,240,255,.25);overflow:hidden;position:relative}
+.cab-tools{position:absolute;z-index:2;left:8px;top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.cab-tools input[type=range]{width:140px}
+.cab-scene{height:100%;display:flex;align-items:center;justify-content:center;gap:48px;transform-style:preserve-3d}
+.rack-box{width:300px;height:560px;position:relative;transform-style:preserve-3d;transition:transform .45s ease}
+.rack-face{position:absolute;top:0;left:0;width:300px;height:560px;backface-visibility:hidden;background:#101820;border:1px solid #3a4a5c;box-sizing:border-box}
+.rack-face.front{transform:translateZ(46px)}
+.rack-face.back{transform:rotateY(180deg) translateZ(46px)}
+.rack-face.left,.rack-face.right{width:92px;background:#0c141c}
+.rack-face.left{transform:rotateY(-90deg) translateZ(46px);left:104px}
+.rack-face.right{transform:rotateY(90deg) translateZ(46px);left:104px}
+.rack-rail{position:absolute;top:28px;bottom:8px;width:14px;background:repeating-linear-gradient(#1c2836,#1c2836 8px,#0a1016 8px,#0a1016 10px)}
+.rack-rail.l{left:0}.rack-rail.r{right:0}
+.rack-title{font-family:var(--mono);font-size:11px;letter-spacing:.08em;color:#9eefff;padding:6px 18px 0}
+.u-slot{position:absolute;left:16px;right:16px;box-sizing:border-box;border-bottom:1px solid rgba(90,160,190,.25);display:flex;align-items:center;padding:0 6px;font-size:11px;font-family:var(--mono);overflow:hidden}
+.u-slot b{font-weight:650;color:#e7f4ff}
+.u-slot span{color:#8eabc4;margin-left:6px;white-space:nowrap}
+.u-num{position:absolute;left:2px;width:14px;text-align:right;color:#5d7388;font-size:9px}
+.kind-brush{background:repeating-linear-gradient(90deg,#1a242e,#1a242e 3px,#0e161e 3px,#0e161e 7px);color:#9ec4d8}
+.kind-patch{background:#1a2740;border-top:1px solid rgba(61,240,255,.35)}
+.kind-device{background:#162033}
+.ports24{display:flex;gap:1px;margin-left:auto}
+.ports24 i{width:4px;height:8px;background:#0a121c;border:1px solid #3df0ff;display:block}
+.duct{padding:28px 6px 8px;font-family:var(--mono);font-size:10px;color:#c5dcec;height:100%;box-sizing:border-box;overflow:hidden}
+.duct .strand{height:8px;margin:3px 0;border-radius:2px}
+.out-col{padding:8px;overflow:auto}
+.out-card{border:1px solid rgba(61,240,255,.3);padding:8px;margin-bottom:8px;background:rgba(8,16,28,.8)}
+.ont{display:inline-flex;flex-direction:column;width:86px;margin:4px;padding:4px;border:1px solid rgba(61,240,255,.35);background:#121c28;font-size:10px;font-family:var(--mono)}
+.ont .pon{height:6px;background:#ffe14a;margin-bottom:3px}
+.ont .lans{display:flex;gap:2px}
+.ont .lans i{width:10px;height:8px;background:#0a121c;border:1px solid #8eabc4}
+.cab-plan{overflow:auto;padding-right:4px}
+.cab-plan h3{margin:8px 0 4px}
+@media(max-width:900px){#cabinetView{grid-template-columns:1fr;height:auto}.cab-stage{height:70vh}}

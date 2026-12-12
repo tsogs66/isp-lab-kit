@@ -758,7 +758,7 @@ function clipSvgText(el, full, maxW) {
 async function loadRack() {
   [S.rack, FACEPLATES] = await Promise.all([api("rack"), api("faceplates")]);
   const f = $("#rackFilter"), cur = f.value;
-  f.innerHTML = '<option value="equip">All equipment</option><option value="all">All switches</option><option value="core">Core: SW-A, SW-B, vmbr0</option>' + S.rack.switches.map(s => `<option value="${s.bridge}">${esc(s.label)} (${s.bridge})</option>`).join("");
+  f.innerHTML = '<option value="cabinet">Cabinet (2×12U)</option><option value="equip">All equipment</option><option value="all">All switches</option><option value="core">Core: SW-A, SW-B, vmbr0</option>' + S.rack.switches.map(s => `<option value="${s.bridge}">${esc(s.label)} (${s.bridge})</option>`).join("");
   f.value = cur || "core";
   drawRack();
 }
@@ -800,6 +800,15 @@ function drawRack() {
   const R = S.rack; if (!R) return;
   const svg = $("#rack"); svg.innerHTML = "";
   const filt = $("#rackFilter").value, setup = $("#rackSetup").checked;
+  const cab = $("#cabinetView");
+  if (filt === "cabinet") {
+    S.zoomFor = "cabinet";
+    if (cab) { cab.classList.remove("hidden"); if (window.renderCabinet) renderCabinet(); }
+    $("#rackWrap").classList.add("hidden");
+    return;
+  }
+  if (cab) cab.classList.add("hidden");
+  $("#rackWrap").classList.remove("hidden");
   const first = S.zoomFor !== filt;
   if (filt === "equip") { S.zoomFor = "equip"; drawAllEquipment(R, svg, setup); if (first) rackFit(); return; }
   S.zoomFor = filt;

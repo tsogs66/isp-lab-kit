@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.staticfiles import StaticFiles
 
 import auth as AU
+import cabinet as CAB
 import catalog as CAT
 import links as LK
 import live as LIVE
@@ -431,6 +432,11 @@ def api_rack():
         hl["role_label"], hl["color"] = meta["label"], meta["color"]
     _annotate_rack(inv, sw, guests, host_links)
     return dict(mode=A.mode, switches=sw, guests=guests, host_links=host_links, edit_allowed=ALLOW_EDIT)
+
+
+@app.get("/api/cabinet")
+def api_cabinet():
+    return CAB.check()
 
 
 @app.get("/api/port/{vmid}/{idx}")
