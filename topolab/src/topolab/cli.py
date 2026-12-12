@@ -1,0 +1,170 @@
+"""topolab command line."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import yaml
+
+from . import __version__
+from .checks import validate
+from .export import dump_containerlab, to_mermaid
+from .importers import vlans_from_ipplan
+from .loader import TopologyError, load
+from .model import json_schema
+from .net import Net
+from .reach import blast, run_scenarios
+from .stp import run_stp
+
+
+def _load(args):
+    try:
+        return Net(load(args.file))
+    except TopologyError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def cmd_validate(a) -> int:
+    net = _load(a)
+    diags = validate(net.t)
+    if a.json:
+        print(json.dumps([d.as_dict() for d in diags], indent=2))
+    else:
+        for d in diags:
+            if d.level == "info" and not a.verbose:
+                continue
+            print(d)
+        e = sum(d.level == "error" for d in diags)
+        w = sum(d.level == "warning" for d in diags)
+        print(f"{len(net.nodes)} nodes, {len(net.links)} links: {e} error(s), {w} warning(s)"
+              + ("" if a.verbose else f", {sum(d.level == 'info' for d in diags)} info (use -v)"))
+    bad = {"error"} | ({"warning"} if a.strict else set())
+    return 1 if any(d.level in bad for d in diags) else 0
+
+
+def cmd_blast(a) -> int:
+    net = _load(a)
+    rep = blast(net, depth=a.depth)
+    if a.json:
+        print(json.dumps({"baseline_ok": rep.baseline_ok,
+                          "impacts": [{"failed": i.failed, "lost": i.lost} for i in rep.impacts if i.lost]}, indent=2))
+        return 1 if rep.spofs else 0
+    print(f"{len(rep.intents)} intents, {len(rep.baseline_ok)} hold in the baseline")
+    broken = [i for i in rep.impacts if i.lost]
+    if not broken:
+        print(f"no failure of depth <= {a.depth} breaks an intent: fully redundant")
+        return 0
+    for i in broken[: a.top]:
+        print(f"  {' + '.join(i.failed):45} breaks {i.size}: {', '.join(i.lost[:4])}{' ...' if i.size > 4 else ''}")
+    s = rep.spofs
+    print(f"\nsingle points of failure: {len(s)}" + (": " + ", ".join(x.failed[0] for x in s[:8]) if s else ""))
+    return 1 if s else 0
+
+
+def cmd_stp(a) -> int:
+    net = _load(a)
+    r = run_stp(net)
+    if not r.roots:
+        print("no STP-enabled bridges")
+        return 0
+    for root in r.roots.values():
+        print(f"root bridge: {root}")
+    for ids, node, port in r.blocked:
+        print(f"  blocked: {node}:{port} (link {','.join(ids)})")
+    for v, m in r.partitioned:
+        print(f"  WARNING vlan {v}: {m}")
+    return 0
+
+
+def cmd_scenario(a) -> int:
+    net = _load(a)
+    res = run_scenarios(net, a.name)
+    if not res:
+        print("no scenarios defined" if not a.name else f"no scenario named {a.name!r}")
+        return 2
+    for r in res:
+        print(f"{'PASS' if r.passed else 'FAIL'}  {r.name}")
+        for desc, ok in r.checks:
+            print(f"        {'ok  ' if ok else 'FAIL'} {desc}")
+    return 0 if all(r.passed for r in res) else 1
+
+
+def cmd_export(a) -> int:
+    net = _load(a)
+    if a.format == "containerlab":
+        text, notes = dump_containerlab(net)
+        for n in notes:
+            print(f"# note: {n}", file=sys.stderr)
+    else:
+        text = to_mermaid(net)
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text + ("" if text.endswith("\n") else "\n"))
+    else:
+        print(text)
+    return 0
+
+
+def cmd_schema(a) -> int:
+    text = json.dumps(json_schema(), indent=2) + "\n"
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text)
+    else:
+        print(text, end="")
+    return 0
+
+
+def cmd_import_ipplan(a) -> int:
+    print(yaml.safe_dump({"vlans": vlans_from_ipplan(a.path)}, sort_keys=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="topolab", description=__doc__)
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("validate", help="check the design (L2/L3/HA/STP/intents)")
+    s.add_argument("file")
+    s.add_argument("-v", "--verbose", action="store_true", help="also show info findings")
+    s.add_argument("--strict", action="store_true", help="warnings fail too")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_validate)
+
+    s = sub.add_parser("blast", help="what breaks when X fails (exit 1 if a single point of failure exists)")
+    s.add_argument("file")
+    s.add_argument("--depth", type=int, default=1, help="1 = single failures, 2 = also pairs")
+    s.add_argument("--top", type=int, default=15)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_blast)
+
+    s = sub.add_parser("stp", help="root bridge and blocked ports")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_stp)
+
+    s = sub.add_parser("scenario", help="run scenarios against the model")
+    s.add_argument("file")
+    s.add_argument("name", nargs="?")
+    s.set_defaults(fn=cmd_scenario)
+
+    s = sub.add_parser("export", help="containerlab | mermaid")
+    s.add_argument("file")
+    s.add_argument("format", choices=["containerlab", "mermaid"])
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_schema)
+
+    s = sub.add_parser("import-ipplan", help="reference/ipplan.json -> vlans: block")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_import_ipplan)
+
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

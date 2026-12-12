@@ -1,0 +1,280 @@
+"""Static design checks. Each returns Diagnostics; `validate()` runs them all.
+
+Codes are stable (L2-*, L3-*, HA-*, STP-*, REF-*, INT-*) so CI can gate on specific ones.
+"""
+from __future__ import annotations
+
+import ipaddress
+from collections import defaultdict
+
+from .diag import Diagnostic as D
+from .net import Net, split_end
+from .stp import find_loops, run_stp
+from .model import Topology
+
+
+def validate(topo: Topology) -> list[D]:
+    net = Net(topo)
+    out: list[D] = []
+    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_intents):
+        out.extend(fn(net))
+    order = {"error": 0, "warning": 1, "info": 2}
+    out = list(dict.fromkeys(out))   # a LAG with 2 members would report the same finding twice
+    return sorted(out, key=lambda d: (order[d.level], d.code, d.where))
+
+
+# ---------------------------------------------------------------- references
+def check_refs(net: Net) -> list[D]:
+    out = [D("error", "REF-DUP-NODE", f"node name used twice: {n}", n) for n in net.dup_nodes]
+    seen_ids, used_ends = {}, {}
+    for li in net.links:
+        if li.id in seen_ids:
+            out.append(D("error", "REF-DUP-LINK", f"link id {li.id} used twice", li.id))
+        seen_ids[li.id] = True
+        for node, ifn in ((li.a_node, li.a_if), (li.b_node, li.b_if)):
+            if node not in net.nodes:
+                out.append(D("error", "REF-NODE", f"link {li.id}: unknown node {node!r}", li.id))
+            elif net.iface(node, ifn) is None:
+                out.append(D("error", "REF-IFACE", f"link {li.id}: node {node} has no interface {ifn!r}", li.id))
+            else:
+                if net.iface(node, ifn).type == "lag":
+                    out.append(D("error", "REF-LAG-LINK", f"link {li.id}: {node}:{ifn} is a LAG; cable its member ports", li.id))
+                if (node, ifn) in used_ends:
+                    out.append(D("error", "REF-PORT-REUSED", f"{node}:{ifn} is on both {used_ends[(node, ifn)]} and {li.id}", li.id))
+                used_ends[(node, ifn)] = li.id
+        if li.a_node == li.b_node and li.a_if == li.b_if:
+            out.append(D("error", "REF-SELF-LINK", f"link {li.id} connects a port to itself", li.id))
+    for g in net.t.ha_groups:
+        for m in g.members:
+            if m not in net.nodes:
+                out.append(D("error", "REF-HA-MEMBER", f"ha_group {g.name}: unknown node {m!r}", g.name))
+    for n in net.nodes.values():
+        if n.ha_group and n.ha_group not in {g.name for g in net.t.ha_groups}:
+            out.append(D("error", "REF-HA-GROUP", f"node {n.name}: unknown ha_group {n.ha_group!r}", n.name))
+        names = [i.name for i in n.interfaces]
+        for d in {x for x in names if names.count(x) > 1}:
+            out.append(D("error", "REF-DUP-IFACE", f"node {n.name}: interface {d} declared twice", n.name))
+        for i in n.interfaces:
+            if i.lag and (net.iface(n.name, i.lag) is None or net.iface(n.name, i.lag).type != "lag"):
+                out.append(D("error", "REF-LAG", f"{n.name}:{i.name}: lag {i.lag!r} is not a LAG interface of this node", n.name))
+    for sc in net.t.scenarios:
+        for f in sc.fail:
+            kind, _, name = f.partition(":")
+            if (kind == "node" and name not in net.nodes) or (kind == "link" and name not in net.by_id):
+                out.append(D("error", "REF-SCENARIO", f"scenario {sc.name}: unknown {kind} {name!r}", sc.name))
+    return out
+
+
+# ---------------------------------------------------------------- L2 per link
+def check_links(net: Net) -> list[D]:
+    out = []
+    for li in net.links:
+        if not li.resolved:
+            continue
+        ia, ib = net.iface(li.a_node, li.a_if), net.iface(li.b_node, li.b_if)
+        where = f"{li.id} {li.a_node}:{li.a_if} <-> {li.b_node}:{li.b_if}"
+        if ia.speed and ib.speed and ia.speed != ib.speed:
+            out.append(D("warning", "L2-SPEED", f"speed mismatch {ia.speed} vs {ib.speed} Mbit/s (will negotiate down or stay down)", where))
+        if ia.media and ib.media and (ia.media == "rj45") != (ib.media == "rj45") and "pon" not in (ia.media, ib.media):
+            out.append(D("error", "L2-MEDIA", f"media mismatch {ia.media} vs {ib.media}: copper and fibre ports cannot be cabled together", where))
+        ea, eb = net.eff(li.a_node, li.a_if), net.eff(li.b_node, li.b_if)
+        if ea.mtu != eb.mtu:
+            out.append(D("error", "L2-MTU", f"MTU mismatch {ea.mtu} vs {eb.mtu} (large frames silently dropped)", where))
+        if ia.shutdown or ib.shutdown:
+            out.append(D("warning", "L2-SHUTDOWN", "one end is administratively shut down: link never comes up", where))
+        c = net.carry(li)
+        for code, level, msg in c.issues:
+            out.append(D(level, code, msg, where))
+        if not c.vids and not any(code in ("L2-NATIVE-MISMATCH", "L2-UNTAGGED-DROPPED") for code, _, _ in c.issues):
+            out.append(D("warning", "L2-NO-VLAN", "link carries no common VLAN: nothing can cross it", where))
+        for v in c.vids:
+            if isinstance(v, int) and net.vlans and v not in net.vlans:
+                out.append(D("warning", "L2-VLAN-UNDEFINED", f"VLAN {v} is used but not defined under 'vlans'", where))
+    return out
+
+
+# ---------------------------------------------------------------- LAG
+def check_lags(net: Net) -> list[D]:
+    out = []
+    for n in net.nodes.values():
+        for lag in (i for i in n.interfaces if i.type == "lag"):
+            mem = net.members(n.name, lag.name)
+            if not mem:
+                out.append(D("warning", "L2-LAG-EMPTY", f"{n.name}:{lag.name} has no member ports", n.name))
+                continue
+            peers = {}
+            for m in mem:
+                for li in net.links:
+                    for (node, ifn, pn, pi) in ((li.a_node, li.a_if, li.b_node, li.b_if), (li.b_node, li.b_if, li.a_node, li.a_if)):
+                        if node == n.name and ifn == m.name:
+                            peers[m.name] = (pn, net.eff(pn, pi))
+            if not peers:
+                continue
+            for m in mem:
+                if m.name not in peers:
+                    out.append(D("warning", "L2-LAG-UNCABLED", f"{n.name}:{m.name} is in {lag.name} but has no cable", n.name))
+            peer_nodes = {p for p, _ in peers.values()}
+            if len(peer_nodes) > 1 and lag.lag_mode in ("lacp", "static"):
+                out.append(D("error", "L2-LAG-MULTI-CHASSIS",
+                             f"{n.name}:{lag.name} is {lag.lag_mode} but its members go to different switches {sorted(peer_nodes)}; "
+                             "that needs MLAG/stack on the peers, otherwise use active-backup", n.name))
+            for pn, pe in peers.values():
+                if pe is not None and pe.type == "lag" and pe.lag_mode != lag.lag_mode:
+                    out.append(D("error", "L2-LAG-MODE", f"{n.name}:{lag.name} is {lag.lag_mode} but {pn}:{pe.name} is {pe.lag_mode}", n.name))
+                if pe is not None and pe.type != "lag" and lag.lag_mode in ("lacp", "static"):
+                    out.append(D("error", "L2-LAG-PEER", f"{n.name}:{lag.name} is {lag.lag_mode} but the peer port {pn}:{pe.name} is not a LAG", n.name))
+            speeds = {m.speed for m in mem if m.speed}
+            if len(speeds) > 1:
+                out.append(D("error", "L2-LAG-SPEED", f"{n.name}:{lag.name} members have different speeds {sorted(speeds)}", n.name))
+        for i in n.interfaces:
+            if i.lag and (i.mode != "routed" or i.addresses or i.subinterfaces):
+                out.append(D("warning", "L2-LAG-MEMBER-CONFIG", f"{n.name}:{i.name} is a LAG member; its own L2/L3 config is ignored", n.name))
+    return out
+
+
+# ---------------------------------------------------------------- VLAN table
+def check_vlans(net: Net) -> list[D]:
+    out = []
+    nets = [(v, ipaddress.ip_network(v.subnet)) for v in net.t.vlans if v.subnet]
+    for i, (va, na) in enumerate(nets):
+        for vb, nb in nets[i + 1:]:
+            if na.version == nb.version and na.overlaps(nb):
+                out.append(D("error", "L3-SUBNET-OVERLAP", f"VLAN {va.id} ({va.subnet}) overlaps VLAN {vb.id} ({vb.subnet})", f"vlan {va.id}/{vb.id}"))
+    ids = [v.id for v in net.t.vlans]
+    for d in {x for x in ids if ids.count(x) > 1}:
+        out.append(D("error", "REF-DUP-VLAN", f"VLAN id {d} defined twice", f"vlan {d}"))
+    for v in net.t.vlans:
+        if v.gateway and v.subnet and ipaddress.ip_address(v.gateway) not in ipaddress.ip_network(v.subnet):
+            out.append(D("error", "L3-VLAN-GW", f"VLAN {v.id} gateway {v.gateway} is outside {v.subnet}", f"vlan {v.id}"))
+    return out
+
+
+# ---------------------------------------------------------------- L3
+def check_l3(net: Net) -> list[D]:
+    out = []
+    st = net.state()
+    # address inside its VLAN subnet; duplicates inside one L2 segment; VIP in interface subnet
+    for seg, owned in st.owned.items():
+        by_ip = defaultdict(list)
+        for o in owned:
+            by_ip[o.ip].append(o)
+            v = net.vlans.get(o.vid) if isinstance(o.vid, int) else None
+            if v and v.subnet and ipaddress.ip_address(o.ip) not in ipaddress.ip_network(v.subnet):
+                out.append(D("error", "L3-OUT-OF-SUBNET", f"{o.ip} on {o.where} is outside VLAN {v.id} subnet {v.subnet}", o.node))
+        for ip, os_ in by_ip.items():
+            nodes = {o.node for o in os_}
+            if len(nodes) > 1:
+                groups = {net.ha_of.get(n) for n in nodes}
+                vip_all = all(o.vip for o in os_)
+                if not (vip_all and len(groups) == 1 and None not in groups):
+                    out.append(D("error", "L3-DUP-IP", f"{ip} is configured on {sorted(nodes)} in the same L2 segment", ",".join(sorted(nodes))))
+    for n in net.nodes.values():
+        for i in n.interfaces:
+            if i.vips:
+                nets_ = [ipaddress.ip_interface(a).network for a in i.addresses]
+                for v in i.vips:
+                    if not any(ipaddress.ip_address(v) in x for x in nets_):
+                        out.append(D("error", "L3-VIP-SUBNET", f"{n.name}:{i.name} VIP {v} is not in any address subnet of the interface", n.name))
+            for s in i.subinterfaces:
+                nets_ = [ipaddress.ip_interface(a).network for a in s.addresses]
+                for v in s.vips:
+                    if not any(ipaddress.ip_address(v) in x for x in nets_):
+                        out.append(D("error", "L3-VIP-SUBNET", f"{n.name}:{i.name}.{s.vlan} VIP {v} is not in any address subnet", n.name))
+        for s in n.svis:
+            nets_ = [ipaddress.ip_interface(a).network for a in s.addresses]
+            for v in s.vips:
+                if not any(ipaddress.ip_address(v) in x for x in nets_):
+                    out.append(D("error", "L3-VIP-SUBNET", f"{n.name} svi {s.vlan}: VIP {v} is not in any address subnet", n.name))
+        # gateway
+        if n.gateway and n.name in net.nodes:
+            segs = st.attach.get(n.name, set())
+            own_nets = [ipaddress.ip_interface(o.ip + "/32").ip for s in segs for o in st.owned.get(s, ()) if o.node == n.name]
+            on_link = [o for s in segs for o in st.owned.get(s, ()) if o.ip == n.gateway and o.node != n.name]
+            if not segs:
+                out.append(D("warning", "L3-GW-NOLINK", f"{n.name} has a gateway but no cabled L3 interface", n.name))
+            elif not on_link:
+                out.append(D("error", "L3-GW-UNOWNED", f"{n.name}: gateway {n.gateway} is not configured on any node in the same L2 segment", n.name))
+            elif not any(net.forwards(o.node) for o in on_link):
+                out.append(D("error", "L3-GW-NOFORWARD", f"{n.name}: gateway {n.gateway} is on a node that does not forward", n.name))
+        if net.forwards(n.name) is False and n.role in ("server", "host", "client", "cpe") and not n.gateway:
+            out.append(D("warning", "L3-NO-GATEWAY", f"{n.name} ({n.role}) has no default gateway: it can only talk inside its own segment", n.name))
+        if not n.interfaces and n.name not in {x for li in net.links for x in (li.a_node, li.b_node)}:
+            out.append(D("info", "REF-ISOLATED", f"{n.name} has no interfaces or links", n.name))
+    return out
+
+
+# ---------------------------------------------------------------- HA
+def check_ha(net: Net) -> list[D]:
+    out = []
+    for g in net.t.ha_groups:
+        mem = [net.nodes[m] for m in g.members if m in net.nodes]
+        if len(mem) < 2:
+            out.append(D("warning", "HA-SINGLE", f"ha_group {g.name} has fewer than two members: no redundancy", g.name))
+        if g.protocol in ("carp", "vrrp"):
+            vip_sets = []
+            for m in mem:
+                s = set()
+                for i in m.interfaces:
+                    s |= {(0, v) for v in i.vips}
+                    s |= {(sub.vlan, v) for sub in i.subinterfaces for v in sub.vips}
+                s |= {(sv.vlan, v) for sv in m.svis for v in sv.vips}
+                vip_sets.append((m.name, s))
+            if mem and not any(s for _, s in vip_sets):
+                out.append(D("warning", "HA-NO-VIP", f"ha_group {g.name} is {g.protocol.upper()} but no member declares a VIP", g.name))
+            ref = vip_sets[0][1] if vip_sets else set()
+            for name, s in vip_sets[1:]:
+                if {v for _, v in s} != {v for _, v in ref}:
+                    out.append(D("error", "HA-VIP-MISMATCH",
+                                 f"{name} has different VIPs than {vip_sets[0][0]}: {sorted({v for _, v in s} ^ {v for _, v in ref})}", g.name))
+        for m in mem:
+            if m.ha_group not in (None, g.name):
+                out.append(D("error", "HA-GROUP-CONFLICT", f"{m.name} says ha_group {m.ha_group!r} but is listed in {g.name}", m.name))
+        roles = {m.role for m in mem}
+        if len(roles) > 1:
+            out.append(D("warning", "HA-ROLE-MIX", f"ha_group {g.name} mixes roles {sorted(roles)}", g.name))
+    return out
+
+
+# ---------------------------------------------------------------- loops / STP
+def check_loops(net: Net) -> list[D]:
+    out = []
+    for lp in find_loops(net):
+        vids = ",".join(str(v) for v in lp.vids)
+        where = "links " + ",".join(lp.edges)
+        if lp.unprotected:
+            out.append(D("error", "STP-LOOP", f"L2 loop through {lp.nodes} on VLAN(s) {vids}; no spanning tree on {lp.unprotected} "
+                                              "(broadcast storm). Enable STP or remove a link", where))
+        else:
+            out.append(D("info", "STP-LOOP-PROTECTED", f"redundant L2 path through {lp.nodes} on VLAN(s) {vids}, protected by STP", where))
+    return out
+
+
+def check_stp(net: Net) -> list[D]:
+    out = []
+    res = run_stp(net)
+    for root in res.roots.values():
+        out.append(D("info", "STP-ROOT", f"root bridge: {root} (priority {net.nodes[root].stp.priority})", root))
+    prios = [(n.stp.priority, n.name) for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
+    if len(prios) > 1 and len({p for p, _ in prios}) == 1:
+        out.append(D("warning", "STP-DEFAULT-PRIO", "all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root", ""))
+    for ids, node, port in res.blocked:
+        out.append(D("info", "STP-BLOCKED", f"STP blocks {node}:{port} (link {','.join(ids)})", node))
+    for v, msg in res.partitioned:
+        out.append(D("error", "STP-VLAN-PARTITION", msg, f"vlan {v}"))
+    return out
+
+
+def check_intents(net: Net) -> list[D]:
+    from .reach import resolve_intents
+    out = []
+    st = net.state()
+    for it in resolve_intents(net):
+        for ep in (it.from_, it.to):
+            if ep not in net.nodes:
+                out.append(D("error", "INT-NODE", f"intent {it.name}: unknown node {ep!r}", it.name))
+                break
+        else:
+            ok = st.reachable(it.from_, it.to)
+            if ok != (it.expect == "reachable"):
+                out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) expected {it.expect} but is not", it.name))
+    return out
