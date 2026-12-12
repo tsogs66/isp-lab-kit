@@ -1,0 +1,243 @@
+# yaml-language-server: $schema=../schema/topology.schema.json
+# Reduced model of the ISP Lab Kit design: 2 ISPs, pfSense MAIN/BACKUP (CARP), 2 core switches with an LACP ISL,
+# one MikroTik BNG, an OLT with one CPE, and two Proxmox service containers. Home/ER7206/CCTV parts are left out
+# to keep the file readable; the structure for adding them is identical.
+schema_version: 1
+meta:
+  name: isp-lab
+  description: Redundant ISP edge, BNG and PON access (reduced from the kit's cable plan)
+
+vlans:
+  - {id: 11, name: WAN-ISP1, subnet: 192.168.11.0/24, purpose: ISP 1 modem LAN}
+  - {id: 12, name: WAN-ISP2, subnet: 192.168.12.0/24, purpose: ISP 2 modem LAN}
+  - {id: 21, name: TR-MT,    subnet: 10.21.0.0/29,    gateway: 10.21.0.1, purpose: transit edge to BNG}
+  - {id: 22, name: OLT-MGMT, subnet: 10.22.0.0/29,    purpose: BNG to OLT out-of-band}
+  - {id: 23, name: ONU-MGMT, subnet: 10.23.0.0/24,    gateway: 10.23.0.1, purpose: ONU/CPE management}
+  - {id: 60, name: SERVICES, subnet: 10.60.0.0/24,    gateway: 10.60.0.1, purpose: Proxmox services}
+  - {id: 99, name: MGMT,     subnet: 10.99.0.0/24,    gateway: 10.99.0.1, purpose: switch/device management}
+  - {id: 250, name: PFSYNC,  subnet: 10.252.0.0/30,   purpose: pfSense state sync (direct cable)}
+
+ha_groups:
+  - {name: edge, protocol: carp, members: [pf-main, pf-backup], track_links: true}   # MAIN has priority; a member with a dead cable is demoted
+
+nodes:
+  - name: internet
+    role: internet
+    interfaces:
+      - {name: to-isp1, addresses: [203.0.113.1/30]}
+      - {name: to-isp2, addresses: [203.0.113.5/30]}
+
+  - name: isp1
+    role: isp
+    description: ISP 1 modem in router mode (LAN1 -> MAIN, LAN2 -> BACKUP)
+    nat: [wan]
+    routes: [{prefix: 0.0.0.0/0, via: 203.0.113.1}]
+    interfaces:
+      - {name: wan,  addresses: [203.0.113.2/30]}
+      - {name: lan1, mode: access, vlan: 11}
+      - {name: lan2, mode: access, vlan: 11}
+    svis:
+      - {vlan: 11, addresses: [192.168.11.1/24]}
+
+  - name: isp2
+    role: isp
+    nat: [wan]
+    routes: [{prefix: 0.0.0.0/0, via: 203.0.113.5}]
+    interfaces:
+      - {name: wan,  addresses: [203.0.113.6/30]}
+      - {name: lan1, mode: access, vlan: 12}
+      - {name: lan2, mode: access, vlan: 12}
+    svis:
+      - {vlan: 12, addresses: [192.168.12.1/24]}
+
+  - name: pf-main
+    role: firewall
+    kind: pfsense
+    model: netgate-6100
+    ha_group: edge
+    nat: [lan1, lan2]            # outbound NAT on both ISP-facing ports
+    routes:                      # gateway group: ISP1 preferred; monitor = address beyond the modem (like ISP_MONITOR in lab.conf)
+      - {prefix: 0.0.0.0/0, via: 192.168.11.1, metric: 10, monitor: 203.0.113.1}
+      - {prefix: 0.0.0.0/0, via: 192.168.12.1, metric: 20, monitor: 203.0.113.5}
+      - {prefix: 10.22.0.0/29, via: 10.21.0.4}
+      - {prefix: 10.23.0.0/24, via: 10.21.0.4}
+    interfaces:
+      - {name: lan1, addresses: [192.168.11.3/24], vips: [192.168.11.2]}
+      - {name: lan2, addresses: [192.168.12.3/24], vips: [192.168.12.2]}
+      - {name: sync, addresses: [10.252.0.1/30]}
+      - {name: sfp1, lag: lagg0, media: sfp+, speed: 10000}
+      - {name: sfp2, lag: lagg0, media: sfp+, speed: 10000}
+      - name: lagg0
+        type: lag
+        lag_mode: active-backup      # lab uses FAILOVER; LACP would need MLAG on the switches
+        subinterfaces:
+          - {vlan: 21, addresses: [10.21.0.2/29],  vips: [10.21.0.1]}
+          - {vlan: 60, addresses: [10.60.0.2/24],  vips: [10.60.0.1]}
+          - {vlan: 99, addresses: [10.99.0.2/24],  vips: [10.99.0.1]}
+
+  - name: pf-backup
+    role: firewall
+    kind: pfsense
+    model: netgate-6100
+    ha_group: edge
+    nat: [lan1, lan2]            # outbound NAT on both ISP-facing ports
+    routes:                      # gateway group: ISP1 preferred; monitor = address beyond the modem (like ISP_MONITOR in lab.conf)
+      - {prefix: 0.0.0.0/0, via: 192.168.11.1, metric: 10, monitor: 203.0.113.1}
+      - {prefix: 0.0.0.0/0, via: 192.168.12.1, metric: 20, monitor: 203.0.113.5}
+      - {prefix: 10.22.0.0/29, via: 10.21.0.4}
+      - {prefix: 10.23.0.0/24, via: 10.21.0.4}
+    interfaces:
+      - {name: lan1, addresses: [192.168.11.4/24], vips: [192.168.11.2]}
+      - {name: lan2, addresses: [192.168.12.4/24], vips: [192.168.12.2]}
+      - {name: sync, addresses: [10.252.0.2/30]}
+      - {name: sfp1, lag: lagg0, media: sfp+, speed: 10000}
+      - {name: sfp2, lag: lagg0, media: sfp+, speed: 10000}
+      - name: lagg0
+        type: lag
+        lag_mode: active-backup
+        subinterfaces:
+          - {vlan: 21, addresses: [10.21.0.3/29],  vips: [10.21.0.1]}
+          - {vlan: 60, addresses: [10.60.0.3/24],  vips: [10.60.0.1]}
+          - {vlan: 99, addresses: [10.99.0.3/24],  vips: [10.99.0.1]}
+
+  - name: sw-a
+    role: switch
+    model: tp-link-tl-sg3428x
+    kind: ovs
+    stp: {enabled: true, priority: 4096}
+    gateway: 10.99.0.1
+    interfaces:
+      - {name: p1,  mode: access, vlan: 21, media: rj45}
+      - {name: p4,  mode: trunk, allowed: [60, 99], media: rj45}
+      - {name: p25, mode: trunk, allowed: [21, 60, 99], media: sfp+, speed: 10000}
+      - {name: p26, mode: trunk, allowed: [21, 60, 99], media: sfp+, speed: 10000}
+      - {name: p27, lag: isl0, media: sfp+, speed: 10000}
+      - {name: p28, lag: isl0, media: sfp+, speed: 10000}
+      - {name: isl0, type: lag, lag_mode: lacp, mode: trunk, allowed: all}
+    svis:
+      - {vlan: 99, addresses: [10.99.0.11/24]}
+
+  - name: sw-b
+    role: switch
+    model: tp-link-tl-sg3428x
+    kind: ovs
+    stp: {enabled: true, priority: 8192}
+    gateway: 10.99.0.1
+    interfaces:
+      - {name: p1,  mode: access, vlan: 21, media: rj45}
+      - {name: p4,  mode: trunk, allowed: [60, 99], media: rj45}
+      - {name: p25, mode: trunk, allowed: [21, 60, 99], media: sfp+, speed: 10000}
+      - {name: p26, mode: trunk, allowed: [21, 60, 99], media: sfp+, speed: 10000}
+      - {name: p27, lag: isl0, media: sfp+, speed: 10000}
+      - {name: p28, lag: isl0, media: sfp+, speed: 10000}
+      - {name: isl0, type: lag, lag_mode: lacp, mode: trunk, allowed: all}
+    svis:
+      - {vlan: 99, addresses: [10.99.0.12/24]}
+
+  - name: mt-bng
+    role: bng
+    kind: routeros
+    model: mikrotik-chr
+    gateway: 10.21.0.1
+    interfaces:
+      - {name: ether1, lag: bond-up}
+      - {name: ether2, lag: bond-up}
+      - {name: bond-up, type: lag, lag_mode: active-backup, addresses: [10.21.0.4/29]}
+      - name: ether5
+        addresses: [10.22.0.1/29]
+        subinterfaces:
+          - {vlan: 23, addresses: [10.23.0.1/24]}
+
+  - name: olt
+    role: olt
+    description: Wolck OLT; only management is modelled (no PON/OMCI emulation)
+    gateway: 10.22.0.1
+    interfaces:
+      - {name: uplink, mode: trunk, native: 22, allowed: [23]}
+      - {name: pon1,   mode: trunk, allowed: [23], media: pon}
+    svis:
+      - {vlan: 22, addresses: [10.22.0.2/29]}
+
+  - name: cpe1
+    role: cpe
+    model: huawei-hg8145x6
+    gateway: 10.23.0.1
+    interfaces:
+      - name: wan
+        media: pon
+        subinterfaces:
+          - {vlan: 23, addresses: [10.23.0.11/24]}
+
+  - name: pve-vmbr0
+    role: switch
+    kind: linux
+    description: Proxmox vmbr0 (bond0 -> SW-A P4 / SW-B P4)
+    interfaces:
+      - {name: nic0, lag: bond0}
+      - {name: nic1, lag: bond0}
+      - {name: bond0, type: lag, lag_mode: active-backup, mode: trunk, allowed: [60, 99]}
+      - {name: ct-radius,   mode: access, vlan: 60}
+      - {name: ct-genieacs, mode: access, vlan: 60}
+
+  - name: radius
+    role: server
+    gateway: 10.60.0.1
+    services: [{name: radius-auth, port: 1812, proto: udp}]
+    interfaces: [{name: eth0, addresses: [10.60.0.36/24]}]
+
+  - name: genieacs
+    role: server
+    gateway: 10.60.0.1
+    services: [{name: tr069, port: 7547}]
+    interfaces: [{name: eth0, addresses: [10.60.0.41/24]}]
+
+links:
+  - {id: C01, a: "isp1:wan", b: "internet:to-isp1", role: isp}
+  - {id: C02, a: "isp2:wan", b: "internet:to-isp2", role: isp}
+  - {id: C03, a: "isp1:lan1", b: "pf-main:lan1", role: isp}
+  - {id: C04, a: "isp1:lan2", b: "pf-backup:lan1", role: isp}
+  - {id: C05, a: "isp2:lan1", b: "pf-main:lan2", role: isp}
+  - {id: C06, a: "isp2:lan2", b: "pf-backup:lan2", role: isp}
+  - {id: C11, a: "pf-main:sync", b: "pf-backup:sync", role: ha, vlan: 250}
+  - {id: C13, a: "sw-a:p25", b: "pf-main:sfp1", role: trunk}
+  - {id: C14, a: "sw-a:p26", b: "pf-backup:sfp1", role: trunk}
+  - {id: C15, a: "sw-b:p25", b: "pf-main:sfp2", role: trunk}
+  - {id: C16, a: "sw-b:p26", b: "pf-backup:sfp2", role: trunk}
+  - {id: C17, a: "sw-a:p27", b: "sw-b:p27", role: isl}
+  - {id: C18, a: "sw-a:p28", b: "sw-b:p28", role: isl}
+  - {id: C19, a: "sw-a:p1", b: "mt-bng:ether1", role: uplink}
+  - {id: C20, a: "sw-b:p1", b: "mt-bng:ether2", role: uplink}
+  - {id: C21, a: "mt-bng:ether5", b: "olt:uplink", role: mgmt, vlan: 22}
+  - {id: C22, a: "olt:pon1", b: "cpe1:wan", role: pon}
+  - {id: C23, a: "sw-a:p4", b: "pve-vmbr0:nic0", role: trunk}
+  - {id: C24, a: "sw-b:p4", b: "pve-vmbr0:nic1", role: trunk}
+  - {id: C25, a: "pve-vmbr0:ct-radius", b: "radius:eth0"}
+  - {id: C26, a: "pve-vmbr0:ct-genieacs", b: "genieacs:eth0"}
+
+intents:
+  - {name: services-internet, from: radius, to: internet}
+  - {name: cpe-internet,      from: cpe1,   to: internet}
+  - {name: cpe-radius,        from: cpe1,   to: radius}
+  - {name: mgmt-sw-a,         from: radius, to: sw-a}
+  - {name: mgmt-sw-b,         from: radius, to: sw-b}
+
+scenarios:
+  - name: pf-main-dies
+    description: Power off the primary firewall; services and subscribers must keep working via BACKUP
+    fail: [node:pf-main]
+    expect:
+      - {intent: services-internet}
+      - {intent: cpe-internet}
+  - name: isp1-down
+    fail: [node:isp1]
+    expect: [{intent: services-internet}, {intent: cpe-internet}]
+  - name: sw-a-dies
+    fail: [node:sw-a]
+    expect: [{intent: services-internet}, {intent: cpe-internet}, {intent: mgmt-sw-b}, {intent: mgmt-sw-a, reachable: false}]
+  - name: one-isl-member
+    fail: [link:C17]
+    expect: [{intent: services-internet}, {intent: mgmt-sw-b}]
+  - name: bng-dies
+    description: Known single point of failure (one BNG in the lab); documents the expected outage
+    fail: [node:mt-bng]
+    expect: [{intent: services-internet}, {intent: cpe-internet, reachable: false}]

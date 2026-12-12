@@ -1,0 +1,16 @@
+# Infrastructure settings for `topolab proxmox ...` (kept out of topology.yaml so the design stays portable).
+node: pve                    # output of `hostname` on the Proxmox host
+vmid_base: 9800              # the lab uses 9800..9899 (the ISP Lab Kit uses 9000-9799)
+prefix: tl                   # guest names tl-<node>, bridges tlb1..tlbN
+storage: local-lvm
+template_vmid: 9899          # base container template created by `topolab proxmox prepare`
+ostemplate: local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst
+mgmt_bridge: vmbr0           # a bridge with DHCP + internet: only used by `prepare` (and by lab CTs if mgmt_in_lab: true)
+mgmt_in_lab: false           # true = also give every lab CT an eth0 on mgmt_bridge for ssh (breaks isolation)
+unprivileged: true           # set false if bonds/iptables fail inside unprivileged containers
+# Map a node `kind` to a VM template to get a real vendor OS instead of a Linux stand-in.
+# VMs are wired but NOT configured; apply their config yourself.
+vm_templates: {}             # e.g. {pfsense: 9000, routeros: 9001}
+memory: 256
+cores: 1
+# ssh: root@192.168.100.2    # run from your laptop instead of on the host (key auth, no prompts)

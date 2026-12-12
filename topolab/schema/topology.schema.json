@@ -1,0 +1,1066 @@
+{
+  "$defs": {
+    "AclRule": {
+      "additionalProperties": false,
+      "description": "Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful).",
+      "properties": {
+        "action": {
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "src": {
+          "default": "any",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "default": "any",
+          "title": "Dst",
+          "type": "string"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "destination port; a rule with a port never matches a plain ping",
+          "title": "Port"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "AclRule",
+      "type": "object"
+    },
+    "HaGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "protocol": {
+          "default": "carp",
+          "enum": [
+            "carp",
+            "vrrp",
+            "mlag",
+            "stack",
+            "none"
+          ],
+          "title": "Protocol",
+          "type": "string"
+        },
+        "members": {
+          "description": "order = priority: the first living member owns the VIPs",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Members",
+          "type": "array"
+        },
+        "track_links": {
+          "default": false,
+          "description": "a member with any dead cable (link down or peer powered off) is demoted below healthy members. Off = plain CARP: a member that lost its uplink keeps the VIP and black-holes traffic",
+          "title": "Track Links",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "members"
+      ],
+      "title": "HaGroup",
+      "type": "object"
+    },
+    "Intent": {
+      "additionalProperties": false,
+      "description": "A connectivity requirement that must hold in the baseline and (ideally) under single failures.",
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "from": {
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "title": "To",
+          "type": "string"
+        },
+        "expect": {
+          "default": "reachable",
+          "enum": [
+            "reachable",
+            "unreachable"
+          ],
+          "title": "Expect",
+          "type": "string"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "destination port; omit for a plain ping",
+          "title": "Port"
+        }
+      },
+      "required": [
+        "name",
+        "from",
+        "to"
+      ],
+      "title": "Intent",
+      "type": "object"
+    },
+    "Interface": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_./-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "type": {
+          "default": "physical",
+          "enum": [
+            "physical",
+            "lag"
+          ],
+          "title": "Type",
+          "type": "string"
+        },
+        "mode": {
+          "default": "routed",
+          "description": "access/trunk = bridged L2 port; routed = L3 port (untagged addresses and/or subinterfaces)",
+          "enum": [
+            "access",
+            "trunk",
+            "routed"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "vlan": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "access VLAN (mode: access)",
+          "title": "Vlan"
+        },
+        "native": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "untagged VLAN on a trunk; omit = untagged frames are dropped",
+          "title": "Native"
+        },
+        "allowed": {
+          "anyOf": [
+            {
+              "const": "all",
+              "type": "string"
+            },
+            {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            }
+          ],
+          "default": "all",
+          "description": "VLANs carried tagged on a trunk: \"all\" or a list",
+          "title": "Allowed"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Addresses",
+          "type": "array"
+        },
+        "vips": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Vips",
+          "type": "array"
+        },
+        "subinterfaces": {
+          "items": {
+            "$ref": "#/$defs/SubInterface"
+          },
+          "title": "Subinterfaces",
+          "type": "array"
+        },
+        "lag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "physical port: name of the LAG interface it belongs to",
+          "title": "Lag"
+        },
+        "lag_mode": {
+          "anyOf": [
+            {
+              "enum": [
+                "lacp",
+                "active-backup",
+                "static"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "type: lag only",
+          "title": "Lag Mode"
+        },
+        "speed": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Mbit/s",
+          "title": "Speed"
+        },
+        "mtu": {
+          "default": 1500,
+          "title": "Mtu",
+          "type": "integer"
+        },
+        "media": {
+          "anyOf": [
+            {
+              "enum": [
+                "rj45",
+                "sfp",
+                "sfp+",
+                "sfp28",
+                "qsfp",
+                "pon"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Media"
+        },
+        "shutdown": {
+          "default": false,
+          "title": "Shutdown",
+          "type": "boolean"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Interface",
+      "type": "object"
+    },
+    "Link": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "cable id, e.g. C13; auto-numbered if omitted",
+          "title": "Id"
+        },
+        "a": {
+          "description": "node:interface",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_./-]*$",
+          "title": "A",
+          "type": "string"
+        },
+        "b": {
+          "description": "node:interface",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_./-]*$",
+          "title": "B",
+          "type": "string"
+        },
+        "role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "isp, ha, isl, trunk, uplink, pon, mgmt, home ... (free text, used for colouring)",
+          "title": "Role"
+        },
+        "vlan": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "name for an untagged L3 point-to-point link (no switch in between)",
+          "title": "Vlan"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "a",
+        "b"
+      ],
+      "title": "Link",
+      "type": "object"
+    },
+    "Meta": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "default": "topology",
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "title": "Meta",
+      "type": "object"
+    },
+    "Node": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "switch",
+            "router",
+            "firewall",
+            "bng",
+            "isp",
+            "internet",
+            "olt",
+            "server",
+            "host",
+            "client",
+            "cpe"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "linux",
+                "frr",
+                "vyos",
+                "routeros",
+                "pfsense",
+                "ovs",
+                "opnsense",
+                "generic"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "runtime image family used by exporters; default depends on role",
+          "title": "Kind"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "hardware model, e.g. a catalog id",
+          "title": "Model"
+        },
+        "image": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "container/VM image override",
+          "title": "Image"
+        },
+        "forwards": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "routes between its L3 interfaces; default by role",
+          "title": "Forwards"
+        },
+        "gateway": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "default gateway of non-routing nodes",
+          "title": "Gateway"
+        },
+        "ha_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ha Group"
+        },
+        "stp": {
+          "$ref": "#/$defs/StpConfig"
+        },
+        "interfaces": {
+          "items": {
+            "$ref": "#/$defs/Interface"
+          },
+          "title": "Interfaces",
+          "type": "array"
+        },
+        "svis": {
+          "items": {
+            "$ref": "#/$defs/Svi"
+          },
+          "title": "Svis",
+          "type": "array"
+        },
+        "routes": {
+          "items": {
+            "$ref": "#/$defs/Route"
+          },
+          "title": "Routes",
+          "type": "array"
+        },
+        "ospf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ospf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nat": {
+          "description": "interface names whose egress traffic is masqueraded to the interface address",
+          "items": {
+            "type": "string"
+          },
+          "title": "Nat",
+          "type": "array"
+        },
+        "acl": {
+          "items": {
+            "$ref": "#/$defs/AclRule"
+          },
+          "title": "Acl",
+          "type": "array"
+        },
+        "acl_default": {
+          "default": "permit",
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Acl Default",
+          "type": "string"
+        },
+        "services": {
+          "items": {
+            "$ref": "#/$defs/Service"
+          },
+          "title": "Services",
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "name",
+        "role"
+      ],
+      "title": "Node",
+      "type": "object"
+    },
+    "Ospf": {
+      "additionalProperties": false,
+      "description": "OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "networks": {
+          "description": "prefixes to advertise; empty = all connected",
+          "items": {
+            "type": "string"
+          },
+          "title": "Networks",
+          "type": "array"
+        },
+        "default_originate": {
+          "default": false,
+          "title": "Default Originate",
+          "type": "boolean"
+        }
+      },
+      "title": "Ospf",
+      "type": "object"
+    },
+    "Route": {
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "title": "Prefix",
+          "type": "string"
+        },
+        "via": {
+          "title": "Via",
+          "type": "string"
+        },
+        "metric": {
+          "default": 0,
+          "description": "lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)",
+          "title": "Metric",
+          "type": "integer"
+        },
+        "monitor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "address beyond the next hop that must answer for this route to be used (gateway monitoring: pfSense dpinger, RouterOS check-gateway)",
+          "title": "Monitor"
+        }
+      },
+      "required": [
+        "prefix",
+        "via"
+      ],
+      "title": "Route",
+      "type": "object"
+    },
+    "Scenario": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        },
+        "fail": {
+          "description": "\"node:<name>\" or \"link:<id>\"",
+          "items": {
+            "type": "string"
+          },
+          "title": "Fail",
+          "type": "array"
+        },
+        "expect": {
+          "items": {
+            "$ref": "#/$defs/ScenarioExpect"
+          },
+          "title": "Expect",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Scenario",
+      "type": "object"
+    },
+    "ScenarioExpect": {
+      "additionalProperties": false,
+      "properties": {
+        "intent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Intent"
+        },
+        "from": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "From"
+        },
+        "to": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "To"
+        },
+        "reachable": {
+          "default": true,
+          "title": "Reachable",
+          "type": "boolean"
+        }
+      },
+      "title": "ScenarioExpect",
+      "type": "object"
+    },
+    "Service": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "port": {
+          "title": "Port",
+          "type": "integer"
+        },
+        "proto": {
+          "default": "tcp",
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "title": "Proto",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "port"
+      ],
+      "title": "Service",
+      "type": "object"
+    },
+    "StpConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "default": false,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "priority": {
+          "default": 32768,
+          "description": "lower wins root election; multiples of 4096",
+          "title": "Priority",
+          "type": "integer"
+        },
+        "mode": {
+          "default": "rstp",
+          "enum": [
+            "rstp",
+            "mstp",
+            "pvst"
+          ],
+          "title": "Mode",
+          "type": "string"
+        }
+      },
+      "title": "StpConfig",
+      "type": "object"
+    },
+    "SubInterface": {
+      "additionalProperties": false,
+      "description": "A tagged L3 interface on a routed port or LAG (e.g. pfSense lagg0.21).",
+      "properties": {
+        "vlan": {
+          "title": "Vlan",
+          "type": "integer"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Addresses",
+          "type": "array"
+        },
+        "vips": {
+          "description": "Shared HA addresses (CARP/VRRP), no prefix length",
+          "items": {
+            "type": "string"
+          },
+          "title": "Vips",
+          "type": "array"
+        },
+        "description": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Description"
+        }
+      },
+      "required": [
+        "vlan"
+      ],
+      "title": "SubInterface",
+      "type": "object"
+    },
+    "Svi": {
+      "additionalProperties": false,
+      "description": "A switched virtual interface: an L3 address of a bridging node inside one VLAN.",
+      "properties": {
+        "vlan": {
+          "title": "Vlan",
+          "type": "integer"
+        },
+        "addresses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Addresses",
+          "type": "array"
+        },
+        "vips": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Vips",
+          "type": "array"
+        }
+      },
+      "required": [
+        "vlan"
+      ],
+      "title": "Svi",
+      "type": "object"
+    },
+    "Vlan": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "title": "Id",
+          "type": "integer"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "subnet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "IPv4/IPv6 prefix of this VLAN, e.g. 10.21.0.0/29",
+          "title": "Subnet"
+        },
+        "gateway": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default gateway (usually a VIP)",
+          "title": "Gateway"
+        },
+        "purpose": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Purpose"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "title": "Vlan",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "meta": {
+      "$ref": "#/$defs/Meta"
+    },
+    "vlans": {
+      "items": {
+        "$ref": "#/$defs/Vlan"
+      },
+      "title": "Vlans",
+      "type": "array"
+    },
+    "nodes": {
+      "items": {
+        "$ref": "#/$defs/Node"
+      },
+      "title": "Nodes",
+      "type": "array"
+    },
+    "links": {
+      "items": {
+        "$ref": "#/$defs/Link"
+      },
+      "title": "Links",
+      "type": "array"
+    },
+    "ha_groups": {
+      "items": {
+        "$ref": "#/$defs/HaGroup"
+      },
+      "title": "Ha Groups",
+      "type": "array"
+    },
+    "intents": {
+      "items": {
+        "$ref": "#/$defs/Intent"
+      },
+      "title": "Intents",
+      "type": "array"
+    },
+    "scenarios": {
+      "items": {
+        "$ref": "#/$defs/Scenario"
+      },
+      "title": "Scenarios",
+      "type": "array"
+    }
+  },
+  "required": [
+    "nodes"
+  ],
+  "title": "topolab topology.yaml (schema_version 1)",
+  "type": "object",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

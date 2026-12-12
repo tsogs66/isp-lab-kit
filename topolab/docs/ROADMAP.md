@@ -1,0 +1,20 @@
+# Roadmap: what is not done on purpose
+
+Ordered by value for an ISP-style design.
+
+Done in v0.3: web UI (`topolab serve`), Proxmox VE backend (LXC + per-cable bridges, safety markers, failure injection), Docker image, CI workflow.
+Done in v0.2: static/default/OSPF-lite routing, NAT, simple ACLs, VIP mastership, gateway monitoring, and the `run`
+command (live diff). Next:
+
+1. **Run it for real.** Execute `topolab proxmox up/run` on a Proxmox host and `topolab run --deploy` on a containerlab host, fix what breaks, then add native
+   config for the node kinds that are only stand-ins today (CARP/keepalived VIPs, FRR gateway tracking, VyOS, RouterOS)
+   and `tc netem` loss/latency/flap injection.
+2. **BGP** (eBGP peering, prefix filters, route-leak checks), redistribution, ECMP, and the rest of routing.
+3. **Richer firewall policy.** Import the kit's `netbuilder/backend/fwmodel.py` flow engine (zones, interface direction).
+4. **Vendor VMs on Proxmox.** Configure pfSense/RouterOS/VyOS guests (today they are wired only); libvirt backend.
+5. **UI editing.** The page edits YAML text; add drag-to-connect on the diagram, an interface editor and per-node config view.
+4. **ISP module.** QinQ (S/C-VLAN), PPPoE/IPoE subscriber profiles, RADIUS CoA, CGNAT, DHCP option 82, IPv6 (PD, SLAAC).
+5. **Telemetry.** Prometheus + Grafana, flow export; convergence timings (CARP, LACP, BFD) per scenario.
+6. **Canvas UI.** Drag-and-drop editor that writes this YAML and overlays check results and blast radius.
+7. **Importers/exporters.** NetBox, Containerlab YAML (reverse), EVE-NG/CML.
+8. **MSTP/PVST instances** and STP convergence-time estimates.
