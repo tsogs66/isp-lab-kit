@@ -759,7 +759,7 @@ async function loadRack() {
   [S.rack, FACEPLATES] = await Promise.all([api("rack"), api("faceplates")]);
   const f = $("#rackFilter"), cur = f.value;
   f.innerHTML = '<option value="cabinet">Cabinet (2×12U)</option><option value="equip">All equipment</option><option value="all">All switches</option><option value="core">Core: SW-A, SW-B, vmbr0</option>' + S.rack.switches.map(s => `<option value="${s.bridge}">${esc(s.label)} (${s.bridge})</option>`).join("");
-  f.value = cur || "core";
+  f.value = cur || "cabinet";
   drawRack();
 }
 $("#rackFilter").onchange = drawRack; $("#rackSetup").onchange = drawRack;

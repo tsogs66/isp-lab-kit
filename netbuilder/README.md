@@ -150,7 +150,7 @@ Not granted: Sys.*, Datastore.*, VM.Allocate, VM.Console, VM.PowerMgmt (unless `
 
 ## Cabinet (Cables page)
 
-Show > Cabinet draws two 12U racks you can turn (front, rear, left duct, right duct). U1 is the bottom. ISP routers (Huawei HG8145X6-10, one per ISP) and every end-user device stay outside. Their cables enter through a 1U brush cover and land on a 24-port patch panel. A short patch cord inside the rack continues to the firewall or switch. Click "Lab and physical steps" for the wording of both.
+Cables opens on Cabinet. It is a dressed elevation of two 12U racks: steel rails, 24-port patch panels, brush covers, and the vertical managers. Front, Rear, Left manager, and Right manager are the four sides. U1 is the bottom. ISP routers (Huawei HG8145X6-10) and every end-user device stay outside. Their cables enter through a brush and land on a patch panel. A short patch cord inside the rack continues to the firewall or switch. Click "Lab and physical steps" for both wordings.
 
 ## Cable edits
 
