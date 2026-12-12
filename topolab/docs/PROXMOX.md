@@ -48,3 +48,25 @@ Add `--ssh root@pve` to drive a remote host and `--dry-run` to print every comma
 * pfSense/RouterOS/VyOS nodes are Linux stand-ins unless mapped to VM templates (and VMs are not configured).
 * Unprivileged containers: if `bond`/`iptables` commands fail, set `unprivileged: false` in the settings and re-run `prepare`.
   `modprobe bonding` on the host is required for bonds.
+
+## Using the lab you already built (adopt mode)
+
+If you built the lab with the kit's scripts (`03-create-vms.sh`, `04-create-cts.sh`, `01-host-network.sh`), do **not** run
+`topolab proxmox up`. Use adopt mode: topolab creates, clones and deletes nothing; it maps topology nodes to the existing
+guests (IDs from `lab.conf`) and Open vSwitch bridges.
+
+```bash
+topolab proxmox adopt-check  examples/isp-lab.topology.yaml --map examples/isp-lab.adopt.yaml   # guests exist? NICs on the right bridges?
+topolab proxmox adopt-status examples/isp-lab.topology.yaml --map examples/isp-lab.adopt.yaml
+topolab proxmox adopt-run    examples/isp-lab.topology.yaml --map examples/isp-lab.adopt.yaml --dry-run   # print every command first
+topolab proxmox adopt-run    ... [scenario] [--ssh root@pve]                                    # real: stop guests / pull cables / probe
+```
+
+How a failure is performed on the real lab: a node = `qm stop` / `pct stop` (an OVS switch node = all its ports down); a cable to a
+VM = `qm set --netN ...,link_down=1` (same as `lab-ctl`/`vm_link`, the guest sees carrier loss, so CARP reacts); a cable to a
+container or an inter-switch veth = `ip link set <dev> down`. Everything is restored afterwards. Probes run `pct exec` inside lab
+containers; VMs (pfSense/CHR) and the OLT stub are not probe sources.
+
+Safety: only guests named `lab-*` are ever touched; `adopt-run` refuses to start if `adopt-check` finds a mismatch; scenarios that
+would stop a shared guest (the CPE lives inside `lab-subsim`) are skipped and reported. If you changed IDs in `lab.conf`, edit the
+`vmid:` values in the map. **Not yet run on a real Proxmox host**: start with `adopt-check`, then `--dry-run`.
