@@ -218,6 +218,31 @@ def cmd_export(a) -> int:
     return 0
 
 
+def cmd_catalog(a) -> int:
+    from .catalog import TEMPLATES
+    for t in TEMPLATES.values():
+        print(f"{t.id:15} {t.label:24} attach={t.attach:6} addressing={t.addressing}")
+    return 0
+
+
+def cmd_add(a) -> int:
+    from .addplan import AddSpec, PlanError, plan_add
+    text = open(a.file, encoding="utf-8").read()
+    d = {"template": a.template, "name": a.name, "switch": a.switch, "port": a.port, "vlan": a.vlan,
+         "vlans": [int(x) for x in a.vlans.split(",")] if a.vlans else [], "ip": a.ip, "reach": a.reach, "deny": a.deny}
+    try:
+        plan = plan_add(text, AddSpec.from_dict(d))
+    except (PlanError, TopologyError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    print(plan.as_dict()["markdown"])
+    if a.apply:
+        out = a.output or a.file
+        open(out, "w", encoding="utf-8").write(plan.new_yaml)
+        print(f"\nwritten: {out}")
+    return 0 if plan.ok else 1
+
+
 def cmd_schema(a) -> int:
     text = json.dumps(json_schema(), indent=2) + "\n"
     if a.output:
@@ -291,6 +316,24 @@ def main(argv=None) -> int:
     s.add_argument("format", choices=["containerlab", "mermaid"])
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("catalog", help="list device templates for `add`")
+    s.set_defaults(fn=cmd_catalog)
+
+    s = sub.add_parser("add", help="plan adding a device: where it plugs in, setup steps, route/ACL prediction (dry run unless --apply)")
+    s.add_argument("file")
+    s.add_argument("--template", required=True)
+    s.add_argument("--name", required=True)
+    s.add_argument("--switch", required=True)
+    s.add_argument("--port")
+    s.add_argument("--vlan", type=int, help="network (VLAN id) for access devices")
+    s.add_argument("--vlans", help="comma list for trunk devices (first = management)")
+    s.add_argument("--ip", default="auto")
+    s.add_argument("--reach", action="append", default=[], help="target it must reach: node, internet, vlan:ID, optionally node:tcp/443 (repeatable)")
+    s.add_argument("--deny", action="append", default=[], help="target it must NOT reach (repeatable)")
+    s.add_argument("--apply", action="store_true", help="write the new topology")
+    s.add_argument("-o", "--output", help="with --apply: write here instead of overwriting FILE")
+    s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")

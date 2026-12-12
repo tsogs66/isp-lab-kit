@@ -89,3 +89,9 @@ docs/ROADMAP.md        what is deliberately not done yet
   stand-ins, RouterOS/VyOS get kind + links but no config, VIPs are plain secondary addresses (no CARP/VRRP failover); on Proxmox LACP LAGs become static bonds and
   route `monitor:` is not emulated, so expect model-vs-lab mismatches on HA/gateway-group scenarios until those are done.
 * OLT/PON is only a trunk-like L2 device. Nothing models optics, ONU registration or OMCI.
+
+## Add equipment (guided)
+
+`topolab add` / the **+ Add device** button: pick a device, where it plugs in and what it may or may not reach; get the
+topology changes, a route/ACL **prediction** (paths, failure survival, regressions) and an ordered **setup guide**.
+See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).

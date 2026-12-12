@@ -44,6 +44,7 @@ class Trace:
     src_ip: Optional[str] = None       # source address as seen by the destination
     nats: list = field(default_factory=list)       # (node, original src ip) in forward order
     acl_nodes: set = field(default_factory=set)
+    fail: Optional[dict] = None        # {node, kind: no-route|nexthop|arp|acl|not-forwarder|loop, dst, src, proto, port}
 
 
 @dataclass
@@ -52,6 +53,7 @@ class Verdict:
     reason: str = ""
     path: list = field(default_factory=list)
     dst_ip: Optional[str] = None
+    fail: Optional[dict] = None        # same shape as Trace.fail plus leg: forward | reply (what a fixer needs to act)
 
 
 class Router:
@@ -172,7 +174,7 @@ class Router:
                 self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
 
     def lookup(self, node, dst_ip):
-        """First usable route for dst: (Rt, segment, next-hop owner node) or (None, reason)."""
+        """First usable route for dst: ((Rt, segment, next-hop owner node), "", "") or (None, reason, kind)."""
         d = ipaddress.ip_address(dst_ip)
         dead_via = None
         for r in self.rib[node]:
@@ -181,8 +183,8 @@ class Router:
             if r.src == "connected":
                 who = self.owner(r.seg, dst_ip)
                 if who is None:
-                    return None, f"{node}: no answer for {dst_ip} on connected {r.net} (host down or ARP fails)"
-                return (r, r.seg, who), ""
+                    return None, f"{node}: no answer for {dst_ip} on connected {r.net} (host down or ARP fails)", "arp"
+                return (r, r.seg, who), "", ""
             seg, who = self.resolve(node, r.via)
             if who is None or who == node:
                 dead_via = r.via
@@ -190,10 +192,10 @@ class Router:
             if r.monitor and not self.forward(who, None, r.monitor).ok:
                 dead_via = f"{r.via} (monitor {r.monitor} not answering)"
                 continue
-            return (r, seg, who), ""
+            return (r, seg, who), "", ""
         if dead_via:
-            return None, f"{node}: next hop {dead_via} for {dst_ip} is down/unreachable and no other route matches"
-        return None, f"{node}: no route to {dst_ip}"
+            return None, f"{node}: next hop {dead_via} for {dst_ip} is down/unreachable and no other route matches", "nexthop"
+        return None, f"{node}: no route to {dst_ip}", "no-route"
 
     # ------------------------------------------------------------ ACL
     def acl_permits(self, node, src, dst, proto, port) -> bool:
@@ -219,9 +221,10 @@ class Router:
             if dst_ip in self.ips.get(cur, ()) and (cur == node or self._is_master(cur, dst_ip)):
                 t.ok, t.delivered_to = True, cur
                 return t
-            found, why = self.lookup(cur, dst_ip)
+            found, why, kind = self.lookup(cur, dst_ip)
             if found is None:
                 t.reason = why
+                t.fail = {"node": cur, "kind": kind, "dst": dst_ip, "src": t.src_ip}
                 return t
             r, seg, nxt = found
             if t.src_ip is None:
@@ -229,11 +232,13 @@ class Router:
             if cur != node:
                 if not self.net.forwards(cur):
                     t.reason = f"{cur} received a packet for {dst_ip} but does not forward"
+                    t.fail = {"node": cur, "kind": "not-forwarder", "dst": dst_ip, "src": t.src_ip}
                     return t
                 nd = self.net.nodes[cur]
                 if cur not in skip_acl and (nd.acl or nd.acl_default == "deny"):
                     if not self.acl_permits(cur, t.src_ip, dst_ip, proto, port):
                         t.reason = f"{cur}: ACL denies {t.src_ip} -> {dst_ip}" + (f" {proto or 'tcp'}/{port}" if port else "")
+                        t.fail = {"node": cur, "kind": "acl", "dst": dst_ip, "src": t.src_ip, "proto": proto, "port": port}
                         return t
                     t.acl_nodes.add(cur)
             egress = next((o for o in self.st.owned.get(seg, ()) if o.node == cur and not o.vip), None)
@@ -242,10 +247,12 @@ class Router:
                 t.src_ip = egress.ip
             if nxt == cur:
                 t.reason = f"{cur}: forwarding loop to itself"
+                t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}
                 return t
             cur = nxt
             t.hops.append(cur)
         t.reason = f"TTL exceeded (routing loop?) via {' > '.join(t.hops[:8])}..."
+        t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}
         return t
 
     def _is_master(self, node, ip) -> bool:
@@ -262,32 +269,35 @@ class Router:
             return Verdict(True)
         if not self.ips.get(dst):
             return Verdict(False, f"{dst} has no L3 address attached to any live link")
-        reason = ""
+        reason, fail = "", None
         for dst_ip in sorted(self.ips[dst]):
             f = self.forward(src, None, dst_ip, proto, port)
             if not f.ok or f.delivered_to != dst:
-                reason = reason or f.reason or f"delivered to {f.delivered_to}, not {dst}"
+                if not reason:
+                    reason = f.reason or f"delivered to {f.delivered_to}, not {dst}"
+                    fail = dict(f.fail, leg="forward", proto=proto, port=port) if f.fail else None
                 continue
-            ok, why, back = self.reply(src, dst, dst_ip, f)
+            ok, why, back, rfail = self.reply(src, dst, dst_ip, f)
             if ok:
                 return Verdict(True, path=f.hops, dst_ip=dst_ip)
-            reason = reason or why
-        return Verdict(False, reason or "no route")
+            if not reason:
+                reason, fail = why, rfail
+        return Verdict(False, reason or "no route", fail=fail)
 
     def reply(self, src, dst, dst_ip, fwd: Trace):
         cur_node, target = dst, fwd.src_ip
         nats = list(fwd.nats)
         for _ in range(len(nats) + 1):
             if target is None:
-                return False, "source has no address on the egress interface", []
+                return False, "source has no address on the egress interface", [], None
             t = self.forward(cur_node, dst_ip, target, skip_acl=frozenset(fwd.acl_nodes))
             if not t.ok:
-                return False, f"reply path: {t.reason}", t.hops
+                return False, f"reply path: {t.reason}", t.hops, (dict(t.fail, leg="reply") if t.fail else None)
             if nats and t.delivered_to == nats[-1][0]:
                 n, orig = nats.pop()
                 cur_node, target = n, orig
                 continue
             if not nats and t.delivered_to == src:
-                return True, "", t.hops
-            return False, f"reply path: delivered to {t.delivered_to}, expected {nats[-1][0] if nats else src}", t.hops
-        return False, "reply path: NAT chain did not resolve", []
+                return True, "", t.hops, None
+            return False, f"reply path: delivered to {t.delivered_to}, expected {nats[-1][0] if nats else src}", t.hops, None
+        return False, "reply path: NAT chain did not resolve", [], None

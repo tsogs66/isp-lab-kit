@@ -89,3 +89,22 @@ def export(text: str, fmt: str) -> dict:
     if fmt == "mermaid":
         return {"ok": True, "text": to_mermaid(net), "notes": []}
     return {"ok": False, "error": f"unknown format {fmt!r}"}
+
+
+def catalog(text: str) -> dict:
+    """Templates plus what the topology offers to attach to (switches, free ports, VLANs, possible targets)."""
+    from .addplan import describe_topology
+    from .catalog import listing
+    try:
+        info = describe_topology(text)
+    except TopologyError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "templates": listing(), **info}
+
+
+def plan_add(text: str, spec: dict) -> dict:
+    from .addplan import AddSpec, PlanError, plan_add as _plan
+    try:
+        return {"ok": True, **_plan(text, AddSpec.from_dict(spec)).as_dict()}
+    except (PlanError, TopologyError) as e:
+        return {"ok": False, "error": str(e)}

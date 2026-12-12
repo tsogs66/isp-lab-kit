@@ -7,7 +7,7 @@ name = "topolab"
 version = "0.1.0"
 description = "Network topology as code: static design analysis plus Containerlab export"
 requires-python = ">=3.10"
-dependencies = ["pydantic>=2.5", "pyyaml>=6"]
+dependencies = ["pydantic>=2.5", "pyyaml>=6", "ruamel.yaml>=0.17"]
 
 [project.optional-dependencies]
 dev = ["pytest", "jsonschema"]

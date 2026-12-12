@@ -27,15 +27,24 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 #modal{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
 #modal div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(900px,92vw);height:80vh;display:flex;flex-direction:column;padding:10px;gap:8px}
 #modal textarea{flex:1;background:#0b121a;color:#cfe0f1;border:1px solid var(--line);font:12px ui-monospace,monospace;padding:8px}
+#add{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
+#add>div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(1100px,95vw);height:88vh;display:grid;grid-template-columns:330px 1fr;overflow:hidden}
+#af{padding:12px;overflow:auto;border-right:1px solid var(--line)}#ar{padding:10px 14px;overflow:auto}
+#af label{display:block;margin:8px 0 2px;color:var(--mut);font-size:12px}
+#af select,#af input{width:100%;background:#0b121a;color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font:inherit}
+#af select[multiple]{height:90px}#af .row{display:flex;gap:6px}
+#ar pre{background:#0b121a;border:1px solid var(--line);padding:8px;overflow:auto;border-radius:5px;font:12px ui-monospace,monospace;margin:4px 0 10px}
+#ar h3{margin:12px 0 4px;font-size:13px}#ar ol{padding-left:18px}.sec{color:var(--warn);font-weight:600}
 </style></head><body>
 <header><h1>topolab</h1>
 <button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
-<button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
+<button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
 <span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
 <main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
 <section id="right"><div id="dia"></div><div id="lower"><div id="tabs"></div><div id="body"></div></div></section></main>
 <div id="modal"><div><b id="mt"></b><textarea id="mx" readonly></textarea><span id="mn" class="mut"></span><button id="mc">Close</button></div></div>
+<div id="add"><div><div id="af"></div><div id="ar"><span class="mut">Pick a device, where it plugs in and what it may reach, then Preview.</span></div></div></div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const COL={isp:'#ffb020',ha:'#ff4d8d',isl:'#3df0ff',trunk:'#c084fc',uplink:'#4c8dff',pon:'#ff8a4a',mgmt:'#d2c15a',home:'#3dffb0','':'#6d8197'};
@@ -127,5 +136,55 @@ $('bSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObj
 async function exp(fmt,title){const r=await post('/api/export',{yaml:ed.value,format:fmt});$('mt').textContent=title;$('mx').value=r.ok?r.text:r.error;$('mn').textContent=(r.notes||[]).join('\n');$('modal').style.display='flex'}
 $('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onclick=()=>exp('mermaid','Mermaid diagram');
 $('mc').onclick=()=>$('modal').style.display='none';
+
+// ---- add device
+let CAT=null,PLAN=null;
+const sel=(id,opts,mult)=>`<select id="${id}" ${mult?'multiple':''}>${opts.map(o=>`<option value="${esc(o[0])}">${esc(o[1])}</option>`).join('')}</select>`;
+const lines=id=>$(id).value.split('\n').map(x=>x.trim()).filter(Boolean);
+async function openAdd(){
+  CAT=await post('/api/catalog',{yaml:ed.value});
+  if(!CAT.ok){alert(CAT.error);return}
+  const sw=CAT.switches;
+  $('af').innerHTML=`<b>Add equipment</b>
+  <label>Device type</label>${sel('aT',CAT.templates.map(t=>[t.id,t.label]))}<div class="mut" id="aN"></div>
+  <label>Name</label><input id="aName" value="">
+  <label>Plug into switch</label>${sel('aS',sw.map(x=>[x.name,`${x.name} (${x.free_ports.length} free ports)`]))}
+  <label>Port (empty = first free)</label><input id="aP" list="aPl" placeholder="auto"><datalist id="aPl"></datalist>
+  <label id="aVl">Network (VLAN)</label>${sel('aV',CAT.vlans.map(v=>[v.id,`${v.id} ${v.name} ${v.subnet}`]))}
+  ${sel('aVs',CAT.vlans.map(v=>[v.id,`${v.id} ${v.name} ${v.subnet}`]),true)}
+  <label>IP address (auto, or e.g. 10.60.0.50)</label><input id="aIp" value="auto">
+  <label>Can reach (one per line: internet, node, node:tcp/443, vlan:60)</label><textarea id="aR" rows="3" style="width:100%;background:#0b121a;color:var(--fg);border:1px solid var(--line)"></textarea>
+  <label>Must NOT reach (one per line)</label><textarea id="aD" rows="3" style="width:100%;background:#0b121a;color:var(--fg);border:1px solid var(--line)"></textarea>
+  <div class="row" style="margin-top:10px"><button id="aPrev" class="on">Preview plan</button><button id="aApply" disabled>Apply to topology</button><button id="aClose">Close</button></div>
+  <div class="mut" style="margin-top:6px">Targets: ${CAT.targets.map(t=>esc(t.name)).join(', ')}</div>`;
+  $('aT').onchange=tplChange;$('aS').onchange=portHint;tplChange();portHint();
+  $('aPrev').onclick=preview;$('aClose').onclick=()=>$('add').style.display='none';$('aApply').onclick=applyPlan;
+  $('add').style.display='flex';
+}
+function tplChange(){
+  const t=CAT.templates.find(x=>x.id==$('aT').value),trunk=t.attach=='trunk';
+  $('aN').textContent=t.notes||'';$('aName').value=t.id+'1';
+  $('aV').style.display=trunk?'none':'';$('aVs').style.display=trunk?'':'none';
+  $('aVl').textContent=trunk?'Tagged VLANs (ctrl-click; first selected = management)':'Network (VLAN)';
+  const hint=CAT.vlans.find(v=>t.vlan_hints.some(h=>v.name.toLowerCase().includes(h)));if(hint&&!trunk)$('aV').value=hint.id;
+  $('aR').value=t.reach.filter(x=>x=='internet').join('\n');$('aD').value='';
+}
+function portHint(){const x=CAT.switches.find(y=>y.name==$('aS').value);$('aPl').innerHTML=x.free_ports.map(p=>`<option value="${esc(p)}">`).join('')}
+async function preview(){
+  const t=CAT.templates.find(x=>x.id==$('aT').value),sp={template:t.id,name:$('aName').value,switch:$('aS').value,port:$('aP').value,ip:$('aIp').value,reach:lines('aR'),deny:lines('aD')};
+  if(t.attach=='trunk')sp.vlans=[...$('aVs').selectedOptions].map(o=>+o.value);else sp.vlan=+$('aV').value;
+  const r=await post('/api/plan-add',{yaml:ed.value,spec:sp});PLAN=r;const A=$('ar');$('aApply').disabled=true;
+  if(!r.ok){A.innerHTML=`<div class="pill error">${esc(r.error)}</div>`;return}
+  let h=`<h3>${esc(r.name)} → ${esc(r.switch)}:${esc(r.port)}${r.new_port?' (new port)':''} · VLAN ${r.vlan} · ${esc(r.address)} · gw ${esc(r.gateway)}</h3>`;
+  h+=`<div><span class="pill ${r.ok&&!r.unresolved.length&&!r.regressions.length&&r.access.every(a=>a.satisfied)?'ok':'warning'}">${r.access.every(a=>a.satisfied)&&!r.unresolved.length?'everything requested works':'needs attention'}</span></div>`;
+  if(r.access.length){h+='<h3>Prediction</h3><table>'+r.access.map(a=>`<tr><td>${a.mode=='reach'?'can reach':'must not reach'} <b>${esc(a.target)}</b> ${a.node!=a.target?'('+esc(a.node)+')':''}</td><td><span class="pill ${a.satisfied?'ok':'error'}">${a.satisfied?'yes':'NO'}</span></td><td class="mut">${esc((a.path||[]).join(' → '))} ${esc(a.reason||'')}${(a.resilience||[]).length?'<div>if it fails: '+a.resilience.map(x=>`${esc(x.if_fails)} → ${x.still_works?'<span style="color:var(--ok)">still works</span>':'<span style="color:var(--err)">breaks</span>'}`).join(' · ')+'</div>':''}</td></tr>`).join('')+'</table>'}
+  const L=(t,a,c)=>a&&a.length?`<h3>${t}</h3><ul>`+a.map(x=>`<li class="${c||''}">${esc(typeof x=='string'?x:(x.text||x.message||JSON.stringify(x)))}</li>`).join('')+'</ul>':'';
+  h+=L('Cannot be done automatically',r.unresolved,'sec')+L('Regressions',r.regressions,'sec')+L('New problems',r.new_problems.map(d=>`${d.level} ${d.code}: ${d.message}`))+L('Warnings',r.warnings);
+  h+='<h3>Changes to the topology</h3><ul>'+r.changes.map(c=>`<li class="${c.security?'sec':''}"><b>${esc(c.node)}</b> ${esc(c.kind)}: ${esc(c.text)}</li>`).join('')+'</ul>';
+  h+='<h3>Setup guide</h3><ol>'+r.steps.map(s=>`<li><b>${esc(s.where)}: ${esc(s.title)}</b><ul>${s.detail.map(d=>`<li>${esc(d)}</li>`).join('')}</ul>`+s.commands.map(c=>`<div class="mut">${esc(c.label)}</div><pre>${esc(c.text)}</pre>`).join('')+'</li>').join('')+'</ol>';
+  A.innerHTML=h;$('aApply').disabled=false;
+}
+function applyPlan(){if(!PLAN||!PLAN.ok)return;ed.value=PLAN.new_yaml;fail.clear();$('add').style.display='none';analyze()}
+$('bAdd').onclick=openAdd;
 (async()=>{const r=await (await fetch('/api/initial')).json();ed.value=r.yaml;analyze()})();
 </script></body></html>
