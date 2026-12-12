@@ -1,0 +1,329 @@
+"""topology.yaml data model (schema version 1).
+
+This module is the single source of truth. `topolab schema` exports the JSON Schema from it, so editors can
+validate and auto-complete topology files. Structural validation (types, enums, unknown keys) happens here;
+semantic validation (does this design actually work?) lives in checks.py and reports Diagnostics instead of
+raising, so one run can list every problem.
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+from typing import Literal, Optional, Union
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+NAME_RE = r"^[A-Za-z0-9][A-Za-z0-9_.-]*$"
+ENDPOINT_RE = r"^[A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_./-]*$"
+
+Role = Literal["switch", "router", "firewall", "bng", "isp", "internet", "olt", "server", "host", "client", "cpe"]
+Kind = Literal["linux", "frr", "vyos", "routeros", "pfsense", "ovs", "opnsense", "generic"]
+VlanSet = Union[Literal["all"], list[int]]
+
+
+class Base(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+def _ip_iface(s: str) -> str:
+    try:
+        ipaddress.ip_interface(s)
+    except ValueError as e:
+        raise ValueError(f"not an IP address with prefix length (e.g. 10.0.0.1/24): {s!r}") from e
+    if "/" not in s:
+        raise ValueError(f"address needs a prefix length (e.g. {s}/24)")
+    return s
+
+
+def _ip_addr(s: str) -> str:
+    try:
+        ipaddress.ip_address(s)
+    except ValueError as e:
+        raise ValueError(f"not an IP address: {s!r}") from e
+    return s
+
+
+def _vid(v: int) -> int:
+    if not 1 <= v <= 4094:
+        raise ValueError(f"VLAN id out of range 1-4094: {v}")
+    return v
+
+
+class Vlan(Base):
+    id: int
+    name: str
+    subnet: Optional[str] = Field(None, description="IPv4/IPv6 prefix of this VLAN, e.g. 10.21.0.0/29")
+    gateway: Optional[str] = Field(None, description="Default gateway (usually a VIP)")
+    purpose: Optional[str] = None
+
+    _v_id = field_validator("id")(_vid)
+
+    @field_validator("subnet")
+    @classmethod
+    def _subnet(cls, s):
+        if s is not None:
+            try:
+                ipaddress.ip_network(s, strict=True)
+            except ValueError as e:
+                raise ValueError(f"bad subnet {s!r}: {e}") from e
+        return s
+
+    @field_validator("gateway")
+    @classmethod
+    def _gw(cls, s):
+        return _ip_addr(s) if s is not None else s
+
+
+class SubInterface(Base):
+    """A tagged L3 interface on a routed port or LAG (e.g. pfSense lagg0.21)."""
+    vlan: int
+    addresses: list[str] = Field(default_factory=list)
+    vips: list[str] = Field(default_factory=list, description="Shared HA addresses (CARP/VRRP), no prefix length")
+    description: Optional[str] = None
+
+    _v_vlan = field_validator("vlan")(_vid)
+    _v_addr = field_validator("addresses")(lambda v: [_ip_iface(x) for x in v])
+    _v_vips = field_validator("vips")(lambda v: [_ip_addr(x) for x in v])
+
+
+class Svi(Base):
+    """A switched virtual interface: an L3 address of a bridging node inside one VLAN."""
+    vlan: int
+    addresses: list[str] = Field(default_factory=list)
+    vips: list[str] = Field(default_factory=list)
+
+    _v_vlan = field_validator("vlan")(_vid)
+    _v_addr = field_validator("addresses")(lambda v: [_ip_iface(x) for x in v])
+    _v_vips = field_validator("vips")(lambda v: [_ip_addr(x) for x in v])
+
+
+class Interface(Base):
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./-]*$")
+    type: Literal["physical", "lag"] = "physical"
+    mode: Literal["access", "trunk", "routed"] = Field(
+        "routed", description="access/trunk = bridged L2 port; routed = L3 port (untagged addresses and/or subinterfaces)")
+    # L2
+    vlan: Optional[int] = Field(None, description="access VLAN (mode: access)")
+    native: Optional[int] = Field(None, description="untagged VLAN on a trunk; omit = untagged frames are dropped")
+    allowed: VlanSet = Field("all", description='VLANs carried tagged on a trunk: "all" or a list')
+    # L3
+    addresses: list[str] = Field(default_factory=list)
+    vips: list[str] = Field(default_factory=list)
+    subinterfaces: list[SubInterface] = Field(default_factory=list)
+    # LAG
+    lag: Optional[str] = Field(None, description="physical port: name of the LAG interface it belongs to")
+    lag_mode: Optional[Literal["lacp", "active-backup", "static"]] = Field(None, description="type: lag only")
+    # physical
+    speed: Optional[int] = Field(None, description="Mbit/s")
+    mtu: int = 1500
+    media: Optional[Literal["rj45", "sfp", "sfp+", "sfp28", "qsfp", "pon"]] = None
+    shutdown: bool = False
+    description: Optional[str] = None
+
+    _v_addr = field_validator("addresses")(lambda v: [_ip_iface(x) for x in v])
+    _v_vips = field_validator("vips")(lambda v: [_ip_addr(x) for x in v])
+
+    @field_validator("vlan", "native")
+    @classmethod
+    def _v_one(cls, v):
+        return _vid(v) if v is not None else v
+
+    @field_validator("allowed")
+    @classmethod
+    def _v_allowed(cls, v):
+        if isinstance(v, list):
+            for x in v:
+                _vid(x)
+        return v
+
+    @model_validator(mode="after")
+    def _consistent(self):
+        if self.mode == "access" and self.vlan is None:
+            raise ValueError(f"{self.name}: mode access needs 'vlan'")
+        if self.mode != "access" and self.vlan is not None:
+            raise ValueError(f"{self.name}: 'vlan' is only for mode access (use native/allowed for trunks)")
+        if self.type == "lag" and self.lag_mode is None:
+            raise ValueError(f"{self.name}: type lag needs 'lag_mode'")
+        if self.type == "physical" and self.lag_mode is not None:
+            raise ValueError(f"{self.name}: 'lag_mode' belongs on the LAG interface, not on member ports")
+        if self.type == "lag" and self.lag is not None:
+            raise ValueError(f"{self.name}: a LAG cannot be a member of another LAG")
+        if self.mode in ("access", "trunk") and (self.addresses or self.vips or self.subinterfaces):
+            raise ValueError(f"{self.name}: bridged ports carry no L3 config; use node 'svis'")
+        if self.vips and not self.addresses:
+            raise ValueError(f"{self.name}: vips need at least one address on the interface")
+        return self
+
+
+class StpConfig(Base):
+    enabled: bool = False
+    priority: int = Field(32768, description="lower wins root election; multiples of 4096")
+    mode: Literal["rstp", "mstp", "pvst"] = "rstp"
+
+
+class Route(Base):
+    prefix: str
+    via: str
+    metric: int = Field(0, description="lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)")
+    monitor: Optional[str] = Field(None, description="address beyond the next hop that must answer for this route to be used "
+                                   "(gateway monitoring: pfSense dpinger, RouterOS check-gateway)")
+
+    @field_validator("prefix")
+    @classmethod
+    def _p(cls, s):
+        ipaddress.ip_network(s, strict=False)
+        return s
+
+    _v_via = field_validator("via")(_ip_addr)
+    _v_mon = field_validator("monitor")(lambda v: _ip_addr(v) if v is not None else v)
+
+
+class Ospf(Base):
+    """OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF."""
+    enabled: bool = True
+    networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
+    default_originate: bool = False
+
+    @field_validator("networks")
+    @classmethod
+    def _n(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=True)
+        return v
+
+
+class AclRule(Base):
+    """Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful)."""
+    action: Literal["permit", "deny"]
+    src: str = "any"
+    dst: str = "any"
+    proto: Optional[Literal["tcp", "udp", "icmp"]] = None
+    port: Optional[int] = Field(None, description="destination port; a rule with a port never matches a plain ping")
+    comment: Optional[str] = None
+
+    @field_validator("src", "dst")
+    @classmethod
+    def _p(cls, v):
+        if v != "any":
+            ipaddress.ip_network(v, strict=False)
+        return v
+
+
+class Service(Base):
+    name: str
+    port: int
+    proto: Literal["tcp", "udp"] = "tcp"
+
+
+class Node(Base):
+    name: str = Field(pattern=NAME_RE)
+    role: Role
+    kind: Optional[Kind] = Field(None, description="runtime image family used by exporters; default depends on role")
+    model: Optional[str] = Field(None, description="hardware model, e.g. a catalog id")
+    image: Optional[str] = Field(None, description="container/VM image override")
+    forwards: Optional[bool] = Field(None, description="routes between its L3 interfaces; default by role")
+    gateway: Optional[str] = Field(None, description="default gateway of non-routing nodes")
+    ha_group: Optional[str] = None
+    stp: StpConfig = Field(default_factory=StpConfig)
+    interfaces: list[Interface] = Field(default_factory=list)
+    svis: list[Svi] = Field(default_factory=list)
+    routes: list[Route] = Field(default_factory=list)
+    ospf: Optional[Ospf] = None
+    nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address")
+    acl: list[AclRule] = Field(default_factory=list)
+    acl_default: Literal["permit", "deny"] = "permit"
+    services: list[Service] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    description: Optional[str] = None
+
+    @field_validator("gateway")
+    @classmethod
+    def _gw(cls, s):
+        return _ip_addr(s) if s is not None else s
+
+
+class Link(Base):
+    id: Optional[str] = Field(None, description="cable id, e.g. C13; auto-numbered if omitted")
+    a: str = Field(pattern=ENDPOINT_RE, description="node:interface")
+    b: str = Field(pattern=ENDPOINT_RE, description="node:interface")
+    role: Optional[str] = Field(None, description="isp, ha, isl, trunk, uplink, pon, mgmt, home ... (free text, used for colouring)")
+    vlan: Optional[int] = Field(None, description="name for an untagged L3 point-to-point link (no switch in between)")
+    description: Optional[str] = None
+
+    @field_validator("vlan")
+    @classmethod
+    def _v(cls, v):
+        return _vid(v) if v is not None else v
+
+
+class HaGroup(Base):
+    name: str
+    protocol: Literal["carp", "vrrp", "mlag", "stack", "none"] = "carp"
+    members: list[str] = Field(min_length=1, description="order = priority: the first living member owns the VIPs")
+    track_links: bool = Field(False, description="a member with any dead cable (link down or peer powered off) is demoted below healthy members. "
+                              "Off = plain CARP: a member that lost its uplink keeps the VIP and black-holes traffic")
+
+
+class Intent(Base):
+    """A connectivity requirement that must hold in the baseline and (ideally) under single failures."""
+    name: str
+    from_: str = Field(alias="from")
+    to: str
+    expect: Literal["reachable", "unreachable"] = "reachable"
+    proto: Optional[Literal["tcp", "udp", "icmp"]] = None
+    port: Optional[int] = Field(None, description="destination port; omit for a plain ping")
+
+
+class ScenarioExpect(Base):
+    intent: Optional[str] = None
+    from_: Optional[str] = Field(None, alias="from")
+    to: Optional[str] = None
+    reachable: bool = True
+
+    @model_validator(mode="after")
+    def _one(self):
+        if self.intent is None and not (self.from_ and self.to):
+            raise ValueError("expect needs 'intent' or both 'from' and 'to'")
+        return self
+
+
+class Scenario(Base):
+    name: str
+    description: Optional[str] = None
+    fail: list[str] = Field(default_factory=list, description='"node:<name>" or "link:<id>"')
+    expect: list[ScenarioExpect] = Field(default_factory=list)
+
+    @field_validator("fail")
+    @classmethod
+    def _fail(cls, v):
+        for x in v:
+            if not re.match(r"^(node|link):\S+$", x):
+                raise ValueError(f"fail entries look like 'node:pf-main' or 'link:C01', got {x!r}")
+        return v
+
+
+class Meta(Base):
+    name: str = "topology"
+    description: Optional[str] = None
+
+
+class Topology(Base):
+    schema_version: Literal[1] = 1
+    meta: Meta = Field(default_factory=Meta)
+    vlans: list[Vlan] = Field(default_factory=list)
+    nodes: list[Node]
+    links: list[Link] = Field(default_factory=list)
+    ha_groups: list[HaGroup] = Field(default_factory=list)
+    intents: list[Intent] = Field(default_factory=list)
+    scenarios: list[Scenario] = Field(default_factory=list)
+
+
+FORWARDING_ROLES = {"router", "firewall", "bng", "isp", "internet"}
+ENDPOINT_ROLES = {"server", "host", "client", "cpe"}
+
+
+def json_schema() -> dict:
+    s = Topology.model_json_schema(by_alias=True)
+    s["$schema"] = "https://json-schema.org/draft/2020-12/schema"
+    s["title"] = "topolab topology.yaml (schema_version 1)"
+    return s

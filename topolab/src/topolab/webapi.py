@@ -1,0 +1,91 @@
+"""JSON-in/JSON-out analysis used by the web UI (and usable on its own): one call, everything the UI needs."""
+from __future__ import annotations
+
+import re
+
+import yaml
+
+from .checks import validate
+from .export import dump_containerlab, to_mermaid
+from .loader import TopologyError, from_dict
+from .net import Net
+from .reach import blast, resolve_intents, run_scenarios
+from .stp import run_stp
+
+MAX_BLAST_ELEMENTS = 400
+
+
+def _parse(text: str):
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as e:
+        raise TopologyError(f"YAML: {e}") from e
+    return from_dict(data, source="topology")
+
+
+def analyze(text: str, fail=()) -> dict:
+    try:
+        net = Net(_parse(text))
+    except TopologyError as e:
+        return {"ok": False, "error": str(e)}
+    fn = [f.split(":", 1)[1] for f in fail if f.startswith("node:") and f.split(":", 1)[1] in net.nodes]
+    fl = [f.split(":", 1)[1] for f in fail if f.startswith("link:") and f.split(":", 1)[1] in net.by_id]
+    diags = validate(net.t)
+    st = net.state(fn, fl)
+    names = set(net.nodes)
+    sev = {}
+    for d in diags:
+        if d.level == "info":
+            continue
+        for tok in set(re.split(r"[^A-Za-z0-9_.-]+", d.where + " " + d.message)):
+            if tok in names:
+                sev[tok] = "error" if d.level == "error" or sev.get(tok) == "error" else "warning"
+    stp = run_stp(net)
+    blocked = {tuple(ids) for ids, _, _ in stp.blocked}
+    links = []
+    for li in net.links:
+        if not li.resolved:
+            continue
+        c = net.carry(li)
+        links.append({"id": li.id, "a": li.a_node, "a_if": li.a_if, "b": li.b_node, "b_if": li.b_if, "role": li.link.role or "",
+                      "alive": net.link_alive(li, frozenset(fn), frozenset(fl)), "vlans": [str(v) for v in c.vids],
+                      "stp_blocked": any(li.id in b for b in blocked)})
+    intents = []
+    for it in resolve_intents(net):
+        if it.from_ not in names or it.to not in names:
+            continue
+        v = st.probe(it.from_, it.to, it.proto, it.port)
+        intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "reachable": v.ok,
+                        "ok": v.ok == (it.expect == "reachable"), "path": v.path, "reason": v.reason})
+    out = {
+        "ok": True, "name": net.t.meta.name,
+        "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,
+                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled}
+                  for n in net.t.nodes],
+        "links": links,
+        "diagnostics": [d.as_dict() for d in diags],
+        "intents": intents,
+        "stp": {"roots": list(stp.roots.values()), "blocked": [{"links": ids, "node": node, "port": port} for ids, node, port in stp.blocked]},
+        "scenarios": [{"name": r.name, "passed": r.passed, "checks": [{"text": t, "ok": ok} for t, ok in r.checks]} for r in run_scenarios(net)],
+        "failed": {"nodes": fn, "links": fl},
+    }
+    if len(net.nodes) + len(net.links) <= MAX_BLAST_ELEMENTS:
+        rep = blast(net)
+        out["blast"] = {"impacts": [{"failed": i.failed, "lost": i.lost} for i in rep.impacts if i.lost],
+                        "spofs": [i.failed[0] for i in rep.spofs]}
+    else:
+        out["blast"] = {"skipped": f"more than {MAX_BLAST_ELEMENTS} elements; run `topolab blast` on the command line"}
+    return out
+
+
+def export(text: str, fmt: str) -> dict:
+    try:
+        net = Net(_parse(text))
+    except TopologyError as e:
+        return {"ok": False, "error": str(e)}
+    if fmt == "containerlab":
+        body, notes = dump_containerlab(net)
+        return {"ok": True, "text": body, "notes": notes}
+    if fmt == "mermaid":
+        return {"ok": True, "text": to_mermaid(net), "notes": []}
+    return {"ok": False, "error": f"unknown format {fmt!r}"}

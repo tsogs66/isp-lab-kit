@@ -1,0 +1,26 @@
+name: topolab
+on:
+  push:
+    paths: ["topolab/**", ".github/workflows/topolab.yml"]
+  pull_request:
+    paths: ["topolab/**", ".github/workflows/topolab.yml"]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    defaults:
+      run:
+        working-directory: topolab
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e .[dev]
+      - run: pytest -q
+      - name: example is clean and schema is current
+        run: |
+          topolab validate examples/isp-lab.topology.yaml --strict
+          topolab schema | diff - schema/topology.schema.json

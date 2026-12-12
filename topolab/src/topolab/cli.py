@@ -1,0 +1,308 @@
+"""topolab command line."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import yaml
+
+from . import __version__
+from .checks import validate
+from .export import dump_containerlab, to_mermaid
+from .importers import vlans_from_ipplan
+from .loader import TopologyError, load
+from .model import json_schema
+from .net import Net
+from .reach import blast, run_scenarios
+from . import runtime, proxmox
+from .stp import run_stp
+
+
+def _load(args):
+    try:
+        return Net(load(args.file))
+    except TopologyError as e:
+        print(f"error: {e}", file=sys.stderr)
+        raise SystemExit(2)
+
+
+def cmd_validate(a) -> int:
+    net = _load(a)
+    diags = validate(net.t)
+    if a.json:
+        print(json.dumps([d.as_dict() for d in diags], indent=2))
+    else:
+        for d in diags:
+            if d.level == "info" and not a.verbose:
+                continue
+            print(d)
+        e = sum(d.level == "error" for d in diags)
+        w = sum(d.level == "warning" for d in diags)
+        print(f"{len(net.nodes)} nodes, {len(net.links)} links: {e} error(s), {w} warning(s)"
+              + ("" if a.verbose else f", {sum(d.level == 'info' for d in diags)} info (use -v)"))
+    bad = {"error"} | ({"warning"} if a.strict else set())
+    return 1 if any(d.level in bad for d in diags) else 0
+
+
+def cmd_blast(a) -> int:
+    net = _load(a)
+    rep = blast(net, depth=a.depth)
+    if a.json:
+        print(json.dumps({"baseline_ok": rep.baseline_ok,
+                          "impacts": [{"failed": i.failed, "lost": i.lost} for i in rep.impacts if i.lost]}, indent=2))
+        return 1 if rep.spofs else 0
+    print(f"{len(rep.intents)} intents, {len(rep.baseline_ok)} hold in the baseline")
+    broken = [i for i in rep.impacts if i.lost]
+    if not broken:
+        print(f"no failure of depth <= {a.depth} breaks an intent: fully redundant")
+        return 0
+    for i in broken[: a.top]:
+        print(f"  {' + '.join(i.failed):45} breaks {i.size}: {', '.join(i.lost[:4])}{' ...' if i.size > 4 else ''}")
+    s = rep.spofs
+    print(f"\nsingle points of failure: {len(s)}" + (": " + ", ".join(x.failed[0] for x in s[:8]) if s else ""))
+    return 1 if s else 0
+
+
+def cmd_stp(a) -> int:
+    net = _load(a)
+    r = run_stp(net)
+    if not r.roots:
+        print("no STP-enabled bridges")
+        return 0
+    for root in r.roots.values():
+        print(f"root bridge: {root}")
+    for ids, node, port in r.blocked:
+        print(f"  blocked: {node}:{port} (link {','.join(ids)})")
+    for v, m in r.partitioned:
+        print(f"  WARNING vlan {v}: {m}")
+    return 0
+
+
+def cmd_scenario(a) -> int:
+    net = _load(a)
+    res = run_scenarios(net, a.name)
+    if not res:
+        print("no scenarios defined" if not a.name else f"no scenario named {a.name!r}")
+        return 2
+    for r in res:
+        print(f"{'PASS' if r.passed else 'FAIL'}  {r.name}")
+        for desc, ok in r.checks:
+            print(f"        {'ok  ' if ok else 'FAIL'} {desc}")
+    return 0 if all(r.passed for r in res) else 1
+
+
+def cmd_run(a) -> int:
+    net = _load(a)
+    runner = runtime.DryRunner() if a.dry_run else runtime.Runner()
+    clab_file = a.clab_file or "topolab.clab.yml"
+    if a.deploy:
+        text, notes = dump_containerlab(net)
+        open(clab_file, "w", encoding="utf-8").write(text)
+        for n in notes:
+            print(f"# note: {n}", file=sys.stderr)
+        print(f"deploying {clab_file} ...")
+        if not runtime.deploy(runner, clab_file):
+            print("containerlab deploy failed", file=sys.stderr)
+            return 2
+    res = runtime.run_scenarios(net, runner, a.name, settle=a.settle)
+    if not res:
+        print("no scenarios to run")
+        return 2
+    print()
+    if a.dry_run:
+        print("DRY RUN: no command was executed, so the 'lab' column below is not real.\n")
+    for r in res:
+        tag = "MATCH   " if not r.diff else "MISMATCH"
+        print(f"{tag} {r.scenario:20} {r.description:28} expected={'up' if r.expected else 'down':4} "
+              f"model={'up' if r.predicted else 'down':4} lab={'n/a' if r.observed is None else ('up' if r.observed else 'down')}")
+    bad = [r for r in res if r.diff]
+    print(f"\n{len(res) - len(bad)}/{len(res)} checks: model and lab agree"
+          + ("" if not bad else "; mismatches = design bug, model limit or lab limit (see runtime.py docstring)"))
+    if a.destroy and a.deploy:
+        runtime.destroy(runner, clab_file)
+    return 0 if not any(not r.lab_ok for r in res) and not bad else 1
+
+
+def _pve(a):
+    pve = proxmox.PveSettings.load(a.pve) if a.pve else proxmox.PveSettings()
+    if a.ssh:
+        pve.ssh = a.ssh
+    if a.dry_run:
+        runner = runtime.DryRunner()
+    else:
+        runner = proxmox.SshRunner(pve.ssh) if pve.ssh else runtime.Runner()
+    return pve, runner
+
+
+def cmd_proxmox(a) -> int:
+    pve, runner = _pve(a)
+    try:
+        if a.action == "prepare":
+            for s in proxmox.prepare_steps(pve):
+                print(f"[prepare] {s.desc}")
+                rc, out = runner.run(s.cmd)
+                if rc != 0 and s.critical:
+                    print(f"failed: {out[-400:]}", file=sys.stderr)
+                    return 2
+            print(f"base template CT {pve.template_vmid} ready")
+            return 0
+        if not a.file:
+            print('error: this action needs a topology file', file=sys.stderr)
+            return 2
+        net = _load(a)
+        plan = proxmox.build_plan(net, pve)
+        if a.action == "plan":
+            print(proxmox.format_plan(plan))
+            return 1 if plan.problems else 0
+        if a.action == "up":
+            for n in plan.notes:
+                print(f"note: {n}")
+            warns = proxmox.up(runner, plan, pve, dry_run=a.dry_run)
+            for w in warns:
+                print(f"warning: {w}", file=sys.stderr)
+            print(f"lab '{plan.lab}' is up: {len(plan.guests)} guests (VMID {pve.vmid_base}..{pve.vmid_base + len(plan.guests) - 1})")
+            return 0
+        if a.action == "down":
+            done = proxmox.down(runner, plan, pve)
+            print(f"removed {len(done)} guests, {len(plan.bridges)} bridges")
+            return 0
+        if a.action == "run":
+            res = runtime.run_scenarios(net, runner, a.name, settle=a.settle, lab=proxmox.ProxmoxLab(net, plan))
+            return _print_outcomes(res, a.dry_run)
+    except proxmox.DeployError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _print_outcomes(res, dry) -> int:
+    if not res:
+        print("no scenarios to run")
+        return 2
+    print()
+    if dry:
+        print("DRY RUN: no command was executed, so the 'lab' column below is not real.\n")
+    for r in res:
+        tag = "MATCH   " if not r.diff else "MISMATCH"
+        lab = "n/a" if r.observed is None else ("up" if r.observed else "down")
+        print(f"{tag} {r.scenario:20} {r.description:28} expected={'up' if r.expected else 'down':4} "
+              f"model={'up' if r.predicted else 'down':4} lab={lab}")
+    bad = [r for r in res if r.diff]
+    print(f"\n{len(res) - len(bad)}/{len(res)} checks: model and lab agree"
+          + ("" if not bad else "; mismatches = design bug, model limit or lab limit"))
+    return 0 if not bad and all(r.lab_ok for r in res) else 1
+
+
+def cmd_serve(a) -> int:
+    from .server import serve
+    pre = open(a.file, encoding="utf-8").read() if a.file else None
+    if a.host not in ("127.0.0.1", "localhost", "::1"):
+        print("warning: the UI has no login; binding to a non-local address exposes it to your network", file=sys.stderr)
+    serve(a.host, a.port, pre)
+    return 0
+
+
+def cmd_export(a) -> int:
+    net = _load(a)
+    if a.format == "containerlab":
+        text, notes = dump_containerlab(net)
+        for n in notes:
+            print(f"# note: {n}", file=sys.stderr)
+    else:
+        text = to_mermaid(net)
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text + ("" if text.endswith("\n") else "\n"))
+    else:
+        print(text)
+    return 0
+
+
+def cmd_schema(a) -> int:
+    text = json.dumps(json_schema(), indent=2) + "\n"
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text)
+    else:
+        print(text, end="")
+    return 0
+
+
+def cmd_import_ipplan(a) -> int:
+    print(yaml.safe_dump({"vlans": vlans_from_ipplan(a.path)}, sort_keys=False))
+    return 0
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(prog="topolab", description=__doc__)
+    p.add_argument("--version", action="version", version=__version__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    s = sub.add_parser("validate", help="check the design (L2/L3/HA/STP/intents)")
+    s.add_argument("file")
+    s.add_argument("-v", "--verbose", action="store_true", help="also show info findings")
+    s.add_argument("--strict", action="store_true", help="warnings fail too")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_validate)
+
+    s = sub.add_parser("blast", help="what breaks when X fails (exit 1 if a single point of failure exists)")
+    s.add_argument("file")
+    s.add_argument("--depth", type=int, default=1, help="1 = single failures, 2 = also pairs")
+    s.add_argument("--top", type=int, default=15)
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_blast)
+
+    s = sub.add_parser("stp", help="root bridge and blocked ports")
+    s.add_argument("file")
+    s.set_defaults(fn=cmd_stp)
+
+    s = sub.add_parser("scenario", help="run scenarios against the model")
+    s.add_argument("file")
+    s.add_argument("name", nargs="?")
+    s.set_defaults(fn=cmd_scenario)
+
+    s = sub.add_parser("run", help="run scenarios against a live containerlab lab and diff against the model")
+    s.add_argument("file")
+    s.add_argument("name", nargs="?")
+    s.add_argument("--deploy", action="store_true", help="export + containerlab deploy first")
+    s.add_argument("--destroy", action="store_true", help="destroy the lab afterwards (with --deploy)")
+    s.add_argument("--clab-file")
+    s.add_argument("--settle", type=float, default=5.0, help="seconds to wait after each failure/restore")
+    s.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
+    s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("proxmox", help="deploy/run the topology on Proxmox VE (LXC + one bridge per cable)")
+    s.add_argument("action", choices=["plan", "prepare", "up", "down", "run"])
+    s.add_argument("file", nargs="?")
+    s.add_argument("name", nargs="?", help="scenario name (run)")
+    s.add_argument("--pve", help="proxmox settings YAML (see docs/PROXMOX.md)")
+    s.add_argument("--ssh", help="run on the Proxmox host over ssh, e.g. root@192.168.100.2")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--settle", type=float, default=5.0)
+    s.set_defaults(fn=cmd_proxmox)
+
+    s = sub.add_parser("serve", help="local web UI: editor, diagram, problems, blast radius, click-to-fail")
+    s.add_argument("file", nargs="?", help="topology file to open (default: built-in example)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8080)
+    s.set_defaults(fn=cmd_serve)
+
+    s = sub.add_parser("export", help="containerlab | mermaid")
+    s.add_argument("file")
+    s.add_argument("format", choices=["containerlab", "mermaid"])
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_schema)
+
+    s = sub.add_parser("import-ipplan", help="reference/ipplan.json -> vlans: block")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_import_ipplan)
+
+    a = p.parse_args(argv)
+    return a.fn(a)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
