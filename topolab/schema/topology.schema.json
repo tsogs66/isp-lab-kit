@@ -1,5 +1,76 @@
 {
   "$defs": {
+    "AclRule": {
+      "additionalProperties": false,
+      "description": "Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful).",
+      "properties": {
+        "action": {
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "src": {
+          "default": "any",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "default": "any",
+          "title": "Dst",
+          "type": "string"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "destination port; a rule with a port never matches a plain ping",
+          "title": "Port"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "title": "AclRule",
+      "type": "object"
+    },
     "HaGroup": {
       "additionalProperties": false,
       "properties": {
@@ -20,12 +91,19 @@
           "type": "string"
         },
         "members": {
+          "description": "order = priority: the first living member owns the VIPs",
           "items": {
             "type": "string"
           },
           "minItems": 1,
           "title": "Members",
           "type": "array"
+        },
+        "track_links": {
+          "default": false,
+          "description": "a member with any dead cable (link down or peer powered off) is demoted below healthy members. Off = plain CARP: a member that lost its uplink keeps the VIP and black-holes traffic",
+          "title": "Track Links",
+          "type": "boolean"
         }
       },
       "required": [
@@ -59,6 +137,36 @@
           ],
           "title": "Expect",
           "type": "string"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "destination port; omit for a plain ping",
+          "title": "Port"
         }
       },
       "required": [
@@ -488,6 +596,41 @@
           "title": "Routes",
           "type": "array"
         },
+        "ospf": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ospf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "nat": {
+          "description": "interface names whose egress traffic is masqueraded to the interface address",
+          "items": {
+            "type": "string"
+          },
+          "title": "Nat",
+          "type": "array"
+        },
+        "acl": {
+          "items": {
+            "$ref": "#/$defs/AclRule"
+          },
+          "title": "Acl",
+          "type": "array"
+        },
+        "acl_default": {
+          "default": "permit",
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Acl Default",
+          "type": "string"
+        },
         "services": {
           "items": {
             "$ref": "#/$defs/Service"
@@ -522,6 +665,32 @@
       "title": "Node",
       "type": "object"
     },
+    "Ospf": {
+      "additionalProperties": false,
+      "description": "OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "networks": {
+          "description": "prefixes to advertise; empty = all connected",
+          "items": {
+            "type": "string"
+          },
+          "title": "Networks",
+          "type": "array"
+        },
+        "default_originate": {
+          "default": false,
+          "title": "Default Originate",
+          "type": "boolean"
+        }
+      },
+      "title": "Ospf",
+      "type": "object"
+    },
     "Route": {
       "additionalProperties": false,
       "properties": {
@@ -532,6 +701,25 @@
         "via": {
           "title": "Via",
           "type": "string"
+        },
+        "metric": {
+          "default": 0,
+          "description": "lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)",
+          "title": "Metric",
+          "type": "integer"
+        },
+        "monitor": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "address beyond the next hop that must answer for this route to be used (gateway monitoring: pfSense dpinger, RouterOS check-gateway)",
+          "title": "Monitor"
         }
       },
       "required": [

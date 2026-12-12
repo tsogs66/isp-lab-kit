@@ -41,7 +41,7 @@ class BlastReport:
 
 def _eval(net: Net, intents, nodes, links):
     st = net.state(nodes, links)
-    return {i.name: st.reachable(i.from_, i.to) == (i.expect == "reachable") for i in intents}
+    return {i.name: st.reachable(i.from_, i.to, i.proto, i.port) == (i.expect == "reachable") for i in intents}
 
 
 def blast(net: Net, depth: int = 1) -> BlastReport:

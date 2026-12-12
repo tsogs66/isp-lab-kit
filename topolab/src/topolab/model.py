@@ -164,6 +164,9 @@ class StpConfig(Base):
 class Route(Base):
     prefix: str
     via: str
+    metric: int = Field(0, description="lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)")
+    monitor: Optional[str] = Field(None, description="address beyond the next hop that must answer for this route to be used "
+                                   "(gateway monitoring: pfSense dpinger, RouterOS check-gateway)")
 
     @field_validator("prefix")
     @classmethod
@@ -172,6 +175,38 @@ class Route(Base):
         return s
 
     _v_via = field_validator("via")(_ip_addr)
+    _v_mon = field_validator("monitor")(lambda v: _ip_addr(v) if v is not None else v)
+
+
+class Ospf(Base):
+    """OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF."""
+    enabled: bool = True
+    networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
+    default_originate: bool = False
+
+    @field_validator("networks")
+    @classmethod
+    def _n(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=True)
+        return v
+
+
+class AclRule(Base):
+    """Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful)."""
+    action: Literal["permit", "deny"]
+    src: str = "any"
+    dst: str = "any"
+    proto: Optional[Literal["tcp", "udp", "icmp"]] = None
+    port: Optional[int] = Field(None, description="destination port; a rule with a port never matches a plain ping")
+    comment: Optional[str] = None
+
+    @field_validator("src", "dst")
+    @classmethod
+    def _p(cls, v):
+        if v != "any":
+            ipaddress.ip_network(v, strict=False)
+        return v
 
 
 class Service(Base):
@@ -193,6 +228,10 @@ class Node(Base):
     interfaces: list[Interface] = Field(default_factory=list)
     svis: list[Svi] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
+    ospf: Optional[Ospf] = None
+    nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address")
+    acl: list[AclRule] = Field(default_factory=list)
+    acl_default: Literal["permit", "deny"] = "permit"
     services: list[Service] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     description: Optional[str] = None
@@ -220,7 +259,9 @@ class Link(Base):
 class HaGroup(Base):
     name: str
     protocol: Literal["carp", "vrrp", "mlag", "stack", "none"] = "carp"
-    members: list[str] = Field(min_length=1)
+    members: list[str] = Field(min_length=1, description="order = priority: the first living member owns the VIPs")
+    track_links: bool = Field(False, description="a member with any dead cable (link down or peer powered off) is demoted below healthy members. "
+                              "Off = plain CARP: a member that lost its uplink keeps the VIP and black-holes traffic")
 
 
 class Intent(Base):
@@ -229,6 +270,8 @@ class Intent(Base):
     from_: str = Field(alias="from")
     to: str
     expect: Literal["reachable", "unreachable"] = "reachable"
+    proto: Optional[Literal["tcp", "udp", "icmp"]] = None
+    port: Optional[int] = Field(None, description="destination port; omit for a plain ping")
 
 
 class ScenarioExpect(Base):

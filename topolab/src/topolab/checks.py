@@ -10,13 +10,14 @@ from collections import defaultdict
 from .diag import Diagnostic as D
 from .net import Net, split_end
 from .stp import find_loops, run_stp
+from .routing import Router
 from .model import Topology
 
 
 def validate(topo: Topology) -> list[D]:
     net = Net(topo)
     out: list[D] = []
-    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_intents):
+    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents):
         out.extend(fn(net))
     order = {"error": 0, "warning": 1, "info": 2}
     out = list(dict.fromkeys(out))   # a LAG with 2 members would report the same finding twice
@@ -264,6 +265,28 @@ def check_stp(net: Net) -> list[D]:
     return out
 
 
+def check_routes(net: Net) -> list[D]:
+    out = []
+    st = net.state()
+    rt = Router(st)
+    for n in net.nodes.values():
+        for r in n.routes:
+            if rt.resolve(n.name, r.via)[1] is None:
+                out.append(D("error", "ROUTE-NEXTHOP", f"{n.name}: static route {r.prefix} via {r.via}: nobody on an attached segment owns {r.via}", n.name))
+            elif rt.resolve(n.name, r.via)[1] == n.name:
+                out.append(D("error", "ROUTE-SELF", f"{n.name}: route {r.prefix} points at one of its own addresses", n.name))
+        for x in n.nat:
+            names = {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
+            if x not in names:
+                out.append(D("error", "NAT-IFACE", f"{n.name}: nat interface {x!r} does not exist", n.name))
+        if n.ospf and n.ospf.enabled and not any(rt.rib.get(n.name, [])):
+            out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
+        if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
+            if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
+                out.append(D("info", "ROUTE-NO-DEFAULT", f"{n.name} has no default route (only its connected/static/OSPF prefixes are reachable)", n.name))
+    return out
+
+
 def check_intents(net: Net) -> list[D]:
     from .reach import resolve_intents
     out = []
@@ -274,7 +297,13 @@ def check_intents(net: Net) -> list[D]:
                 out.append(D("error", "INT-NODE", f"intent {it.name}: unknown node {ep!r}", it.name))
                 break
         else:
-            ok = st.reachable(it.from_, it.to)
-            if ok != (it.expect == "reachable"):
-                out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) expected {it.expect} but is not", it.name))
+            v = st.probe(it.from_, it.to, it.proto, it.port)
+            if v.ok != (it.expect == "reachable"):
+                if it.expect == "reachable" and st.connected(it.from_, it.to):
+                    out.append(D("error", "INT-NO-ROUTE",
+                                 f"intent '{it.name}' ({it.from_} -> {it.to}): physically connected but not routable: {v.reason}", it.name))
+                elif it.expect == "reachable":
+                    out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) is not connected: {v.reason}", it.name))
+                else:
+                    out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) should be blocked but is reachable via {' > '.join(v.path)}", it.name))
     return out

@@ -62,6 +62,8 @@ class Owned:
     vip: bool
     where: str       # interface / svi label
     vid: Vid
+    net: Optional[str] = None     # connected network (None for VIPs)
+    iface: str = ""               # logical interface name (for NAT matching)
 
 
 class UnionFind:
@@ -229,7 +231,7 @@ class State:
         self.attach: dict[str, set] = {n: set() for n in net.nodes}
         self.owned: dict = {}
         self.carried: dict[str, Carry] = {}
-        l3_items: list = []   # (item, Owned-or-None, node)
+        l3_items: list = []   # (item, node, label, vid, addresses, vips, iface name)
         for li in net.links:
             if not net.link_alive(li, failed_nodes, failed_links):
                 continue
@@ -250,7 +252,7 @@ class State:
                             sub = next((s for s in e.subinterfaces if s.vlan == vid), None)
                             adds, vips = (sub.addresses, sub.vips) if sub else ([], [])
                         label = f"{node}:{e.name}" + ("" if is_untag else f".{vid}")
-                        l3_items.append((item, node, label, vid, adds, vips))
+                        l3_items.append((item, node, label, vid, adds, vips, e.name))
             for v in c.vids:
                 uf.union((li.a_node, li.a_if, v), (li.b_node, li.b_if, v))
         for n in net.nodes.values():
@@ -259,16 +261,17 @@ class State:
             for s in n.svis:
                 item = (n.name, "svi", s.vlan)
                 uf.union(item, (n.name, "*bd*", s.vlan))
-                l3_items.append((item, n.name, f"{n.name}:svi{s.vlan}", s.vlan, s.addresses, s.vips))
-        for item, node, label, vid, adds, vips in l3_items:
+                l3_items.append((item, n.name, f"{n.name}:svi{s.vlan}", s.vlan, s.addresses, s.vips, f"svi{s.vlan}"))
+        for item, node, label, vid, adds, vips, ifn in l3_items:
             if node in failed_nodes:
                 continue
             seg = uf.find(item)
             self.attach[node].add(seg)
             for a in adds:
-                self.owned.setdefault(seg, []).append(Owned(node, str(ipaddress.ip_interface(a).ip), False, label, vid))
+                ii = ipaddress.ip_interface(a)
+                self.owned.setdefault(seg, []).append(Owned(node, str(ii.ip), False, label, vid, str(ii.network), ifn))
             for v in vips:
-                self.owned.setdefault(seg, []).append(Owned(node, v, True, label, vid))
+                self.owned.setdefault(seg, []).append(Owned(node, v, True, label, vid, None, ifn))
         self.uf = uf
         self.members: dict = {}
         for node, segs in self.attach.items():
@@ -276,7 +279,17 @@ class State:
                 self.members.setdefault(s, set()).add(node)
 
     # ---- reachability
-    def reachable(self, src: str, dst: str) -> bool:
+    def reachable(self, src: str, dst: str, proto=None, port=None) -> bool:
+        return self.probe(src, dst, proto, port).ok
+
+    def probe(self, src: str, dst: str, proto=None, port=None):
+        from .routing import Router
+        if not hasattr(self, "_router"):
+            self._router = Router(self)
+        return self._router.probe(src, dst, proto, port)
+
+    def connected(self, src: str, dst: str) -> bool:
+        """Physical/logical L2+L3 connectivity ignoring routing tables (every forwarder assumed fully routed)."""
         net = self.net
         if src in self.failed_nodes or dst in self.failed_nodes:
             return False

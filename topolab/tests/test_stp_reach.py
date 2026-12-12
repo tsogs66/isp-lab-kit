@@ -48,11 +48,12 @@ def test_stp_partitions_a_vlan_only_carried_on_the_blocked_link():
     assert any(d.code == "STP-VLAN-PARTITION" for d in validate(net.t))
 
 
-def _dual_homed(second_link: bool):
+def _dual_homed(second_link: bool, track: bool = True):
     h = {"name": "h", "role": "server", "gateway": "10.0.0.1", "interfaces": [{"name": "e", "addresses": ["10.0.0.5/24"]}]}
     s1 = sw("s1", [{"name": "p1", "mode": "access", "vlan": 10}, trunk("up", [10])], stp=False)
     s2 = sw("s2", [trunk("down", [10]), trunk("x", [10])], stp=False)
-    r = lambda n, ip: {"name": n, "role": "router", "interfaces": [{"name": "lan", "addresses": [ip], "vips": ["10.0.0.1"]}, {"name": "wan", "addresses": ["1.1.1.%d/30" % (2 if n == "r1" else 6)]}], "ha_group": "g"}
+    r = lambda n, ip: {"name": n, "role": "router", "nat": ["wan"],
+                       "routes": [{"prefix": "0.0.0.0/0", "via": "1.1.1.1" if n == "r1" else "1.1.1.5"}], "interfaces": [{"name": "lan", "addresses": [ip], "vips": ["10.0.0.1"]}, {"name": "wan", "addresses": ["1.1.1.%d/30" % (2 if n == "r1" else 6)]}], "ha_group": "g"}
     inet = {"name": "inet", "role": "internet", "interfaces": [{"name": "a", "addresses": ["1.1.1.1/30"]}, {"name": "b", "addresses": ["1.1.1.5/30"]}]}
     nodes = [h, s1, r("r1", "10.0.0.2/24"), r("r2", "10.0.0.3/24"), inet]
     s1["interfaces"] = [{"name": "p1", "mode": "access", "vlan": 10}, {"name": "p2", "mode": "access", "vlan": 10}, {"name": "p3", "mode": "access", "vlan": 10}]
@@ -62,7 +63,7 @@ def _dual_homed(second_link: bool):
         links += [{"id": "R2", "a": "r2:lan", "b": "s1:p3"}, {"id": "I2", "a": "r2:wan", "b": "inet:b"}]
     else:
         nodes = [n for n in nodes if n["name"] != "r2"]
-    return build(nodes, links, ha_groups=[{"name": "g", "members": ["r1", "r2"] if second_link else ["r1"]}])
+    return build(nodes, links, ha_groups=[{"name": "g", "track_links": track, "members": ["r1", "r2"] if second_link else ["r1"]}])
 
 
 def test_blast_finds_single_router_as_spof_and_pair_as_redundant():
@@ -90,3 +91,9 @@ def test_scenarios_in_example():
     net = Net(load(Path(__file__).parent.parent / "examples" / "isp-lab.topology.yaml"))
     res = run_scenarios(net)
     assert res and all(r.passed for r in res), [(r.name, r.checks) for r in res if not r.passed]
+
+
+def test_plain_carp_blackholes_when_the_master_loses_its_uplink_but_tracking_fixes_it():
+    st = lambda net: net.state(failed_links=["I1"]).reachable("h", "inet")
+    assert not st(_dual_homed(True, track=False))       # r1 keeps the VIP with no way out
+    assert st(_dual_homed(True, track=True))            # r1 is demoted, r2 takes the VIP

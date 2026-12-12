@@ -18,7 +18,7 @@ vlans:
   - {id: 250, name: PFSYNC,  subnet: 10.252.0.0/30,   purpose: pfSense state sync (direct cable)}
 
 ha_groups:
-  - {name: edge, protocol: carp, members: [pf-main, pf-backup]}
+  - {name: edge, protocol: carp, members: [pf-main, pf-backup], track_links: true}   # MAIN has priority; a member with a dead cable is demoted
 
 nodes:
   - name: internet
@@ -30,6 +30,8 @@ nodes:
   - name: isp1
     role: isp
     description: ISP 1 modem in router mode (LAN1 -> MAIN, LAN2 -> BACKUP)
+    nat: [wan]
+    routes: [{prefix: 0.0.0.0/0, via: 203.0.113.1}]
     interfaces:
       - {name: wan,  addresses: [203.0.113.2/30]}
       - {name: lan1, mode: access, vlan: 11}
@@ -39,6 +41,8 @@ nodes:
 
   - name: isp2
     role: isp
+    nat: [wan]
+    routes: [{prefix: 0.0.0.0/0, via: 203.0.113.5}]
     interfaces:
       - {name: wan,  addresses: [203.0.113.6/30]}
       - {name: lan1, mode: access, vlan: 12}
@@ -51,6 +55,12 @@ nodes:
     kind: pfsense
     model: netgate-6100
     ha_group: edge
+    nat: [lan1, lan2]            # outbound NAT on both ISP-facing ports
+    routes:                      # gateway group: ISP1 preferred; monitor = address beyond the modem (like ISP_MONITOR in lab.conf)
+      - {prefix: 0.0.0.0/0, via: 192.168.11.1, metric: 10, monitor: 203.0.113.1}
+      - {prefix: 0.0.0.0/0, via: 192.168.12.1, metric: 20, monitor: 203.0.113.5}
+      - {prefix: 10.22.0.0/29, via: 10.21.0.4}
+      - {prefix: 10.23.0.0/24, via: 10.21.0.4}
     interfaces:
       - {name: lan1, addresses: [192.168.11.3/24], vips: [192.168.11.2]}
       - {name: lan2, addresses: [192.168.12.3/24], vips: [192.168.12.2]}
@@ -70,6 +80,12 @@ nodes:
     kind: pfsense
     model: netgate-6100
     ha_group: edge
+    nat: [lan1, lan2]            # outbound NAT on both ISP-facing ports
+    routes:                      # gateway group: ISP1 preferred; monitor = address beyond the modem (like ISP_MONITOR in lab.conf)
+      - {prefix: 0.0.0.0/0, via: 192.168.11.1, metric: 10, monitor: 203.0.113.1}
+      - {prefix: 0.0.0.0/0, via: 192.168.12.1, metric: 20, monitor: 203.0.113.5}
+      - {prefix: 10.22.0.0/29, via: 10.21.0.4}
+      - {prefix: 10.23.0.0/24, via: 10.21.0.4}
     interfaces:
       - {name: lan1, addresses: [192.168.11.4/24], vips: [192.168.11.2]}
       - {name: lan2, addresses: [192.168.12.4/24], vips: [192.168.12.2]}
