@@ -15,7 +15,7 @@ from .loader import TopologyError, load
 from .model import json_schema
 from .net import Net
 from .reach import blast, run_scenarios
-from . import runtime
+from . import runtime, proxmox
 from .stp import run_stp
 
 
@@ -115,13 +115,92 @@ def cmd_run(a) -> int:
     for r in res:
         tag = "MATCH   " if not r.diff else "MISMATCH"
         print(f"{tag} {r.scenario:20} {r.description:28} expected={'up' if r.expected else 'down':4} "
-              f"model={'up' if r.predicted else 'down':4} lab={'up' if r.observed else 'down'}")
+              f"model={'up' if r.predicted else 'down':4} lab={'n/a' if r.observed is None else ('up' if r.observed else 'down')}")
     bad = [r for r in res if r.diff]
     print(f"\n{len(res) - len(bad)}/{len(res)} checks: model and lab agree"
           + ("" if not bad else "; mismatches = design bug, model limit or lab limit (see runtime.py docstring)"))
     if a.destroy and a.deploy:
         runtime.destroy(runner, clab_file)
     return 0 if not any(not r.lab_ok for r in res) and not bad else 1
+
+
+def _pve(a):
+    pve = proxmox.PveSettings.load(a.pve) if a.pve else proxmox.PveSettings()
+    if a.ssh:
+        pve.ssh = a.ssh
+    if a.dry_run:
+        runner = runtime.DryRunner()
+    else:
+        runner = proxmox.SshRunner(pve.ssh) if pve.ssh else runtime.Runner()
+    return pve, runner
+
+
+def cmd_proxmox(a) -> int:
+    pve, runner = _pve(a)
+    try:
+        if a.action == "prepare":
+            for s in proxmox.prepare_steps(pve):
+                print(f"[prepare] {s.desc}")
+                rc, out = runner.run(s.cmd)
+                if rc != 0 and s.critical:
+                    print(f"failed: {out[-400:]}", file=sys.stderr)
+                    return 2
+            print(f"base template CT {pve.template_vmid} ready")
+            return 0
+        if not a.file:
+            print('error: this action needs a topology file', file=sys.stderr)
+            return 2
+        net = _load(a)
+        plan = proxmox.build_plan(net, pve)
+        if a.action == "plan":
+            print(proxmox.format_plan(plan))
+            return 1 if plan.problems else 0
+        if a.action == "up":
+            for n in plan.notes:
+                print(f"note: {n}")
+            warns = proxmox.up(runner, plan, pve, dry_run=a.dry_run)
+            for w in warns:
+                print(f"warning: {w}", file=sys.stderr)
+            print(f"lab '{plan.lab}' is up: {len(plan.guests)} guests (VMID {pve.vmid_base}..{pve.vmid_base + len(plan.guests) - 1})")
+            return 0
+        if a.action == "down":
+            done = proxmox.down(runner, plan, pve)
+            print(f"removed {len(done)} guests, {len(plan.bridges)} bridges")
+            return 0
+        if a.action == "run":
+            res = runtime.run_scenarios(net, runner, a.name, settle=a.settle, lab=proxmox.ProxmoxLab(net, plan))
+            return _print_outcomes(res, a.dry_run)
+    except proxmox.DeployError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+def _print_outcomes(res, dry) -> int:
+    if not res:
+        print("no scenarios to run")
+        return 2
+    print()
+    if dry:
+        print("DRY RUN: no command was executed, so the 'lab' column below is not real.\n")
+    for r in res:
+        tag = "MATCH   " if not r.diff else "MISMATCH"
+        lab = "n/a" if r.observed is None else ("up" if r.observed else "down")
+        print(f"{tag} {r.scenario:20} {r.description:28} expected={'up' if r.expected else 'down':4} "
+              f"model={'up' if r.predicted else 'down':4} lab={lab}")
+    bad = [r for r in res if r.diff]
+    print(f"\n{len(res) - len(bad)}/{len(res)} checks: model and lab agree"
+          + ("" if not bad else "; mismatches = design bug, model limit or lab limit"))
+    return 0 if not bad and all(r.lab_ok for r in res) else 1
+
+
+def cmd_serve(a) -> int:
+    from .server import serve
+    pre = open(a.file, encoding="utf-8").read() if a.file else None
+    if a.host not in ("127.0.0.1", "localhost", "::1"):
+        print("warning: the UI has no login; binding to a non-local address exposes it to your network", file=sys.stderr)
+    serve(a.host, a.port, pre)
+    return 0
 
 
 def cmd_export(a) -> int:
@@ -190,6 +269,22 @@ def main(argv=None) -> int:
     s.add_argument("--settle", type=float, default=5.0, help="seconds to wait after each failure/restore")
     s.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
     s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("proxmox", help="deploy/run the topology on Proxmox VE (LXC + one bridge per cable)")
+    s.add_argument("action", choices=["plan", "prepare", "up", "down", "run"])
+    s.add_argument("file", nargs="?")
+    s.add_argument("name", nargs="?", help="scenario name (run)")
+    s.add_argument("--pve", help="proxmox settings YAML (see docs/PROXMOX.md)")
+    s.add_argument("--ssh", help="run on the Proxmox host over ssh, e.g. root@192.168.100.2")
+    s.add_argument("--dry-run", action="store_true")
+    s.add_argument("--settle", type=float, default=5.0)
+    s.set_defaults(fn=cmd_proxmox)
+
+    s = sub.add_parser("serve", help="local web UI: editor, diagram, problems, blast radius, click-to-fail")
+    s.add_argument("file", nargs="?", help="topology file to open (default: built-in example)")
+    s.add_argument("--host", default="127.0.0.1")
+    s.add_argument("--port", type=int, default=8080)
+    s.set_defaults(fn=cmd_serve)
 
     s = sub.add_parser("export", help="containerlab | mermaid")
     s.add_argument("file")

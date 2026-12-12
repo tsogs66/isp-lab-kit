@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>topolab</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0f1720;--panel:#16212d;--line:#263545;--fg:#dbe6f2;--mut:#8aa0b5;--err:#ff5c6c;--warn:#ffb020;--ok:#3ddc97;--acc:#4c8dff}
+*{box-sizing:border-box}html,body{height:100%;margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 system-ui,Segoe UI,sans-serif}
+header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+header h1{font-size:15px;margin:0 12px 0 0;letter-spacing:.5px}header .sp{flex:1}
+button{background:#1f2f40;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit}
+button:hover{border-color:var(--acc)}button.on{background:var(--acc);border-color:var(--acc)}
+#status{font-size:12px;padding:3px 8px;border-radius:10px;background:#1f2f40}
+main{display:grid;grid-template-columns:minmax(300px,34%) 1fr;height:calc(100% - 45px)}
+#left{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
+#ed{flex:1;resize:none;border:0;outline:0;background:#0b121a;color:#cfe0f1;font:12px/1.5 ui-monospace,Consolas,monospace;padding:10px;tab-size:2;white-space:pre}
+#err{display:none;background:#3a1620;color:#ffb3bd;padding:8px 10px;font:12px ui-monospace,monospace;white-space:pre-wrap;max-height:30%;overflow:auto}
+#right{display:flex;flex-direction:column;min-width:0}
+#dia{flex:1 1 55%;min-height:200px;overflow:auto;background:#0b121a;border-bottom:1px solid var(--line)}
+#lower{flex:1 1 45%;display:flex;flex-direction:column;min-height:160px}
+#tabs{display:flex;gap:2px;padding:6px 8px 0;border-bottom:1px solid var(--line)}
+#tabs button{border-radius:6px 6px 0 0;border-bottom:0;background:transparent}#tabs button.on{background:var(--acc)}
+#body{flex:1;overflow:auto;padding:8px 12px}
+table{border-collapse:collapse;width:100%}td,th{padding:3px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--mut);font-weight:600}
+.pill{padding:1px 7px;border-radius:9px;font-size:11px;font-weight:600}
+.error{background:#4a1b25;color:var(--err)}.warning{background:#46350f;color:var(--warn)}.info{background:#1b3045;color:#7fb4ff}.ok{background:#14382b;color:var(--ok)}
+tr.click{cursor:pointer}tr.click:hover{background:#1d2c3b}.mut{color:var(--mut)}
+svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:pointer}svg .l{cursor:pointer}
+#modal{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
+#modal div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(900px,92vw);height:80vh;display:flex;flex-direction:column;padding:10px;gap:8px}
+#modal textarea{flex:1;background:#0b121a;color:#cfe0f1;border:1px solid var(--line);font:12px ui-monospace,monospace;padding:8px}
+</style></head><body>
+<header><h1>topolab</h1>
+<button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
+<button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
+<span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
+<input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
+<main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
+<section id="right"><div id="dia"></div><div id="lower"><div id="tabs"></div><div id="body"></div></div></section></main>
+<div id="modal"><div><b id="mt"></b><textarea id="mx" readonly></textarea><span id="mn" class="mut"></span><button id="mc">Close</button></div></div>
+<script>
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const COL={isp:'#ffb020',ha:'#ff4d8d',isl:'#3df0ff',trunk:'#c084fc',uplink:'#4c8dff',pon:'#ff8a4a',mgmt:'#d2c15a',home:'#3dffb0','':'#6d8197'};
+const LAYER={internet:0,isp:1,firewall:2,router:2,bng:2,switch:3,olt:3,server:4,host:4,client:4,cpe:4};
+let fail=new Set(),data=null,tab='problems',showInfo=false,timer=null,seq=0;
+const ed=$('ed');
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
+async function analyze(){
+  const my=++seq;const d=await post('/api/analyze',{yaml:ed.value,fail:[...fail]});if(my!==seq)return;
+  const e=$('err');
+  if(!d.ok){e.style.display='block';e.textContent=d.error;$('status').textContent='invalid';$('status').className='pill error';return}
+  e.style.display='none';data=d;render();
+}
+function sched(){clearTimeout(timer);timer=setTimeout(analyze,350)}
+function render(){
+  const D=data.diagnostics,ne=D.filter(x=>x.level=='error').length,nw=D.filter(x=>x.level=='warning').length,bad=data.intents.filter(i=>!i.ok).length;
+  const st=$('status');st.textContent=`${data.nodes.length} nodes · ${data.links.length} cables · ${ne} errors · ${nw} warnings`+(fail.size?` · ${fail.size} failed`:'');
+  st.className='pill '+(ne||bad?'error':nw?'warning':'ok');
+  $('bClear').style.display=fail.size?'':'none';
+  drawTabs();drawBody();drawDiagram();
+}
+function drawTabs(){
+  const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
+   ['blast','Blast radius'],['scen','Scenarios'],['stp','STP']];
+  $('tabs').innerHTML=t.map(([k,l])=>`<button data-t="${k}" class="${k==tab?'on':''}">${esc(l)}</button>`).join('');
+  $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;drawTabs();drawBody()});
+}
+function drawBody(){
+  let h='';
+  if(tab=='problems'){
+    h+=`<label class="mut"><input type="checkbox" id="si" ${showInfo?'checked':''}> show info</label>`;
+    const L=data.diagnostics.filter(x=>showInfo||x.level!='info');
+    h+=L.length?'<table><tr><th></th><th>code</th><th>where</th><th>message</th></tr>'+L.map(x=>`<tr><td><span class="pill ${x.level}">${x.level}</span></td><td>${esc(x.code)}</td><td class="mut">${esc(x.where)}</td><td>${esc(x.message)}</td></tr>`).join('')+'</table>':'<p class="ok pill">No errors or warnings</p>';
+  }else if(tab=='intents'){
+    h+='<table><tr><th></th><th>intent</th><th>path / reason</th></tr>'+data.intents.map(i=>`<tr><td><span class="pill ${i.ok?'ok':'error'}">${i.ok?'OK':'BROKEN'}</span></td><td>${esc(i.name)}<div class="mut">${esc(i.from)} → ${esc(i.to)} (${i.expect})</div></td><td>${i.reachable?esc(i.path.join(' → ')):'<span class="mut">'+esc(i.reason)+'</span>'}</td></tr>`).join('')+'</table>';
+  }else if(tab=='blast'){
+    const b=data.blast;
+    if(b.skipped)h+=`<p class="mut">${esc(b.skipped)}</p>`;else{
+      h+=`<p>Single points of failure: ${b.spofs.length?b.spofs.map(esc).join(', '):'<span class="pill ok">none</span>'}</p>`;
+      h+='<table><tr><th>if this fails…</th><th>…these intents break</th></tr>'+b.impacts.map(i=>`<tr class="click" data-f="${esc(i.failed.join(','))}"><td>${esc(i.failed.join(' + '))}</td><td>${esc(i.lost.join(', '))}</td></tr>`).join('')+'</table><p class="mut">click a row to simulate it</p>';
+    }
+  }else if(tab=='scen'){
+    h+=data.scenarios.length?data.scenarios.map(s=>`<p><span class="pill ${s.passed?'ok':'error'}">${s.passed?'PASS':'FAIL'}</span> <b>${esc(s.name)}</b></p>`+s.checks.map(c=>`<div class="mut" style="margin-left:24px">${c.ok?'✓':'✗'} ${esc(c.text)}</div>`).join('')).join(''):'<p class="mut">No scenarios in this file.</p>';
+  }else if(tab=='stp'){
+    h+=data.stp.roots.length?`<p>Root bridge(s): <b>${data.stp.roots.map(esc).join(', ')}</b></p>`+(data.stp.blocked.length?'<table><tr><th>blocked port</th><th>cable</th></tr>'+data.stp.blocked.map(x=>`<tr><td>${esc(x.node)}:${esc(x.port)}</td><td>${esc(x.links.join(','))}</td></tr>`).join('')+'</table>':'<p class="mut">No blocked ports (no redundant L2 loops).</p>'):'<p class="mut">No STP-enabled bridges.</p>';
+  }
+  $('body').innerHTML=h;
+  const si=$('si');if(si)si.onchange=()=>{showInfo=si.checked;drawBody()};
+  $('body').querySelectorAll('tr.click').forEach(r=>r.onclick=()=>{fail=new Set(r.dataset.f.split(','));analyze()});
+}
+function layout(){
+  const N=data.nodes,layers={};N.forEach(n=>{const l=LAYER[n.role]??2;(layers[l]=layers[l]||[]).push(n)});
+  const keys=Object.keys(layers).map(Number).sort((a,b)=>a-b),pos={},adj={};
+  data.links.forEach(l=>{(adj[l.a]=adj[l.a]||[]).push(l.b);(adj[l.b]=adj[l.b]||[]).push(l.a)});
+  const W=Math.max(900,Math.max(...keys.map(k=>layers[k].length))*140+60);
+  keys.forEach((k,yi)=>layers[k].forEach((n,i)=>{pos[n.name]={x:(i+.5)*W/layers[k].length,y:50+yi*115}}));
+  for(let it=0;it<6;it++)keys.forEach(k=>{
+    const L=layers[k];L.forEach(n=>{const a=adj[n.name]||[];n._b=a.length?a.reduce((s,m)=>s+pos[m].x,0)/a.length:pos[n.name].x});
+    L.sort((p,q)=>p._b-q._b);L.forEach((n,i)=>pos[n.name].x=(i+.5)*W/L.length)});
+  return {pos,W,H:50+keys.length*115};
+}
+function drawDiagram(){
+  const {pos,W,H}=layout(),pair={};let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+  data.links.forEach(l=>{const k=[l.a,l.b].sort().join('|');(pair[k]=pair[k]||[]).push(l)});
+  Object.values(pair).forEach(ls=>ls.forEach((l,i)=>{
+    const a=pos[l.a],b=pos[l.b],dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,off=(i-(ls.length-1)/2)*26,nx=-dy/len*off,ny=dx/len*off;
+    const mx=(a.x+b.x)/2+nx,my=(a.y+b.y)/2+ny,down=fail.has('link:'+l.id)||!l.alive,col=down?'#ff5c6c':(l.stp_blocked?'#6d8197':(COL[l.role]||COL['']));
+    s+=`<g class="l" data-id="${esc(l.id)}"><title>${esc(l.id)} ${esc(l.a)}:${esc(l.a_if)} ↔ ${esc(l.b)}:${esc(l.b_if)}  VLANs: ${esc(l.vlans.join(',')||'none')}${l.stp_blocked?'  (STP blocked)':''}</title>`+
+      `<path d="M${a.x},${a.y} Q${mx},${my} ${b.x},${b.y}" fill="none" stroke="transparent" stroke-width="12"/>`+
+      `<path d="M${a.x},${a.y} Q${mx},${my} ${b.x},${b.y}" fill="none" stroke="${col}" stroke-width="2" ${down||l.stp_blocked?'stroke-dasharray="5 4"':''}/>`+
+      `<text x="${(a.x+b.x)/4+mx/2}" y="${(a.y+b.y)/4+my/2-3}" text-anchor="middle" style="font-size:9px;fill:#8aa0b5">${esc(l.id)}</text></g>`}));
+  data.nodes.forEach(n=>{
+    const p=pos[n.name],down=fail.has('node:'+n.name)||!n.alive,stroke=down?'#ff5c6c':n.severity=='error'?'#ff5c6c':n.severity=='warning'?'#ffb020':'#4c8dff';
+    s+=`<g class="n" data-n="${esc(n.name)}"><title>${esc(n.name)} (${esc(n.role)}${n.model?', '+esc(n.model):''})${n.ha?'  HA: '+esc(n.ha):''}</title>`+
+      `<rect x="${p.x-52}" y="${p.y-17}" width="104" height="34" rx="${n.role=='switch'||n.role=='olt'?4:15}" fill="${down?'#3a1620':'#16212d'}" stroke="${stroke}" stroke-width="${down||n.severity?2.5:1.5}" ${down?'stroke-dasharray="5 3"':''}/>`+
+      `<text x="${p.x}" y="${p.y-2}" text-anchor="middle" style="font-weight:600">${esc(n.name)}</text><text x="${p.x}" y="${p.y+11}" text-anchor="middle" style="font-size:9px;fill:#8aa0b5">${esc(n.role)}${n.stp?' · stp':''}</text></g>`});
+  $('dia').innerHTML=s+'</svg>';
+  $('dia').querySelectorAll('.n').forEach(g=>g.onclick=()=>toggle('node:'+g.dataset.n));
+  $('dia').querySelectorAll('.l').forEach(g=>g.onclick=()=>toggle('link:'+g.dataset.id));
+}
+function toggle(f){fail.has(f)?fail.delete(f):fail.add(f);analyze()}
+ed.addEventListener('input',sched);
+ed.addEventListener('keydown',e=>{if(e.key=='Tab'){e.preventDefault();const s=ed.selectionStart;ed.setRangeText('  ',s,ed.selectionEnd,'end');sched()}});
+$('bClear').onclick=()=>{fail.clear();analyze()};
+$('bEx').onclick=async()=>{const r=await (await fetch('/api/initial')).json();ed.value=r.yaml;fail.clear();analyze()};
+$('bOpen').onclick=()=>$('file').click();
+$('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ed.value=r.result;fail.clear();analyze()};r.readAsText(f);e.target.value=''};
+$('bSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ed.value],{type:'text/yaml'}));a.download=(data&&data.name||'topology')+'.topology.yaml';a.click();URL.revokeObjectURL(a.href)};
+async function exp(fmt,title){const r=await post('/api/export',{yaml:ed.value,format:fmt});$('mt').textContent=title;$('mx').value=r.ok?r.text:r.error;$('mn').textContent=(r.notes||[]).join('\n');$('modal').style.display='flex'}
+$('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onclick=()=>exp('mermaid','Mermaid diagram');
+$('mc').onclick=()=>$('modal').style.display='none';
+(async()=>{const r=await (await fetch('/api/initial')).json();ed.value=r.yaml;analyze()})();
+</script></body></html>

@@ -85,22 +85,23 @@ def _dev(net: Net, node, eff, ifmap) -> str:
     return eff.name if eff.type == "lag" else ifmap[(node.name, eff.name)]
 
 
-def _linux_exec(net: Net, n, ifmap) -> list[str]:
+def _linux_exec(net: Net, n, ifmap, lacp: str = "802.3ad") -> list[str]:
     cmds: list[str] = []
-    ports = [i for i in n.interfaces if i.type == "physical" and (n.name, i.name) in ifmap]
+    linked = {(li.a_node, li.a_if) for li in net.links if li.resolved} | {(li.b_node, li.b_if) for li in net.links if li.resolved}
+    ports = [i for i in n.interfaces if i.type == "physical" and (n.name, i.name) in linked and (n.name, i.name) in ifmap]
     for lag in (i for i in n.interfaces if i.type == "lag"):
-        mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
+        mode = {"lacp": lacp, "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
         cmds.append(f"ip link add {lag.name} type bond mode {mode} miimon 100")
         for m in net.members(n.name, lag.name):
-            if (n.name, m.name) in ifmap:
+            if (n.name, m.name) in linked and (n.name, m.name) in ifmap:
                 d = ifmap[(n.name, m.name)]
                 cmds += [f"ip link set {d} down", f"ip link set {d} master {lag.name}"]
         cmds.append(f"ip link set {lag.name} up")
     for p in ports:
         if not p.lag:
             cmds.append(f"ip link set {ifmap[(n.name, p.name)]} up")
-    logical = [i for i in n.interfaces if i.type == "lag" or not i.lag]
-    bridged = [i for i in logical if i.mode in ("access", "trunk") and (i.type == "lag" or (n.name, i.name) in ifmap)]
+    logical = [i for i in n.interfaces if (i.type == "lag" or not i.lag) and (i.type == "lag" or (n.name, i.name) in linked)]
+    bridged = [i for i in logical if i.mode in ("access", "trunk")]
     if bridged or n.svis:
         cmds += ["ip link add br0 type bridge vlan_filtering 1 vlan_default_pvid 0", "ip link set br0 up"]
         for i in bridged:
