@@ -192,7 +192,52 @@ def cmd_adopt(a) -> int:
     return _print_outcomes(res, a.dry_run)
 
 
+def cmd_provision(a) -> int:
+    from . import adopt, provision
+    a.new = a.name
+    if not (a.file and a.new and a.map):
+        print("error: provision needs OLD NEW --map FILE", file=sys.stderr)
+        return 2
+    _, runner = _pve(a)
+    old = Net(load(a.file))
+    new = Net(load(a.new))
+    am = adopt.AdoptMap.load(a.map)
+    tpl = a.ct_template
+    if not tpl and a.apply and not a.dry_run:
+        rc, out = runner.run(["cat", "/var/lib/isp-lab/ct-template"])
+        tpl = out.strip() if rc == 0 else None
+        if not tpl:
+            print("error: cannot read /var/lib/isp-lab/ct-template (run 02-download-images.sh) or pass --ct-template", file=sys.stderr)
+            return 2
+    taken = set()
+    pv = provision.build(old, new, am, vmid_base=a.vmid_base, storage=a.storage, ct_template=tpl or "<CT_TEMPLATE>", taken=taken)
+    for p in pv.problems:
+        print(f"PROBLEM: {p}")
+    if pv.problems:
+        return 1
+    if a.apply and not a.dry_run:
+        live = adopt.check_live(runner, am)
+        if live:
+            for p in live:
+                print(f"PROBLEM: {p}", file=sys.stderr)
+            print("refusing to provision into a lab that does not match the map", file=sys.stderr)
+            return 2
+    try:
+        for line in provision.apply(runner, pv, am, do=a.apply):
+            print(line)
+    except RuntimeError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    for m in pv.manual:
+        print(f"MANUAL: {m}")
+    if not a.apply:
+        print("\n(plan only: add --apply to execute)")
+    return 0
+
+
 def cmd_proxmox(a) -> int:
+    if a.action == "provision":
+        return cmd_provision(a)
     if a.action.startswith("adopt-"):
         return cmd_adopt(a)
     pve, runner = _pve(a)
@@ -355,10 +400,14 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_run)
 
     s = sub.add_parser("proxmox", help="deploy/run the topology on Proxmox VE (LXC + one bridge per cable)")
-    s.add_argument("action", choices=["plan", "prepare", "up", "down", "run", "adopt-check", "adopt-status", "adopt-run"])
+    s.add_argument("action", choices=["plan", "prepare", "up", "down", "run", "adopt-check", "adopt-status", "adopt-run", "provision"])
+    s.add_argument("--apply", action="store_true", help="provision: execute (default: print the plan)")
+    s.add_argument("--vmid-base", type=int, default=9760, help="provision: first VMID to try for new containers")
+    s.add_argument("--storage", default="local-lvm")
+    s.add_argument("--ct-template", help="provision: LXC template volume (default: read from /var/lib/isp-lab/ct-template)")
     s.add_argument("--map", help="adopt-*: map of topology nodes to the already-built ISP Lab Kit guests (examples/isp-lab.adopt.yaml)")
     s.add_argument("file", nargs="?")
-    s.add_argument("name", nargs="?", help="scenario name (run)")
+    s.add_argument("name", nargs="?", help="scenario name (run); for provision: the NEW topology file")
     s.add_argument("--pve", help="proxmox settings YAML (see docs/PROXMOX.md)")
     s.add_argument("--ssh", help="run on the Proxmox host over ssh, e.g. root@192.168.100.2")
     s.add_argument("--dry-run", action="store_true")
