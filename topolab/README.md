@@ -5,7 +5,7 @@ One `topology.yaml` drives **two engines**:
 | Engine | What it does | Needs | Speed |
 |---|---|---|---|
 | **Analysis** (built, this repo) | Checks the design before anything runs: VLAN/trunk/native mismatches, LAG rules, L2 loops and STP, IP plan, gateways, HA/VIP consistency, **blast radius** (what breaks when X fails) and failover **scenarios** with assertions | Python only | milliseconds |
-| **Runtime** (first exporter built) | Turns the same file into a [Containerlab](https://containerlab.dev) topology with per-node setup commands (bridges, VLANs, bonds, addresses, routes) | Docker + containerlab | minutes |
+| **Runtime** (exporter + runner built, not yet run on a real lab) | Turns the same file into a [Containerlab](https://containerlab.dev) topology with per-node setup commands (bridges, VLANs, bonds, addresses, routes, NAT, ACLs). `topolab run` then applies the scenarios' failures to the live lab and **diffs what happened against the model's prediction** | Docker + containerlab | minutes |
 
 The existing kit (Proxmox + pfSense/MikroTik/VyOS VMs) stays the *high-fidelity* runtime for your exact production
 design. `topolab` is the generic, portable layer in front of it.
@@ -17,6 +17,7 @@ topolab blast     examples/isp-lab.topology.yaml          # single points of fai
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml
+topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # live lab: apply failures, probe, diff vs model (--dry-run prints commands)
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab schema -o schema/topology.schema.json             # JSON Schema for editor completion
 topolab import-ipplan ../reference/ipplan.json            # bring in the kit's VLAN table
@@ -29,7 +30,10 @@ Exit codes make it CI-friendly: `validate` exits 1 on errors, `blast` exits 1 wh
 
 `examples/isp-lab.topology.yaml` is the kit's design, reduced: 2 ISPs, pfSense MAIN/BACKUP (CARP, active-backup
 LAGG across both switches), 2 core switches with an LACP ISL and RSTP, a MikroTik BNG, an OLT + CPE, and Proxmox
-service containers. Running `blast` on it honestly reports the real single points of failure of that design: the lone
+service containers. Reachability is **routing-aware**: hop-by-hop over per-node routing tables (connected, static/default, OSPF-lite),
+NAT with replies followed back through the NAT chain, stateful ACLs, CARP-style VIP mastership and monitored
+gateway-group failover. A design that is cabled correctly but missing a route (or a NAT, or a return route) is reported as
+`INT-NO-ROUTE` with the failing hop, instead of being passed as "connected". Running `blast` on it honestly reports the real single points of failure of that design: the lone
 BNG, the OLT, the CPE link and the single-homed RADIUS container. The firewalls, ISPs, switches and ISL members are
 redundant, and the scenarios assert it.
 
@@ -52,12 +56,18 @@ docs/SCHEMA.md         field reference and modelling rules
 docs/ROADMAP.md        what is deliberately not done yet
 ```
 
-## Honest limitations (v0.1)
+## Honest limitations (v0.2)
 
-* Reachability is **L2/L3 connectivity**, not routing or policy: forwarding nodes (routers/firewalls/ISP/BNG) are
-  assumed to have full routes, and **firewall rules are not evaluated**. A "reachable" can still be blocked by a rule.
-* STP is a single-instance RSTP model (no MSTP/PVST instances, no timers, no convergence time).
-* IPv4 is the tested path; addresses parse as IPv6 but IPv6-specific checks do not exist yet.
-* The Containerlab exporter is covered by structure tests only; **it has not been run against a live containerlab**.
-  pfSense/OPNsense have no container image and are exported as Linux stand-ins; RouterOS/VyOS get kind + links, not config.
+* **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (hop-count SPF, connected-prefix
+  advertisement, optional `default_originate`) only. No BGP, route redistribution, ECMP, policy routing, IPv6 routing or
+  convergence timing. A static route with a dead next hop is skipped (assumes gateway tracking); `monitor:` models checking
+  an address beyond the next hop.
+* **ACLs are simple:** first-match on src/dst/proto/dst-port at forwarding nodes, replies of permitted flows pass. No zones,
+  interface direction, or NAT-before-filter ordering. The kit's `netbuilder/backend/fwmodel.py` is richer and not yet imported.
+* STP is a single-instance RSTP model (no MSTP/PVST instances, timers, convergence time).
+* IPv4 is the tested path; IPv6 addresses parse but IPv6-specific checks and routing do not exist.
+* **The Containerlab exporter and `topolab run` have never been run against a live containerlab** (this repo's CI/sandbox has
+  no Docker daemon). They are covered by structure tests and a fake command runner. pfSense/OPNsense are exported as Linux
+  stand-ins, RouterOS/VyOS get kind + links but no config, VIPs are plain secondary addresses (no CARP/VRRP failover) and
+  route `monitor:` is not emulated, so expect model-vs-lab mismatches on HA/gateway-group scenarios until those are done.
 * OLT/PON is only a trunk-like L2 device. Nothing models optics, ONU registration or OMCI.

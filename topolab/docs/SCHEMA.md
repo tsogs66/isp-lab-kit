@@ -10,14 +10,14 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 | `vlans[]` | `id` (1-4094), `name`, `subnet`, `gateway`, `purpose` |
 | `nodes[]` | devices, see below |
 | `links[]` | cables: `id`, `a`, `b` as `node:interface`, `role`, `vlan`, `description` |
-| `ha_groups[]` | `name`, `protocol` (carp, vrrp, mlag, stack, none), `members[]` |
-| `intents[]` | `name`, `from`, `to`, `expect` (reachable/unreachable). Default: every server/host/client/cpe must reach every `internet` node |
+| `ha_groups[]` | `name`, `protocol` (carp, vrrp, mlag, stack, none), `members[]` (order = priority), `track_links` |
+| `intents[]` | `name`, `from`, `to`, `expect` (reachable/unreachable), `proto`, `port`. Default: every server/host/client/cpe must reach every `internet` node |
 | `scenarios[]` | `name`, `fail: [node:x, link:ID]`, `expect: [{intent|from+to, reachable}]` |
 
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr
 vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (default: true for router/firewall/bng/isp/internet),
-`gateway`, `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `services[]`, `tags`.
+`gateway` (= default route), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `nat`, `acl`/`acl_default`, `services[]`, `tags`.
 
 ## Interface
 | field | meaning |
@@ -45,3 +45,25 @@ Bridged ports carry no L3; put the management/SVI address in node `svis[{vlan, a
 speed, LAG mode, multi-chassis LACP), `L3-*` addressing (duplicate IP in a segment, outside VLAN subnet, VIP subnet,
 gateway not owned/not forwarding, subnet overlap), `HA-*` (VIP mismatch, single member), `STP-*` (unprotected loop,
 protected redundancy info, root, blocked ports, VLAN partitioned by STP, default priorities), `INT-*` (intent broken in baseline).
+
+## Routing, NAT and policy (v0.2)
+| field | meaning |
+|---|---|
+| `routes[]` | `prefix`, `via` (next-hop IP, must be owned on an attached segment), `metric` (lower wins), `monitor` (address beyond the next hop that must answer, like dpinger/check-gateway) |
+| `gateway` | default route via that IP (the only routing config a host needs) |
+| `ospf` | `enabled`, `networks` (empty = all connected), `default_originate`. Neighbours = OSPF nodes sharing a segment *and* subnet; cost 10 per hop |
+| `nat` | interface names whose egress traffic is masqueraded to the interface address; replies are traced back through the NAT |
+| `acl[]` + `acl_default` | `action`, `src`, `dst`, `proto`, `port`; first match wins on transit traffic; replies of permitted flows pass; a rule with a port never matches a plain ping |
+| `ha_groups[].track_links` | demote a member that has any dead cable so the VIP moves to a healthy member (off = plain CARP: a master with a dead uplink black-holes) |
+
+Route selection: longest prefix, then distance (connected 0, static 1, OSPF 110), then metric. A static route whose next hop
+is unresolvable (or whose `monitor` is silent) is skipped; a *connected* route never falls back. A VIP is served by the first
+living member of its HA group (members order).
+
+New codes: `INT-NO-ROUTE` (connected but not routable, with the failing hop), `ROUTE-NEXTHOP`, `ROUTE-SELF`, `NAT-IFACE`,
+`ROUTE-NO-DEFAULT` (info), `OSPF-NOIF`.
+
+## Live lab diff
+`topolab run FILE [SCENARIO] [--deploy] [--destroy] [--dry-run]` applies each scenario's `fail:` to a running Containerlab lab
+(`docker pause` for nodes, `ip link set down` on both ends for cables), probes from inside the source container
+(`ping`, or `nc -z` when the intent has proto/port), restores, and prints model vs lab per expectation. Exit 1 on any mismatch.

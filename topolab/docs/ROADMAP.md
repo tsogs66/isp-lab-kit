@@ -2,12 +2,15 @@
 
 Ordered by value for an ISP-style design.
 
-1. **Routing-aware reachability.** Read `routes`, add `ospf`/`bgp` blocks (FRR-style), compute real next hops, and
-   report prefix leaks and missing default routes. Today forwarders are assumed fully routed.
-2. **Firewall policy.** Import the kit's `netbuilder/backend/fwmodel.py` flow engine so "reachable" means *permitted*.
-3. **Runtime backends.** Run the Containerlab export for real and add `tc netem` failure injection that executes the
-   *same* `scenarios:` and compares against the model's prediction (model vs reality diff = the core feature).
-   Then libvirt (vendor VMs) and a Proxmox target that wraps the existing kit.
+Done in v0.2: static/default/OSPF-lite routing, NAT, simple ACLs, VIP mastership, gateway monitoring, and the `run`
+command (live diff). Next:
+
+1. **Run it for real.** Execute `topolab run --deploy` on a host with containerlab, fix what breaks, then add native
+   config for the node kinds that are only stand-ins today (CARP/keepalived VIPs, FRR gateway tracking, VyOS, RouterOS)
+   and `tc netem` loss/latency/flap injection.
+2. **BGP** (eBGP peering, prefix filters, route-leak checks), redistribution, ECMP, and the rest of routing.
+3. **Richer firewall policy.** Import the kit's `netbuilder/backend/fwmodel.py` flow engine (zones, interface direction).
+4. **More runtime backends.** libvirt (vendor VMs) and a Proxmox target that wraps the existing kit.
 4. **ISP module.** QinQ (S/C-VLAN), PPPoE/IPoE subscriber profiles, RADIUS CoA, CGNAT, DHCP option 82, IPv6 (PD, SLAAC).
 5. **Telemetry.** Prometheus + Grafana, flow export; convergence timings (CARP, LACP, BFD) per scenario.
 6. **Canvas UI.** Drag-and-drop editor that writes this YAML and overlays check results and blast radius.

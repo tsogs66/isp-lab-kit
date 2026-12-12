@@ -15,6 +15,7 @@ from .loader import TopologyError, load
 from .model import json_schema
 from .net import Net
 from .reach import blast, run_scenarios
+from . import runtime
 from .stp import run_stp
 
 
@@ -91,6 +92,38 @@ def cmd_scenario(a) -> int:
     return 0 if all(r.passed for r in res) else 1
 
 
+def cmd_run(a) -> int:
+    net = _load(a)
+    runner = runtime.DryRunner() if a.dry_run else runtime.Runner()
+    clab_file = a.clab_file or "topolab.clab.yml"
+    if a.deploy:
+        text, notes = dump_containerlab(net)
+        open(clab_file, "w", encoding="utf-8").write(text)
+        for n in notes:
+            print(f"# note: {n}", file=sys.stderr)
+        print(f"deploying {clab_file} ...")
+        if not runtime.deploy(runner, clab_file):
+            print("containerlab deploy failed", file=sys.stderr)
+            return 2
+    res = runtime.run_scenarios(net, runner, a.name, settle=a.settle)
+    if not res:
+        print("no scenarios to run")
+        return 2
+    print()
+    if a.dry_run:
+        print("DRY RUN: no command was executed, so the 'lab' column below is not real.\n")
+    for r in res:
+        tag = "MATCH   " if not r.diff else "MISMATCH"
+        print(f"{tag} {r.scenario:20} {r.description:28} expected={'up' if r.expected else 'down':4} "
+              f"model={'up' if r.predicted else 'down':4} lab={'up' if r.observed else 'down'}")
+    bad = [r for r in res if r.diff]
+    print(f"\n{len(res) - len(bad)}/{len(res)} checks: model and lab agree"
+          + ("" if not bad else "; mismatches = design bug, model limit or lab limit (see runtime.py docstring)"))
+    if a.destroy and a.deploy:
+        runtime.destroy(runner, clab_file)
+    return 0 if not any(not r.lab_ok for r in res) and not bad else 1
+
+
 def cmd_export(a) -> int:
     net = _load(a)
     if a.format == "containerlab":
@@ -147,6 +180,16 @@ def main(argv=None) -> int:
     s.add_argument("file")
     s.add_argument("name", nargs="?")
     s.set_defaults(fn=cmd_scenario)
+
+    s = sub.add_parser("run", help="run scenarios against a live containerlab lab and diff against the model")
+    s.add_argument("file")
+    s.add_argument("name", nargs="?")
+    s.add_argument("--deploy", action="store_true", help="export + containerlab deploy first")
+    s.add_argument("--destroy", action="store_true", help="destroy the lab afterwards (with --deploy)")
+    s.add_argument("--clab-file")
+    s.add_argument("--settle", type=float, default=5.0, help="seconds to wait after each failure/restore")
+    s.add_argument("--dry-run", action="store_true", help="print the commands instead of running them")
+    s.set_defaults(fn=cmd_run)
 
     s = sub.add_parser("export", help="containerlab | mermaid")
     s.add_argument("file")

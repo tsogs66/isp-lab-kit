@@ -137,7 +137,26 @@ def _linux_exec(net: Net, n, ifmap) -> list[str]:
         cmds.append("sysctl -w net.ipv4.ip_forward=1")
     if n.gateway:
         cmds.append(f"ip route replace default via {n.gateway}")
-    cmds += [f"ip route replace {r.prefix} via {r.via}" for r in n.routes]
+    cmds += [f"ip route replace {r.prefix} via {r.via} metric {r.metric or 1}" for r in n.routes]
+    for x in n.nat:
+        eff = next((i for i in n.interfaces if i.name == x), None)
+        if eff is not None:
+            cmds.append(f"iptables -t nat -A POSTROUTING -o {_dev(net, n, eff, ifmap)} -j MASQUERADE")
+    if n.acl or n.acl_default == "deny":
+        cmds.append("iptables -A FORWARD -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT")
+        for r in n.acl:
+            c = "iptables -A FORWARD"
+            if r.src != "any":
+                c += f" -s {r.src}"
+            if r.dst != "any":
+                c += f" -d {r.dst}"
+            if r.proto:
+                c += f" -p {r.proto}"
+            if r.port is not None:
+                c += f" -p {r.proto or 'tcp'} --dport {r.port}" if not r.proto else f" --dport {r.port}"
+            cmds.append(c + f" -j {'ACCEPT' if r.action == 'permit' else 'DROP'}")
+        if n.acl_default == "deny":
+            cmds.append("iptables -P FORWARD DROP")
     return cmds
 
 
