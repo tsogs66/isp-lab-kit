@@ -347,6 +347,37 @@ class Router:
                 return True
         return False
 
+    # ------------------------------------------------------------ show commands
+    def table(self, node) -> list[dict]:
+        """The node's routing table as plain rows, best first, like `show ip route`."""
+        code = {"connected": "C", "static": "S", "bgp": "B", "ospf": "O"}
+        rows, seen = [], set()
+        for r in self.rib.get(node, []):
+            row = {"code": code.get(r.src, "?"), "prefix": str(r.net), "protocol": r.src, "distance": r.distance, "metric": r.metric,
+                   "via": r.via, "usable": True}
+            if r.src == "connected":
+                row["segment"] = str(r.seg)
+                row["interface"] = f"{r.seg[1]}" + (f" (vlan {r.seg[2]})" if isinstance(r.seg[2], int) else "")
+            else:
+                _, who = self.resolve(node, r.via)
+                row["usable"] = who is not None and who != node
+                row["next_hop_node"] = who
+            key = (row["prefix"], row["protocol"], row["via"], row.get("segment"))
+            if key not in seen:
+                seen.add(key)
+                rows.append(row)
+        return rows
+
+    def bgp_summary(self, node) -> dict:
+        """Configured vs established BGP sessions of a node, and the prefixes it holds with their AS path."""
+        n = self.net.nodes[node]
+        if not (n.bgp and n.bgp.enabled):
+            return {}
+        up = {ip for _, ip in self.bgp_sessions.get(node, [])}
+        peers = [{"peer": nb.peer, "remote_as": nb.remote_as, "state": "Established" if nb.peer in up else "Idle"} for nb in n.bgp.neighbors]
+        paths = {str(p): {"as_path": list(v[0]), "via": v[1]} for p, v in self.bgp_best.get(node, {}).items()}
+        return {"asn": n.bgp.asn, "peers": peers, "prefixes": paths}
+
     # ------------------------------------------------------------ end to end
     def probe(self, src, dst, proto=None, port=None) -> Verdict:
         if src not in self.alive or dst not in self.alive:

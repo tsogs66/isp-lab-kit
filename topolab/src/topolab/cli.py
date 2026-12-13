@@ -79,6 +79,74 @@ def cmd_stp(a) -> int:
     return 0
 
 
+def _state(net, a):
+    nodes = [x for x in (a.fail_node or [])]
+    for x in nodes:
+        if x not in net.nodes:
+            print(f"error: no node {x!r}", file=sys.stderr)
+            raise SystemExit(2)
+    links = list(a.fail_link or [])
+    known = {li.id for li in net.links}
+    for x in links:
+        if x not in known:
+            print(f"error: no link {x!r} (ids: {', '.join(sorted(known)[:6])}...)", file=sys.stderr)
+            raise SystemExit(2)
+    return net.state(failed_nodes=nodes, failed_links=links)
+
+
+def cmd_routes(a) -> int:
+    from .routing import Router
+    net = _load(a)
+    rt = Router(_state(net, a))
+    names = [a.node] if a.node else sorted(n for n in rt.rib if rt.rib[n] and net.forwards(n))
+    if a.node and a.node not in net.nodes:
+        print(f"error: no node {a.node!r}", file=sys.stderr)
+        return 2
+    out = {}
+    for n in names:
+        out[n] = {"routes": rt.table(n), "bgp": rt.bgp_summary(n)}
+    if a.json:
+        print(json.dumps(out, indent=2))
+        return 0
+    for n, d in out.items():
+        print(f"{n}:")
+        if not d["routes"]:
+            print("  (no routes: node is down or has no live L3 interface)")
+        for r in d["routes"]:
+            if r["protocol"] == "connected":
+                tail = f"is directly connected, {r['interface']}"
+            else:
+                tail = f"[{r['distance']}/{r['metric']}] via {r['via']}" + ("" if r["usable"] else "  (next hop unreachable)")
+            print(f"  {r['code']}  {r['prefix']:<20} {tail}")
+        b = d["bgp"]
+        if b:
+            print(f"  BGP AS {b['asn']}")
+            for p in b["peers"]:
+                print(f"    neighbor {p['peer']:<16} remote AS {p['remote_as']:<6} {p['state']}")
+            for pfx, v in sorted(b["prefixes"].items()):
+                print(f"    {pfx:<20} path {' '.join(map(str, v['as_path'])) or 'local'}")
+        print()
+    return 0
+
+
+def cmd_trace(a) -> int:
+    from .routing import Router
+    net = _load(a)
+    for x in (a.src, a.dst):
+        if x not in net.nodes:
+            print(f"error: no node {x!r}", file=sys.stderr)
+            return 2
+    rt = Router(_state(net, a))
+    v = rt.probe(a.src, a.dst, a.proto, a.port)
+    if a.json:
+        print(json.dumps({"ok": v.ok, "path": v.path, "dst_ip": v.dst_ip, "reason": v.reason, "fail": v.fail}, indent=2))
+    elif v.ok:
+        print(f"OK  {a.src} -> {a.dst} ({v.dst_ip}): " + " > ".join(v.path))
+    else:
+        print(f"FAIL  {a.src} -> {a.dst}: {v.reason}")
+    return 0 if v.ok else 1
+
+
 def cmd_scenario(a) -> int:
     net = _load(a)
     res = run_scenarios(net, a.name)
@@ -411,6 +479,25 @@ def main(argv=None) -> int:
     s.add_argument("--top", type=int, default=15)
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_blast)
+
+    s = sub.add_parser("routes", help="routing table of each router, like `show ip route`, plus BGP sessions (optionally with failures)")
+    s.add_argument("file")
+    s.add_argument("--node", help="one node only")
+    s.add_argument("--fail-node", action="append", help="treat this node as down (repeatable)")
+    s.add_argument("--fail-link", action="append", help="treat this link id as down (repeatable)")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_routes)
+
+    s = sub.add_parser("trace", help="hop-by-hop path from one node to another (exit 1 if unreachable)")
+    s.add_argument("file")
+    s.add_argument("src")
+    s.add_argument("dst")
+    s.add_argument("--proto", choices=["tcp", "udp", "icmp"])
+    s.add_argument("--port", type=int)
+    s.add_argument("--fail-node", action="append")
+    s.add_argument("--fail-link", action="append")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_trace)
 
     s = sub.add_parser("stp", help="root bridge and blocked ports")
     s.add_argument("file")
