@@ -108,3 +108,22 @@ def plan_add(text: str, spec: dict) -> dict:
         return {"ok": True, **_plan(text, AddSpec.from_dict(spec)).as_dict()}
     except (PlanError, TopologyError) as e:
         return {"ok": False, "error": str(e)}
+
+
+def config(text: str, node: str = "", vendor: str = "") -> dict:
+    """Native router/firewall config for one node (first router/firewall/bng when node is empty), plus the choices for the UI."""
+    from . import nativecfg
+    try:
+        topo = _parse(text)
+    except TopologyError as e:
+        return {"ok": False, "error": str(e)}
+    cand = [n for n in topo.nodes if n.role in nativecfg.CONFIG_ROLES]
+    out = {"ok": True, "nodes": [{"name": n.name, "vendor": nativecfg.vendor_of(n)} for n in cand], "vendors": list(nativecfg.VENDORS)}
+    pick = node or (cand[0].name if cand else "")
+    if not pick:
+        return {**out, "text": "", "notes": ["no router, firewall or bng node in this topology"]}
+    try:
+        c = nativecfg.generate(topo, pick, vendor or None)
+    except (KeyError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+    return {**out, "node": c.node, "vendor": c.vendor, "text": c.text(), "notes": c.notes}
