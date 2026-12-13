@@ -6,7 +6,8 @@ const VIZ={},SCENES={};
 const CLR={bg:'#0d1a26',ln:'#35506a',tx:'#dfeaf5',dim:'#8fa6bd',ac:'#3df0ff',ok:'#3ddc84',bad:'#ff5c6c',warn:'#ffb020',vio:'#a78bfa',pink:'#ff7ab8'};
 function mount(root){$$('.viz',root).forEach(el=>{const n=el.dataset.v;let a={};try{a=JSON.parse(el.dataset.a||'{}')}catch(e){}
   try{if(n.startsWith('scene:'))scene(el,SCENES[n.slice(6)]);else VIZ[n](el,a)}catch(e){el.innerHTML='<div class="cap">visual failed: '+esc(e.message)+'</div>';console.error(n,e)}})}
-function loop(el,fn){let last=performance.now(),id=0;const f=t=>{if(!el.isConnected)return;const dt=Math.min(.05,(t-last)/1000);last=t;fn(dt,t/1000);id=requestAnimationFrame(f)};id=requestAnimationFrame(f)}
+/* animations: honour the reduced-motion setting by stepping slowly (4 frames a second) instead of 60 */
+function loop(el,fn){const slow=window.matchMedia&&matchMedia('(prefers-reduced-motion: reduce)').matches;let last=performance.now(),id=0;const f=t=>{if(!el.isConnected)return;const dt=Math.min(.05,(t-last)/1000);last=t;fn(dt,t/1000);id=slow?setTimeout(()=>requestAnimationFrame(f),250):requestAnimationFrame(f)};id=requestAnimationFrame(f)}
 function rr(c,x,y,w,h,r){c.beginPath();c.moveTo(x+r,y);c.arcTo(x+w,y,x+w,y+h,r);c.arcTo(x+w,y+h,x,y+h,r);c.arcTo(x,y+h,x,y,r);c.arcTo(x,y,x+w,y,r);c.closePath()}
 function txt(c,s,x,y,col,font,al){c.font=font||'12px system-ui,sans-serif';c.fillStyle=col||CLR.tx;c.textAlign=al||'center';c.fillText(s,x,y)}
 

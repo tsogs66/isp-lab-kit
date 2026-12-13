@@ -56,12 +56,12 @@ function lesson(t,i){const T=TIERS[t],L=T.lessons[i];if(!L)return tier(t);
 const QC={};
 function qcHTML(id){const rows=(typeof CHECKS!=='undefined'&&CHECKS[id])||[];if(!rows.length)return '';
   return `<h3>Quick check</h3><p>Not graded. Answer to see whether the idea landed.</p>`+rows.map((r,k)=>{const p=r.split('|'),b=qBuild({q:p[0],c:p[1],w:p.slice(2,5),why:p[5]||'',tp:'check',t:-1});QC[id+'.'+k]=b;
-    return `<div class="qc" data-qc="${id}.${k}"><div class="qt">${esc(b.q)}</div>${b.opts.map((o,j)=>`<button class="copt" data-j="${j}">${esc(o)}</button>`).join('')}<div class="cfb"></div></div>`}).join('')}
+    return `<div class="qc" data-qc="${id}.${k}"><div class="qt">${esc(b.q)}</div>${b.opts.map((o,j)=>`<button class="copt" data-j="${j}">${esc(o)}</button>`).join('')}<div class="cfb" aria-live="polite"></div></div>`}).join('')}
 function qcWire(){$$('.qc').forEach(el=>{const b=QC[el.dataset.qc];el.querySelectorAll('.copt').forEach(btn=>btn.onclick=()=>{if(el.dataset.done)return;const j=+btn.dataset.j;el.dataset.done=1;
   el.querySelectorAll('.copt').forEach((o,i)=>{if(i==b.a)o.classList.add('good');else if(i==j)o.classList.add('bad')});
   $('.cfb',el).innerHTML=(j==b.a?'✔ Correct. ':'✘ Not quite — the answer is highlighted. ')+esc(b.why||'')})})}
 /* ---------- question UI ---------- */
-function qHTML(q,k,reveal){return `<div class="q" data-k="${k}"><div class="qt"><span class="tp">${esc(q.tp)}</span>${k+1}. ${esc(q.q)}</div>${q.opts.map((o,j)=>`<label class="opt"><input type="radio" name="q${k}" value="${j}"><span>${esc(o)}</span></label>`).join('')}<div class="fb"></div></div>`}
+function qHTML(q,k,reveal){return `<div class="q" data-k="${k}" role="radiogroup" aria-labelledby="qt${k}"><div class="qt" id="qt${k}"><span class="tp">${esc(q.tp)}</span>${k+1}. ${esc(q.q)}</div>${q.opts.map((o,j)=>`<label class="opt"><input type="radio" name="q${k}" value="${j}"><span>${esc(o)}</span></label>`).join('')}<div class="fb" aria-live="polite"></div></div>`}
 function exHTML(e,k){return `<div class="ex" data-k="${k}"><div class="qt"><span class="tp">Practical</span>${k+1}. <b>${esc(e.title)}</b></div><div class="eh">${e.html}</div><div class="fields">${e.f.map((f,j)=>`<label class="efld"><span>${esc(f.l)}</span>${f.o?`<select data-j="${j}"><option value="">— choose —</option>${f.o.map(o=>`<option>${esc(o)}</option>`).join('')}</select>`:`<input data-j="${j}" autocomplete="off" spellcheck="false" ${f.num?'inputmode="decimal"':''}>`}</label>`).join('')}</div><div class="fb"></div></div>`}
 function gradeField(f,v){v=String(v||'').trim();if(!v)return false;if(f.num){const x=parseFloat(v.replace(',','.'));return !isNaN(x)&&near(x,+f.a)}
   const n=f.norm||(s=>s.toLowerCase().replace(/\s+/g,''));try{return n(v)==n(String(f.a))}catch(e){return false}}
