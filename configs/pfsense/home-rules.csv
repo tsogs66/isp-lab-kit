@@ -25,6 +25,7 @@ P3,POE_LAN,pass,TCP,POE_LAN net,OMADA_IP,"29811-29817,8043,8044",Omada adoption 
 P4,POE_LAN,block+log,any,POE_LAN net,(self),any,APs get nothing else on the firewall
 P5,POE_LAN,block+log,any,POE_LAN net,PRIVATE_NETS,any,APs cannot reach internal nets (ABOVE P6)
 P6,POE_LAN,pass,TCP,POE_LAN net,any,"80,443",Updates
+W0,WAN,pass,UDP,10.60.0.32,(self),161,LibreNMS SNMP to this firewall
 W1a,WAN,pass,any,LAB_NETS,any,any,Lab networks to everything
 W1b,WAN,pass,any,10.99.0.0/24,any,any,Lab MGMT to everything
 W2,WAN,pass,any,HA_IP,IOT net,any,Home Assistant controls IoT
