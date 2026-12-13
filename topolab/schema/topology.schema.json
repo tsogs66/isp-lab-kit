@@ -73,7 +73,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite: eBGP only. Shortest AS path wins (lowest neighbour address breaks ties); AS-path loop prevention;\nno MED, local-pref, communities, iBGP, multihop, aggregation or route reflectors.",
+      "description": "BGP-lite: eBGP only. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. No MED, communities, iBGP, multihop, aggregation or route reflectors.",
       "properties": {
         "enabled": {
           "default": true,
@@ -175,6 +175,22 @@
           "description": "send a default route to this neighbour",
           "title": "Default Originate",
           "type": "boolean"
+        },
+        "local_pref": {
+          "default": 100,
+          "description": "preference for routes learned from this neighbour; higher wins, and is checked before AS-path length (use it to make one provider primary and another backup)",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Local Pref",
+          "type": "integer"
+        },
+        "prepend": {
+          "default": 0,
+          "description": "extra copies of our AS number added when sending to this neighbour, which makes our routes look longer to it (steers its traffic towards our other links)",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Prepend",
+          "type": "integer"
         }
       },
       "required": [

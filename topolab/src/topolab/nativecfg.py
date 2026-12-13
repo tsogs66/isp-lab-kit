@@ -290,6 +290,13 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast prefix-list export OUT-{tag}")
             if nb.default_originate:
                 ln.append(f"{t} address-family ipv4-unicast default-originate")
+            if nb.local_pref != 100:
+                ln += [f"set policy route-map LP-{tag} rule 10 action permit", f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}",
+                       f"{t} address-family ipv4-unicast route-map import LP-{tag}"]
+            if nb.prepend:
+                ln += [f"set policy route-map PP-{tag} rule 10 action permit",
+                       f"set policy route-map PP-{tag} rule 10 set as-path prepend '{' '.join([str(b.asn)] * nb.prepend)}'",
+                       f"{t} address-family ipv4-unicast route-map export PP-{tag}"]
         _bgp_notes(cx, b)
     S("BGP (VyOS 1.4)", ln)
     S("NAT (masquerade out of these interfaces)",
@@ -381,9 +388,13 @@ def _ros(cx: _Ctx) -> Config:
             for kind, pfx in (("in", nb.import_deny), ("out", nb.export_deny)):
                 for x in pfx:
                     ln.append(f"/routing filter rule add chain=bgp-{kind}-{tag} rule=\"if (dst in {x}) {{ reject }}\"")
-            if nb.import_deny:
+            if nb.local_pref != 100:
+                ln.append(f'/routing filter rule add chain=bgp-in-{tag} rule="set bgp-local-pref {nb.local_pref}; accept"')
+            if nb.prepend:
+                ln.append(f'/routing filter rule add chain=bgp-out-{tag} rule="set bgp-path-prepend {nb.prepend}; accept"')
+            if nb.import_deny or nb.local_pref != 100:
                 ln.append(f"# then set input.filter=bgp-in-{tag} on connection peer-{tag}, ending the chain with an accept rule")
-            if nb.export_deny:
+            if nb.export_deny or nb.prepend:
                 ln.append(f"# then set output.filter-chain=bgp-out-{tag} on connection peer-{tag}, ending the chain with an accept rule")
         _bgp_notes(cx, b)
     S("BGP (RouterOS 7 syntax)", ln)
@@ -470,7 +481,9 @@ def _pf(cx: _Ctx) -> Config:
             lines.append(f"Neighbor {nb.peer}: remote AS {nb.remote_as}"
                          + (f"; prefix-list deny (inbound) {', '.join(nb.import_deny)}" if nb.import_deny else "")
                          + (f"; prefix-list deny (outbound) {', '.join(nb.export_deny)}" if nb.export_deny else "")
-                         + ("; enable 'Default originate'" if nb.default_originate else ""))
+                         + ("; enable 'Default originate'" if nb.default_originate else "")
+                         + (f"; route-map in: set local-preference {nb.local_pref}" if nb.local_pref != 100 else "")
+                         + (f"; route-map out: prepend AS {b.asn} x{nb.prepend}" if nb.prepend else ""))
         _bgp_notes(cx, b)
         S("BGP", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); " + "; ".join(lines)])
     S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
@@ -536,6 +549,12 @@ def _linux(cx: _Ctx) -> Config:
         for pl, pfx, nb, d in _bgp_plists(b):
             ln += [f"ip prefix-list {pl} seq {5 * (i + 1)} deny {x} le 32" for i, x in enumerate(pfx)]
             ln.append(f"ip prefix-list {pl} seq 999 permit 0.0.0.0/0 le 32")
+        for nb in b.neighbors:
+            tag = nb.peer.replace(".", "_")
+            if nb.local_pref != 100:
+                ln += [f"route-map LP-{tag} permit 10", f" set local-preference {nb.local_pref}"]
+            if nb.prepend:
+                ln += [f"route-map PP-{tag} permit 10", f" set as-path prepend {' '.join([str(b.asn)] * nb.prepend)}"]
         ln += [f"router bgp {b.asn}", " no bgp ebgp-requires-policy"]
         rid = _router_id(cx)
         if rid:
@@ -552,6 +571,10 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} prefix-list OUT-{tag} out")
             if nb.default_originate:
                 ln.append(f"  neighbor {nb.peer} default-originate")
+            if nb.local_pref != 100:
+                ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
+            if nb.prepend:
+                ln.append(f"  neighbor {nb.peer} route-map PP-{tag} out")
         ln.append(" exit-address-family")
         _bgp_notes(cx, b)
     S("BGP: vtysh (FRR)", ln)

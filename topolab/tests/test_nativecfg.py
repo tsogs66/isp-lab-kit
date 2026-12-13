@@ -223,3 +223,19 @@ def test_redistribution_in_native_configs():
     r = nativecfg.generate(net, "e", "routeros").text()
     assert "redistribute=bgp" in r and "output.redistribute=ospf" in r
     assert "redistribute bgp" in nativecfg.generate(net, "e", "pfsense").text()
+
+
+def test_local_pref_and_prepend_in_native_configs():
+    d = {"nodes": [{"name": "e", "role": "router", "kind": "vyos",
+                    "interfaces": [{"name": "wan", "addresses": ["198.51.100.2/30"]}],
+                    "bgp": {"asn": 65001, "neighbors": [{"peer": "198.51.100.1", "remote_as": 65002, "local_pref": 200, "prepend": 2}]}}]}
+    net = from_dict(d)
+    v = nativecfg.generate(net, "e").text()
+    assert "set local-preference 200" in v and "route-map import LP-198_51_100_1" in v
+    assert "set as-path prepend '65001 65001'" in v and "route-map export PP-198_51_100_1" in v
+    f = nativecfg.generate(net, "e", "linux").text()
+    assert " set local-preference 200" in f and " set as-path prepend 65001 65001" in f
+    assert "route-map LP-198_51_100_1 in" in f and "route-map PP-198_51_100_1 out" in f
+    r = nativecfg.generate(net, "e", "routeros").text()
+    assert "set bgp-local-pref 200" in r and "set bgp-path-prepend 2" in r
+    assert "local-preference 200" in nativecfg.generate(net, "e", "pfsense").text()
