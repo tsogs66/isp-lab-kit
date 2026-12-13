@@ -186,3 +186,16 @@ hw(4,'NAT, DHCP, DNS, ACL, HA',[
 'What does an authoritative DNS server hold?|The real records for a zone|Only cached answers|Only reverse records|Only mail|Resolvers cache, authoritative servers own the data.',
 'What should you do before a planned DNS change?|Lower the TTL in advance|Raise the TTL|Delete the zone|Disable DNSSEC|Caches then expire quickly after the change.',
 'You can ping a server by IP address but not by name. What is wrong?|Name resolution|The cable|The default gateway|The speed duplex setting|The network path works, so the naming layer is the problem.']);
+
+hw(5,'Operations',[
+'Why should documentation be updated as part of each change?|Out-of-date diagrams mislead and cause outages|It makes the network faster|It is required by DHCP|It reduces cable length|A wrong diagram is worse than none.',
+'What is a maintenance window?|An agreed, announced time for planned disruption|A hardware fault|A type of switch|A firewall rule|Users are told when to expect interruptions.',
+'What should be ready before implementing a change?|A tested rollback plan|A new logo|More VLANs|A faster server|You need to be able to undo the change quickly.',
+'What is the best order for a change on a live network?|Plan, approve, back up, implement stepwise, verify, document|Implement, hope, document|Document, implement, back up|Approve, implement, plan|Safe change follows a process.',
+'What does RTO measure?|How long the service may be down|How much data may be lost|The number of backups|The link speed|Recovery time objective.',
+'A business can lose at most 15 minutes of data. What does that set?|The RPO, so backups must run at least every 15 minutes|The RTO|The MTU|The VLAN count|RPO decides backup frequency.',
+'A backup has never been restored. What can you say about it?|You do not know if it works|It is guaranteed to work|It is encrypted|It is off site|Only a tested restore proves a backup.',
+'Why keep configuration backups off the device itself?|The device may be the thing that fails|Off-device copies run faster|They save addresses|They replace diagrams|A dead router cannot hand you its own backup.',
+'What does least privilege mean for administrators?|Each gets only the access they need|Everyone shares one account|Admins have no passwords|Nobody may log in|Named accounts with limited rights.',
+'What is a runbook?|Step-by-step instructions for a routine or emergency task|A type of cable tester|A monitoring graph|A VLAN list|It lets any engineer follow the procedure under pressure.',
+'Why test a disaster recovery plan?|To prove it works before a real failure|To slow the network|To save power|To change the subnet mask|Untested plans fail when needed.']);
