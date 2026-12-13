@@ -167,5 +167,12 @@ const GLOSS={
 'soa':'Start of Authority: the DNS record holding the zone administration data such as the serial number and timers.',
 'authoritative server':'A DNS server that holds the real records for a zone, rather than a cached copy.',
 'ttl dns':'In DNS, how long a resolver may cache a record before asking again.',
+'rto':'Recovery time objective: the longest a service may be down after a failure.',
+'rpo':'Recovery point objective: the most recent data you can afford to lose, which sets how often backups run.',
+'rollback':'The prepared way to return to the previous working configuration if a change goes wrong.',
+'maintenance window':'An agreed, announced time when planned changes may cause disruption.',
+'least privilege':'Giving each person or system only the access it needs and nothing more.',
+'segmentation':'Splitting a network into separate zones, with firewall rules between them, to limit what a compromise can reach.',
+'runbook':'Step-by-step written instructions for a routine or emergency task.',
 'baseline':'A record of normal performance and configuration used for comparison during troubleshooting.'
 };
