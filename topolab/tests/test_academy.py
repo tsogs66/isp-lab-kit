@@ -65,5 +65,8 @@ def test_curriculum_content_is_complete_and_consistent():
     assert rep["missing"] == [] and rep["vizMissing"] == [], rep
     assert rep["badq"] == 0
     assert rep["conflicts"] == 0, "same question text with different answers"
+    # answer-length bias: correct option must not be the longest far more often than chance (25%)
+    assert all(b < 0.5 for b in rep["bias"]), rep["bias"]
+    assert rep["extreme"] < 150  # <3% of ~4800 builds (was 243/600 = 40% before balancing), rep["extreme"]
     assert rep["nowhy"] == 0, "every question needs an explanation"
     assert rep["exProblems"] == [], rep["exProblems"]
