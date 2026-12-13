@@ -384,6 +384,8 @@ function balance(q,wrongs){
   return keep.concat(pick2);
 }
 function qBuild(q){let wrongs=uniq((q.w?q.w.slice():shuf(q.pool)).map(String).filter(x=>x!=q.c)).slice(0,3);if(q.w)wrongs=balance(q,wrongs);const opts=shuf([q.c,...wrongs.slice(0,3)]);return{q:q.q,opts,a:opts.indexOf(q.c),why:q.why,tp:q.tp,c:q.c}}
+/* n random unique questions of one tier restricted to the given topics (used for weak-area practice) */
+function drawTopics(t,topics,n){const ok=new Set(topics),seen=new Set(),pool=shuf(BANK[t].filter(x=>ok.has(x.tp)&&!seen.has(x.q)&&seen.add(x.q)));return pool.slice(0,n).map(qBuild)}
 function bankStats(){const o={};Object.keys(BANK).forEach(t=>{const seen=new Set();BANK[t].forEach(x=>seen.add(x.q));o[t]=seen.size});return o}
 function draw(t,n){const seen=new Set(),all=shuf(BANK[t].filter(x=>{if(seen.has(x.q))return false;seen.add(x.q);return true})),by={};all.forEach(x=>(by[x.tp]=by[x.tp]||[]).push(x));const tps=shuf(Object.keys(by)),out=[];let g=0;while(out.length<n&&g++<500){const tp=tps[out.length%tps.length],a=by[tp];if(a.length)out.push(a.pop())}return shuf(out).map(qBuild)}
 
@@ -449,7 +451,7 @@ const SCEN=[
 ex(5,()=>{const s=pick(SCEN)();return{title:'Troubleshooting scenario',html:`<b>Read the evidence, then diagnose.</b>${s.t}`,f:[{l:'Which layer is the fault in?',a:LAYER[s.l],o:LAYER},{l:'Most likely cause',a:CAUSES[s.c],o:CAUSES}],why:`Cause: <b>${CAUSES[s.c]}</b>. Work bottom-up: ${LAYER[s.l]} evidence in the output points to it.`}});
 ex(5,()=>{const sw=pick([12,24,48]),up=pick([2,10,20]);return{title:'Design check',html:`An access switch has <b>${sw}</b> × 1 Gbit/s user ports and a <b>${up}</b> Gbit/s uplink.`,f:[{l:'Oversubscription ratio (n:1, enter n)',a:+(sw/up).toFixed(1),num:1},{l:'Is that acceptable for ordinary office traffic?',a:sw/up<=20?'yes':'no',o:['yes','no']}],why:`${sw} ÷ ${up} = ${(sw/up).toFixed(1)}:1. Typical guidance: access→distribution up to ~20:1 is common for office loads.`}});
 ex(5,()=>{const a=pick([99,99.9,99.99,99.999]);return{title:'Availability',html:`The SLA promises <b>${a}%</b> availability. How many minutes of downtime per year is that (365 days)?`,f:[{l:'Minutes (1 decimal)',a:Math.round(525600*(1-a/100)*10)/10,num:1}],why:'525 600 min × (1 − availability).'}});
-/* live capstone: asks the topolab analyser (the real engine) */
+/* program-based EXERCISE (examples and exercises may use the build; lessons and topics may not): asks the running analyser; returns null if unreachable */
 let LIVE=null;
 async function liveExercise(){try{const y=(await (await fetch('/api/initial')).json()).yaml;const post=async fail=>(await fetch('/api/analyze',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({yaml:y,fail})})).json();
   const base=await post([]);if(!base.ok)throw 0;const cand=[...base.nodes.filter(n=>['switch','firewall','router','olt'].includes(n.role)).map(n=>'node:'+n.name),...base.links.slice(0,12).map(l=>'link:'+l.id)];
