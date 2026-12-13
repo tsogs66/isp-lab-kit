@@ -101,3 +101,8 @@ See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).
 In `topolab serve`, **Office view** shows the network as a pixel-art office: every device is a worker at a desk (servers are robots,
 switches are racks, ISPs are clouds), cables are glowing lines, packets run along the real hop paths of your intents, and status bubbles
 show online / busy / idle / offline / "?" (an intent from that device is broken). Click a worker or a cable to fail it and watch the traffic move. Workers speak (`SEND` / `ROUTE` / `RECEIVE <intent>` as a packet passes, `NO ROUTE!`, `HELP! OFFLINE`), a device you add gets a `NEW HIRE!` popup, and **Floor plan** groups the desks into team rooms (edge, access, switching, services, outside world).
+
+The office view routes every cable as a tidy right-angle corridor with flowing lights (white one way, orange the other) and sends
+**mail**, **images** and **bits** along the real paths: a request goes out, is processed, and the reply comes back (web = mail out, image back;
+RADIUS = mail both ways; ping/DNS = bits). Each worker shows simulated `TX`/`RX` byte counters. These numbers are derived from your intents,
+not measured on a real network. Mouse wheel / pinch zooms, drag pans, and the buttons offer *Fit width* and *Fit all*.

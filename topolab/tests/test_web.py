@@ -118,6 +118,15 @@ def test_index_has_office_view_and_stays_offline():
     from topolab.server import _asset
     html = _asset("web/index.html").decode()
     assert "NETWORK OFFICE" in html and "startOffice" in html and 'id="bV"' in html
+    assert "zoomAt" in html and "buildRoutes" in html and "SIMULATED" in html
     assert "NEW HIRE!" in html and "roomLayout" in html and "HELP! OFFLINE" in html
     import re
     assert not re.search(r'(src|href)="https?://', html)          # still no external resources
+
+
+def test_analyze_intents_carry_proto_and_port():
+    from topolab import webapi
+    from pathlib import Path
+    t = (Path(__file__).parent.parent / "examples" / "isp-lab.topology.yaml").read_text()
+    r = webapi.analyze(t)
+    assert r["intents"] and all("proto" in i and "port" in i for i in r["intents"])

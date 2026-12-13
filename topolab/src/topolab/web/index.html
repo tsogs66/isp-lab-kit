@@ -143,14 +143,14 @@ $('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onc
 $('mc').onclick=()=>$('modal').style.display='none';
 
 // ---- pixel-art office view: every device is a worker at a desk, cables are glowing lines, packets run along real paths
-const FSC=1.35;let Z=3,omode='layers',prevNodes=null;const hires={};let view='diagram',office={raf:0,hit:[],lh:[]};
+const FSC=1.35;let Z=3,omode='layers',prevNodes=null;const hires={},acct={},OV={set:false,z:1,x:0,y:0,mode:'',W:0};let view='diagram',office={raf:0,hit:[],lh:[]};
 const ROOMS={0:['OUTSIDE WORLD','#2a3b55'],1:['OUTSIDE WORLD','#2a3b55'],2:['GATEWAY OPS','#5b2e2e'],3:['WIRING CLOSET','#2d3f2f'],4:['SERVER ROOM / FLOOR','#40305a']};
 const SKIN=['#f1c27d','#c68642','#8d5524','#ffdbac'],HAIR=['#2b1b0e','#6b3f1d','#d6a21f','#7a2fa0','#1d3b8a'];
 const hsh=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
 const TEAMS=[['OUTSIDE WORLD','#3b5b8a'],['EDGE TEAM','#8a3b3b'],['ACCESS TEAM','#3b7a4a'],['SWITCHING TEAM','#8a7a2a'],['SERVICES TEAM','#5a3b8a']];
 const teamOf=n=>n.role=='internet'||n.role=='isp'?0:n.role=='firewall'||n.role=='router'?1:['bng','olt','cpe'].includes(n.role)?2:n.role=='switch'?3:4;
 function roomLayout(){
-  const per=2,DW=88,DH=104,colW=per*DW+16,LW=Math.max(440,2*colW+30),x0=(LW-(2*colW+10))/2,cx=[x0,x0+colW+10],colH=[38,38],pos={},rooms=[];
+  const per=2,DW=88,DH=112,colW=per*DW+16,LW=Math.max(440,2*colW+30),x0=(LW-(2*colW+10))/2,cx=[x0,x0+colW+10],colH=[38,38],pos={},rooms=[];
   TEAMS.forEach((tm,ti)=>{const ns=data.nodes.filter(n=>teamOf(n)==ti);if(!ns.length)return;
     const ci=colH[0]<=colH[1]?0:1,rows=Math.ceil(ns.length/per),r={x:cx[ci],y:colH[ci],w:colW,h:34+rows*DH+6,label:tm[0],color:tm[1]};rooms.push(r);colH[ci]+=r.h+10;
     ns.forEach((n,i)=>{const row=Math.floor(i/per),m=Math.min(per,ns.length-row*per),j=i%per;pos[n.name]={x:Math.round(r.x+colW/2+(j-(m-1)/2)*DW),y:r.y+34+row*DH+56}})});
@@ -160,7 +160,7 @@ function officeLayout(){
   if(omode=='rooms')return roomLayout();
   const N=data.nodes,layers={};N.forEach(n=>{const l=Math.min(LAYER[n.role]??2,4);(layers[l]=layers[l]||[]).push(n)});
   const L=layout(),keys=Object.keys(layers).map(Number).sort((a,b)=>a-b),mx=Math.max(...keys.map(k=>layers[k].length));
-  const LW=Math.max(440,mx*78+40),RH=104,top=34,pos={},rows=[];
+  const LW=Math.max(440,mx*78+40),RH=112,top=34,pos={},rows=[];
   keys.forEach((k,yi)=>{const arr=layers[k].slice().sort((a,b)=>L.pos[a.name].x-L.pos[b.name].x);
     arr.forEach((n,i)=>pos[n.name]={x:Math.round((i+.5)*LW/arr.length),y:top+yi*RH+62});rows.push({k,y:top+yi*RH,h:RH})});
   return {pos,LW,LH:top+keys.length*RH+44,rows};
@@ -168,16 +168,47 @@ function officeLayout(){
 function drawView(){
   cancelAnimationFrame(office.raf);
   $('bV').textContent=view=='office'?'Diagram view':'Office view';$('bM').style.display=view=='office'?'':'none';$('bM').textContent=omode=='rooms'?'Layered view':'Floor plan';$('bV').className=view=='office'?'on':'';
-  if(view=='office')startOffice();else drawDiagram();
+  if(view=='office')startOffice();else{$('dia').style.overflow='';drawDiagram()}
 }
 function startOffice(){
-  const lay=officeLayout(),dia=$('dia');Z=Math.max(1,Math.min(3,Math.floor((dia.clientWidth-4)/lay.LW)));const W=lay.LW*Z,H=lay.LH*Z;
-  dia.innerHTML=`<canvas id="oc" width="${W}" height="${H}" style="image-rendering:pixelated;display:block;cursor:default"></canvas>`;
-  const cv=$('oc'),c=cv.getContext('2d');c.imageSmoothingEnabled=false;
+  const lay=officeLayout(),dia=$('dia');Z=3;dia.style.overflow='hidden';dia.style.position='relative';
+  dia.innerHTML=`<canvas id="oc" style="image-rendering:pixelated;display:block;cursor:grab;touch-action:none;width:100%;height:100%"></canvas>
+   <div id="zc" style="position:absolute;top:8px;right:8px;display:flex;gap:4px;z-index:2"><button id="zIn" title="zoom in">+</button><button id="zOut" title="zoom out">&minus;</button><button id="zW" title="fit width">Fit width</button><button id="zA" title="show everything">Fit all</button></div>
+   <div id="zl" style="position:absolute;left:8px;bottom:6px;font-size:11px;color:#9fd0ff;text-shadow:0 0 3px #000;z-index:2">wheel = zoom · drag = pan · click a worker or cable to fail it · data flow is SIMULATED from your intents</div>`;
+  const cv=$('oc'),c=cv.getContext('2d');cv.width=Math.max(300,dia.clientWidth);cv.height=Math.max(200,dia.clientHeight);c.imageSmoothingEnabled=false;
+  const fitW=()=>{OV.z=cv.width/(lay.LW*Z);OV.x=0;OV.y=0},fitAll=()=>{OV.z=Math.min(cv.width/(lay.LW*Z),cv.height/(lay.LH*Z));OV.x=(cv.width-lay.LW*Z*OV.z)/2;OV.y=0};
+  if(!OV.set||OV.mode!=omode||OV.W!=lay.LW){fitW();OV.set=true;OV.mode=omode;OV.W=lay.LW}
+  const zoomAt=(mx,my,f)=>{const nz=Math.max(.08,Math.min(8,OV.z*f));OV.x=mx-(mx-OV.x)*nz/OV.z;OV.y=my-(my-OV.y)*nz/OV.z;OV.z=nz};
   const R=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(Math.round(x*Z),Math.round(y*Z),Math.round(w*Z),Math.round(h*Z))};
   const T=(t,x,y,col,sz,al)=>{c.font=`bold ${(sz||9)*Z/3*FSC}px "Courier New",monospace`;c.textAlign=al||'center';c.fillStyle='#000a';c.fillText(t,x*Z+1,y*Z+1);c.fillStyle=col||'#fff';c.fillText(t,x*Z,y*Z)};
   const pos=lay.pos,byName={};data.nodes.forEach(n=>byName[n.name]=n);
-  const paths=data.intents.filter(i=>i.ok&&i.path&&i.path.length>1&&i.path.every(p=>pos[p])).map((i,k)=>({pts:i.path,k,name:i.name}));
+  const kindsOf=i=>{const nm=(i.name+' '+i.to).toLowerCase();
+    if(i.port==53)return ['bits','bits'];if(/radius|auth/.test(nm)||i.port==1812||i.port==1813)return ['mail','mail'];
+    if(i.to=='internet'||[80,443,8080,8443].includes(i.port))return ['mail','image'];if(!i.port&&!i.proto)return ['bits','bits'];return ['mail','mail']};
+  const SZ={bits:64,mail:3072,image:184320},fmtB=b=>b<1024?Math.round(b)+'B':b<1048576?(b/1024).toFixed(1)+'KB':(b/1048576).toFixed(2)+'MB';
+  const mk=pts=>{const q=[];pts.forEach(p=>{const l=q[q.length-1];if(!l||l[0]!=p[0]||l[1]!=p[1])q.push(p)});const cum=[0];for(let i=1;i<q.length;i++)cum.push(cum[i-1]+Math.abs(q[i][0]-q[i-1][0])+Math.abs(q[i][1]-q[i-1][1]));return {pts:q,cum,len:cum[cum.length-1]||1}};
+  const pointAt=(rt,d)=>{d=Math.max(0,Math.min(rt.len,d));for(let i=1;i<rt.pts.length;i++)if(d<=rt.cum[i]){const q=(d-rt.cum[i-1])/((rt.cum[i]-rt.cum[i-1])||1);return {x:rt.pts[i-1][0]+(rt.pts[i][0]-rt.pts[i-1][0])*q,y:rt.pts[i-1][1]+(rt.pts[i][1]-rt.pts[i-1][1])*q}}const e=rt.pts[rt.pts.length-1];return {x:e[0],y:e[1]}};
+  const rev=rt=>mk(rt.pts.slice().reverse());
+  function buildRoutes(){
+    const per={},slot={},grp={},out={};
+    data.links.forEach(l=>{(per[l.a]=per[l.a]||[]).push(l);(per[l.b]=per[l.b]||[]).push(l)});
+    Object.entries(per).forEach(([nm,ls])=>{ls.sort((p,q)=>{const o=x=>pos[x.a===nm?x.b:x.a].x;return o(p)-o(q)||p.id.localeCompare(q.id)});ls.forEach((l,i)=>slot[nm+'|'+l.id]=(i-(ls.length-1)/2)*4.2)});
+    data.links.forEach(l=>{const a=pos[l.a],b=pos[l.b],k=Math.abs(a.y-b.y)<24?'s'+Math.round(a.y):'d'+Math.round(Math.min(a.y,b.y))+'-'+Math.round(Math.max(a.y,b.y));(grp[k]=grp[k]||[]).push(l)});
+    Object.values(grp).forEach(g=>{g.sort((p,q)=>(pos[p.a].x+pos[p.b].x)-(pos[q.a].x+pos[q.b].x));g.forEach((l,i)=>{
+      const a=pos[l.a],b=pos[l.b],ax=a.x+slot[l.a+'|'+l.id],bx=b.x+slot[l.b+'|'+l.id];let pts;
+      if(Math.abs(a.y-b.y)<24){const yl=a.y-46-i*3.5;pts=[[ax,a.y],[ax,yl],[bx,yl],[bx,b.y]]}
+      else{const ym=(a.y+b.y)/2+(i-(g.length-1)/2)*4;pts=[[ax,a.y],[ax,ym],[bx,ym],[bx,b.y]]}
+      out[l.id]=mk(pts)})});
+    return out;
+  }
+  const routes=buildRoutes();
+  function chain(u,v){ // shortest chain of live cables from u to v (the path lists only L3 hops; switches in between are bridged)
+    const dead=l=>!l.alive||fail.has('link:'+l.id),seen={[u]:null},q=[u];
+    while(q.length){const x=q.shift();if(x==v)break;data.links.forEach(l=>{if(dead(l))return;const y=l.a==x?l.b:l.b==x?l.a:null;if(y&&!(y in seen)){seen[y]={from:x,l};q.push(y)}})}
+    if(!(v in seen))return null;const out=[];for(let x=v;seen[x];x=seen[x].from)out.unshift({l:seen[x].l,from:seen[x].from});return out}
+  function fullRoute(names){let pts=[];for(let i=0;i<names.length-1;i++){const ch=chain(names[i],names[i+1]);if(!ch)return null;
+      ch.forEach(h=>{const rt=routes[h.l.id];pts=pts.concat(h.l.a==h.from?rt.pts:rt.pts.slice().reverse())})}return mk(pts)}
+  const paths=data.intents.filter(i=>i.ok&&i.path&&i.path.length>1&&i.path.every(p=>pos[p])).map((i,k)=>{const rt=fullRoute(i.path);return rt?{pts:i.path,k,name:i.name,rt,rv:rev(rt),kinds:kindsOf(i),cyc:2*rt.len+50}:null}).filter(Boolean);
   const traffic={};paths.forEach(p=>p.pts.forEach(n=>traffic[n]=(traffic[n]||0)+1));
   const broken={};data.intents.filter(i=>!i.ok).forEach(i=>{(broken[i.from]=broken[i.from]||[]).push(i)});
   const pair={};data.links.forEach(l=>{const k=[l.a,l.b].sort().join('|');(pair[k]=pair[k]||[]).push(l)});
@@ -197,12 +228,16 @@ function startOffice(){
   }
   const h0=r=>r.h-9;
   function plant(x,y){R(x,y,6,5,'#8a4b1f');R(x-2,y-8,10,8,'#2f9e44');R(x,y-11,6,5,'#51cf66')}
-  function cable(a,b,l,off,t){
-    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,ox=-dy/len*off,oy=dx/len*off,down=fail.has('link:'+l.id)||!l.alive;
-    const x1=a.x+ox,y1=a.y+oy,x2=b.x+ox,y2=b.y+oy,col=down?'#ff5c6c':l.stp_blocked?'#8aa0b5':(COL[l.role]||'#7fdcff');
-    const steps=Math.floor(len/2);for(let i=0;i<=steps;i++){if(down&&i%3==1)continue;if(l.stp_blocked&&i%2)continue;const q=i/steps;R(x1+(x2-x1)*q,y1+(y2-y1)*q,1.6,1.6,i%7==Math.floor(t*6)%7&&!down?'#fff':col)}
-    const mx=(x1+x2)/2,my=(y1+y2)/2;if(down){R(mx-3,my-3,6,6,'#ff5c6c');T('X',mx,my+3,'#fff',8)}
-    office.lh.push({id:l.id,x1,y1,x2,y2,title:`${l.id} ${l.a}:${l.a_if} <-> ${l.b}:${l.b_if}  VLANs ${l.vlans.join(',')||'none'}${l.stp_blocked?' (STP blocked)':''}`});
+  function cable(l,t){
+    const rt=routes[l.id];if(!rt)return;const down=fail.has('link:'+l.id)||!l.alive,col=down?'#ff5c6c':l.stp_blocked?'#8aa0b5':(COL[l.role]||'#7fdcff');
+    const seg=(w,colr,dash)=>{for(let i=1;i<rt.pts.length;i++){const [x1,y1]=rt.pts[i-1],[x2,y2]=rt.pts[i];
+      if(dash){const n=Math.floor((Math.abs(x2-x1)+Math.abs(y2-y1))/3);for(let k=0;k<=n;k+=2){const q=n?k/n:0;R(x1+(x2-x1)*q-w/2,y1+(y2-y1)*q-w/2,w,w,colr)}}
+      else if(y1==y2)R(Math.min(x1,x2)-w/2,y1-w/2,Math.abs(x2-x1)+w,w,colr);else R(x1-w/2,Math.min(y1,y2)-w/2,w,Math.abs(y2-y1)+w,colr)}};
+    seg(3.4,'#2a140799');seg(1.6,col+(down?'':'cc'),down||l.stp_blocked);
+    if(!down&&!l.stp_blocked){const sp=(t*22)%14;for(let d=sp;d<rt.len;d+=14){const p=pointAt(rt,d);R(p.x-.8,p.y-.8,1.6,1.6,'#ffffff')}
+      for(let d=rt.len-sp;d>0;d-=14){const p=pointAt(rt,d);R(p.x-.8,p.y-.8,1.6,1.6,'#ffb347')}}
+    if(down){const m=pointAt(rt,rt.len/2);R(m.x-3,m.y-3,6,6,'#ff5c6c');T('X',m.x,m.y+3,'#fff',8)}
+    office.lh.push({id:l.id,pts:rt.pts,title:`${l.id} ${l.a}:${l.a_if} <-> ${l.b}:${l.b_if}  VLANs ${l.vlans.join(',')||'none'}${l.stp_blocked?' (STP blocked)':''}${down?'  DOWN':''}\nclick to ${down?'restore':'fail'} it`});
   }
   const alien0=r=>r=='server';
   function worker(n,p,t){
@@ -248,7 +283,7 @@ function startOffice(){
     }
     const nm=n.name.toUpperCase(),rl=(role.toUpperCase()+'_AGENT');
     c.font=`bold ${3*Z*FSC}px "Courier New",monospace`;const tw=Math.ceil(c.measureText(nm).width/Z)+4;
-    const ty=y+((role=='internet'||role=='isp')?12:31);R(x-tw/2,ty,tw,8,'#000d');T(nm,x,ty+6.5,'#fff',9);T(rl,x,ty+14,'#ffe9a8',7);
+    const ty=y+((role=='internet'||role=='isp')?12:31);R(x-tw/2,ty,tw,8,'#000d');T(nm,x,ty+6.5,'#fff',9);T(rl,x,ty+14,'#ffe9a8',7);{const a=acct[n.name]||{tx:0,rx:0};T(`TX ${fmtB(a.tx)} RX ${fmtB(a.rx)}`,x,ty+21,'#7fdcff',6.5)}
     const b=st=='?'?'?':st,bw=b=='?'?9:Math.ceil(c.measureText(b).width/Z)+6,by=y-36*K/1.35-6;
     R(x-bw/2-1,by,bw+2,10,'#000');R(x-bw/2,by+1,bw,8,sc);T(b,x,by+7.5,st=='?'||st=='warning'||st=='busy'?'#1a1000':'#fff',8);R(x-1,by+10,2,2,'#000');R(x-1,by+9,2,2,sc);
     const hire=hires[n.name]&&Date.now()-hires[n.name]<9000;
@@ -259,20 +294,20 @@ function startOffice(){
       R(x-w/2,hy,w,11,ph?'#ffd23f':'#fff3a0');R(x-w/2,hy,w,1,'#fff');T('NEW HIRE!',x,hy+8.5,'#3a2a00',9);
       [[-26,-20],[24,-16],[-20,6],[26,8],[0,-44]].forEach(([dx,dy],i)=>{if((Math.floor(t*5)+i)%3){R(x+dx,y+dy,1,5,'#ffe066');R(x+dx-2,y+dy+2,5,1,'#ffe066')}});
       if(!alien0(role)&&role!='internet'&&role!='isp'&&role!='switch'&&role!='olt'){Q(-10,-24,13,3,'#111');Q(-8,-26,9,2,'#111');Q(3,-24,1,6,'#ffd23f')}}
-    office.hit.push({n:n.name,x:x-22,y:y-38,w:44,h:78,title:`${n.name} (${n.role}${n.model?', '+n.model:''}) ${st}${n.ha?'  HA '+n.ha:''}${broken[n.name]?'\n'+broken[n.name].map(i=>i.name+': '+i.reason).join('\n'):''}\nclick to ${down?'restore':'fail'} it`});
+    office.hit.push({n:n.name,x:x-22,y:y-38,w:44,h:78,title:`${n.name} (${n.role}${n.model?', '+n.model:''}) ${st}${n.ha?'  HA '+n.ha:''}${broken[n.name]?'\n'+broken[n.name].map(i=>i.name+': '+i.reason).join('\n'):''}\nsent ${fmtB((acct[n.name]||{tx:0}).tx)} / received ${fmtB((acct[n.name]||{rx:0}).rx)} (simulated)\nclick to ${down?'restore':'fail'} it`});
   }
   let near={};
-  function pktPos(path,k,t){
-    const P=path.map(n=>pos[n]);let tot=0;const seg=[];for(let i=0;i<P.length-1;i++){const d=Math.hypot(P[i+1].x-P[i].x,P[i+1].y-P[i].y);seg.push(d);tot+=d}
-    let d=((t*38+k*53)%(tot+30));if(d>tot)return null;
-    for(let i=0;i<seg.length;i++){if(d<=seg[i]){const q=d/seg[i];return {x:P[i].x+(P[i+1].x-P[i].x)*q,y:P[i].y+(P[i+1].y-P[i].y)*q}}d-=seg[i]}return null;
-  }
-  function packet(path,k,t,label){
-    const P=path.map(n=>pos[n]);let tot=0;const seg=[];for(let i=0;i<P.length-1;i++){const d=Math.hypot(P[i+1].x-P[i].x,P[i+1].y-P[i].y);seg.push(d);tot+=d}
-    let d=((t*38+k*53)%(tot+30));if(d>tot)return;
-    for(let i=0;i<seg.length;i++){if(d<=seg[i]){const q=d/seg[i],x=P[i].x+(P[i+1].x-P[i].x)*q,y=P[i].y+(P[i+1].y-P[i].y)*q;R(x-3,y-3,6,6,'#3df0ff55');R(x-2,y-2,4,4,'#3df0ff');R(x-1,y-1,2,2,'#fff');
-      if(k<4){const lb=(label||'').toUpperCase().replace(/-/g,' ').slice(0,14);c.font=`bold ${2.6*Z*FSC}px "Courier New",monospace`;const w=Math.ceil(c.measureText(lb).width/Z)+4;R(x-w/2,y-12,w,7,'#fff');R(x-w/2,y-12,w,1,'#cfe8ff');T(lb,x,y-6.6,'#10202f',7.5)}return}d-=seg[i]}
-  }
+  function sprite(kind,x,y,t){x=Math.round(x);y=Math.round(y);
+    if(kind=='mail'){R(x-6,y-4,12,8,'#000');R(x-5,y-3,10,6,'#fff');R(x-5,y-3,10,1,'#d5dde8');for(let i=0;i<4;i++){R(x-5+i,y-3+i*.75,1,1,'#b0bccd');R(x+4-i,y-3+i*.75,1,1,'#b0bccd')}R(x-1,y,2,2,'#e74c3c')}
+    else if(kind=='image'){R(x-7,y-6,14,12,'#000');R(x-6,y-5,12,10,'#fff');R(x-5,y-4,10,8,'#7fc8ff');R(x+1,y-3,2,2,'#ffd23f');R(x-5,y,10,4,'#3cb371');R(x-3,y-1,4,2,'#2e8b57')}
+    else{const s2=['1 0 1','0 1 1','1 1 0','0 0 1'][Math.floor(t*6)%4];T(s2,x,y+2,'#7dffb0',9)}}
+  function travelers(t){const tr=[];paths.forEach(p=>{for(let i=0;i<3;i++){const d=((t*34+i*p.cyc/3+p.k*47)%p.cyc);
+      if(d<p.rt.len){const q=pointAt(p.rt,d);tr.push({...q,kind:p.kinds[0],back:false,p,i,pr:d/p.rt.len})}
+      else if(d>=p.rt.len+25&&d<2*p.rt.len+25){const q=pointAt(p.rv,d-p.rt.len-25);tr.push({...q,kind:p.kinds[1],back:true,p,i,pr:(d-p.rt.len-25)/p.rt.len})}
+      else if(d>=p.rt.len&&d<p.rt.len+25){const e=p.rt.pts[p.rt.pts.length-1];if(Math.floor(t*8)%2){R(e[0]-1,e[1]-8,2,6,'#ffe066');R(e[0]-3,e[1]-6,6,2,'#ffe066')}}}});return tr}
+  function account(dt){paths.forEach(p=>{const f=3*dt/(p.cyc/34),rb=SZ[p.kinds[0]]*f,sb=SZ[p.kinds[1]]*f,n=p.pts.length;
+    p.pts.forEach((nm,i)=>{const a=acct[nm]=acct[nm]||{tx:0,rx:0};
+      if(i==0){a.tx+=rb;a.rx+=sb}else if(i==n-1){a.rx+=rb;a.tx+=sb}else{a.tx+=rb+sb;a.rx+=rb+sb}})})}
   function memory(t){
     const bx=lay.LW-26,by=34,nb=data.diagnostics.filter(d=>d.level!='info').length;
     R(bx,by+6,12,10,'#c6d0dc');R(bx+1,by+7,10,8,'#9aa7b8');R(bx+3,by+9,2,2,'#2ecc71');R(bx+7,by+9,2,2,'#2ecc71');R(bx+5,by+2,2,4,'#ffd23f');R(bx+4,by+1,4,2,blinkc(t)?'#ff5c6c':'#ffd23f');
@@ -283,25 +318,42 @@ function startOffice(){
     const y0=lay.LH-40;R(0,y0,lay.LW,40,'#0f1720ee');R(0,y0,lay.LW,1,'#3df0ff');
     const lines=data.intents.slice(0,4).map(i=>i.ok?[`OK   ${i.from} -> ${i.to}  ${i.expect=='reachable'?'works':'blocked as intended'}${i.path&&i.path.length?' via '+i.path.slice(1,-1).join(', '):''}`,'#3ddc97']:[`FAIL ${i.from} -> ${i.to}: ${(i.reason||'').slice(0,90)}`,'#ff5c6c']);
     lines.forEach((l,i)=>T(l[0],6,y0+9+i*8,l[1],8,'left'));
+    sprite('mail',lay.LW-176,y0+23,t);T('MAIL',lay.LW-166,y0+26,'#fff',7,'left');sprite('image',lay.LW-132,y0+23,t);T('IMAGE',lay.LW-122,y0+26,'#fff',7,'left');T('1 0 1 BITS',lay.LW-84,y0+26,'#7dffb0',7,'left');T('SIMULATED FROM YOUR INTENTS, NOT MEASURED',lay.LW-6,y0+36,'#8aa0b5',6.5,'right');
     const nb=data.diagnostics.filter(d=>d.level=='error').length;T(`WATCH PACKETS THINK, WORK AND FAIL OVER!  ${data.nodes.length} workers · ${data.links.length} cables · ${nb} errors`,lay.LW-6,y0+9,'#9fd0ff',8,'right');
   }
-  const t0=performance.now();
+  const t0=performance.now();let last=0;
   (function frame(){
-    const t=(performance.now()-t0)/1000;floor();
-    near={};paths.forEach(p=>{const q=pktPos(p.pts,p.k,t);if(!q)return;p.pts.forEach((nm,i)=>{const d=Math.hypot(pos[nm].x-q.x,pos[nm].y-q.y);
-      if(d<32&&(!near[nm]||d<near[nm].d))near[nm]={d,txt:(i==0?'SEND ':i==p.pts.length-1?'RECEIVE ':'ROUTE ')+p.name.toUpperCase().replace(/-/g,' ').slice(0,16)}})});
-    Object.values(pair).forEach(ls=>ls.forEach((l,i)=>cable(pos[l.a],pos[l.b],l,(i-(ls.length-1)/2)*7,t)));
+    const t=(performance.now()-t0)/1000,dt=Math.min(.1,t-last);last=t;office.hit=[];office.lh=[];
+    c.setTransform(1,0,0,1,0,0);c.fillStyle='#0b121a';c.fillRect(0,0,cv.width,cv.height);c.setTransform(OV.z,0,0,OV.z,OV.x,OV.y);c.imageSmoothingEnabled=false;
+    floor();
+    const tr=travelers(t);account(dt);near={};
+    tr.forEach(q=>{const P=q.p.pts;P.forEach((nm,i)=>{const d=Math.hypot(pos[nm].x-q.x,pos[nm].y-q.y);if(d<30&&(!near[nm]||d<near[nm].d)){const lb=q.p.name.toUpperCase().replace(/-/g,' ').slice(0,16),n=P.length-1;
+      near[nm]={d,txt:q.back?(i==n?'REPLY ':i==0?'GOT REPLY ':'ROUTE REPLY ')+(i==0||i==n?lb:''):(i==0?'SEND ':i==n?'RECEIVE ':'ROUTE ')+lb}}})});
+    data.links.forEach(l=>cable(l,t));
     if(!lay.rooms){plant(10,lay.LH-52);plant(lay.LW-16,lay.LH-52)}
+    tr.forEach(q=>sprite(q.kind,q.x,q.y,t));
     data.nodes.slice().sort((a,b)=>pos[a.name].y-pos[b.name].y).forEach(n=>worker(n,pos[n.name],t));
-    paths.forEach(p=>packet(p.pts,p.k,t,p.name));memory(t);feed(t);
+    tr.filter(q=>q.i==0&&q.p.k<4).forEach(q=>{const lb=q.p.name.toUpperCase().replace(/-/g,' ').slice(0,14);c.font=`bold ${2.6*Z*FSC}px "Courier New",monospace`;const w=Math.ceil(c.measureText(lb).width/Z)+4;R(q.x-w/2,q.y-13,w,7,'#fff');R(q.x-w/2,q.y-13,w,1,'#cfe8ff');T(lb,q.x,q.y-7.6,'#10202f',7.5)});
+    memory(t);feed(t);
     office.raf=requestAnimationFrame(frame);
   })();
-  const at=e=>{const r=cv.getBoundingClientRect(),sx=cv.width/r.width;return {x:(e.clientX-r.left)*sx/Z,y:(e.clientY-r.top)*sx/Z}};
+  const world=e=>{const r=cv.getBoundingClientRect(),k=cv.width/r.width,mx=(e.clientX-r.left)*k,my=(e.clientY-r.top)*k;return {mx,my,x:(mx-OV.x)/OV.z/Z,y:(my-OV.y)/OV.z/Z}};
+  const segD=(pt,a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],q=Math.max(0,Math.min(1,((pt.x-a[0])*dx+(pt.y-a[1])*dy)/(dx*dx+dy*dy||1)));return Math.hypot(a[0]+dx*q-pt.x,a[1]+dy*q-pt.y)};
   const find=pt=>{const n=office.hit.find(h=>pt.x>=h.x&&pt.x<=h.x+h.w&&pt.y>=h.y&&pt.y<=h.y+h.h);if(n)return {node:n};
-    const l=office.lh.find(l=>{const dx=l.x2-l.x1,dy=l.y2-l.y1,q=Math.max(0,Math.min(1,((pt.x-l.x1)*dx+(pt.y-l.y1)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(l.x1+dx*q-pt.x,l.y1+dy*q-pt.y)<3.5});return l?{link:l}:null};
-  cv.onmousemove=e=>{const f=find(at(e));cv.style.cursor=f?'pointer':'default';cv.title=f?(f.node?f.node.title:f.link.title):''};
-  cv.onclick=e=>{const f=find(at(e));if(f)toggle(f.node?'node:'+f.node.n:'link:'+f.link.id)};
+    const l=office.lh.find(l=>{for(let i=1;i<l.pts.length;i++)if(segD(pt,l.pts[i-1],l.pts[i])<3.5/Math.max(.6,OV.z*Z/3))return true;return false});return l?{link:l}:null};
+  const ptrs=new Map();let drag=null,lastD=0;
+  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});drag={x:e.clientX,y:e.clientY,ox:OV.x,oy:OV.y,moved:false};if(ptrs.size==2){const [a,b]=[...ptrs.values()];lastD=Math.hypot(a.x-b.x,a.y-b.y)}};
+  cv.onpointermove=e=>{
+    if(!ptrs.has(e.pointerId)){const f=find(world(e));cv.style.cursor=f?'pointer':'grab';cv.title=f?(f.node?f.node.title:f.link.title):'';return}
+    ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(ptrs.size==2){const [a,b]=[...ptrs.values()],d=Math.hypot(a.x-b.x,a.y-b.y),r=cv.getBoundingClientRect(),k=cv.width/r.width;if(lastD)zoomAt(((a.x+b.x)/2-r.left)*k,((a.y+b.y)/2-r.top)*k,d/lastD);lastD=d;drag.moved=true;return}
+    if(drag){const r=cv.getBoundingClientRect(),k=cv.width/r.width,dx=(e.clientX-drag.x)*k,dy=(e.clientY-drag.y)*k;if(Math.hypot(dx,dy)>4)drag.moved=true;if(drag.moved){OV.x=drag.ox+dx;OV.y=drag.oy+dy;cv.style.cursor='grabbing'}}};
+  cv.onpointerup=e=>{if(drag&&!drag.moved&&ptrs.size==1){const f=find(world(e));if(f)toggle(f.node?'node:'+f.node.n:'link:'+f.link.id)}ptrs.delete(e.pointerId);if(!ptrs.size)drag=null;lastD=0};
+  cv.onpointercancel=e=>{ptrs.delete(e.pointerId);drag=null};
+  cv.addEventListener('wheel',e=>{e.preventDefault();const w=world(e);zoomAt(w.mx,w.my,e.deltaY<0?1.15:1/1.15)},{passive:false});
+  $('zIn').onclick=()=>zoomAt(cv.width/2,cv.height/2,1.3);$('zOut').onclick=()=>zoomAt(cv.width/2,cv.height/2,1/1.3);$('zW').onclick=fitW;$('zA').onclick=fitAll;
 }
+let rz=0;window.addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(()=>{if(view=='office')drawView()},250)});
 $('bM').onclick=()=>{omode=omode=='rooms'?'layers':'rooms';drawView()};
 $('bV').onclick=()=>{view=view=='office'?'diagram':'office';drawView()};
 
