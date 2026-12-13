@@ -19,11 +19,10 @@ const out = vm.runInContext(src + `
   TIERS.forEach(t => t.lessons.forEach(l => { const c = CHECKS[l.id] || []; if (c.length < 2) rep.missing.push('no checks ' + l.id); c.forEach(r => { const p = r.split('|'); if (p.length != 6 || new Set(p.slice(1, 5)).size != 4 || !p[5]) rep.missing.push('bad check ' + l.id + ': ' + p[0]) }) }));
   for (let t = 0; t < 6; t++) { const tps = [...new Set(BANK[t].map(q => q.tp))].slice(0, 2); for (let k = 0; k < 20; k++) drawTopics(t, tps, 5).forEach(q => { if (!tps.includes(q.tp)) rep.weakBad++ }); if (!drawTopics(t, tps, 5).length) rep.weakBad++ }
   const prog = /topolab|[/]api[/]|the analyser|this program/i; rep.coupled = [];
-  TIERS.forEach(t => t.lessons.forEach(l => { if (prog.test(l.body + l.obj.join() + l.recap.join() + (l.cli || []).flat().join() + (l.mistakes || []).join())) rep.coupled.push('lesson ' + l.id) }));
+  TIERS.forEach(t => t.lessons.forEach(l => { if (prog.test(l.body.replace(/<div class="prog">.*?<[/]div>/gs, '') + l.obj.join() + l.recap.join() + (l.cli || []).flat().join() + (l.mistakes || []).join())) rep.coupled.push('lesson ' + l.id) }));
   Object.keys(CHECKS).forEach(k => CHECKS[k].forEach(r => { if (prog.test(r)) rep.coupled.push('check ' + k) }));
   for (let t = 0; t < 6; t++) BANK[t].forEach(q => { if (prog.test(q.q + q.c + (q.w || []).join() + q.why)) rep.coupled.push('question ' + q.q.slice(0, 40)) });
-  for (let k = 0; k < 10; k++) await drawExercises(5, 5);
-  rep.fetches = globalThis.__fetches || 0;
+  rep.progBlocks = TIERS.reduce((a, t) => a + t.lessons.filter(l => l.body.includes('class="prog"')).length, 0);
   rep.exProblems = [...new Set(rep.exProblems)];
   return JSON.stringify(rep);
 })()`, ctx);

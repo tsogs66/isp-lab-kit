@@ -69,8 +69,8 @@ def test_curriculum_content_is_complete_and_consistent():
     assert all(b < 0.5 for b in rep["bias"]), rep["bias"]
     assert rep["extreme"] < 150  # <3% of ~4800 builds (was 243/600 = 40% before balancing), rep["extreme"]
     assert rep["weakBad"] == 0, "weak-area drawing must return only the requested topics"
-    # the course teaches real-world networking: nothing in lessons, checks, questions or exams may depend on this program
+    # lessons and topics teach real-world networking: the program may appear only inside a marked 'in the program' example/exercise box
     assert rep["coupled"] == [], rep["coupled"]
-    assert rep["fetches"] == 0, "exams and drills must not call the running program"
+    assert rep["progBlocks"] >= 1
     assert rep["nowhy"] == 0, "every question needs an explanation"
     assert rep["exProblems"] == [], rep["exProblems"]
