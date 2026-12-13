@@ -43,7 +43,6 @@ hw(0,'Concepts',[
 'What does "uplink" mean?|A link towards a higher layer or the rest of the network|A broken link|A wireless link only|A VLAN|Access switches have uplinks to distribution switches.',
 'What is a server farm or data centre?|A facility or room holding many servers and network gear|A school lab|A single router|A cable type|Services run there for many users.',
 'What is cloud computing in networking terms?|Using remote shared resources over the Internet or private WANs|A weather service|A topology|A VLAN|The network is the path to those resources.',
-'What is a LAN switch uplink usually made of at higher speed?|Fibre or high-grade copper|Telephone wire|Coax only|String|10G and above often use fibre.',
 'What does DHCP typically NOT provide?|A MAC address|An IP address|A default gateway|DNS servers|MACs come from the NIC.',
 'What happens at the Physical layer when data is sent?|Bits are converted into signals on the medium|Routes are chosen|Ports are assigned|Names are resolved|It deals with voltage, light and radio.',
 'What problem does the Session layer address?|Establishing, managing and ending dialogues between applications|Routing|Cabling|Addressing|It is rarely a separate layer in TCP/IP.',

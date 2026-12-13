@@ -7,7 +7,7 @@ const BANK={0:[],1:[],2:[],3:[],4:[],5:[]};
 /* handwritten: 'question|correct|wrong1|wrong2|wrong3|explanation' */
 const hw=(t,tp,rows)=>rows.forEach(r=>{const p=r.split('|');BANK[t].push({t,tp,q:p[0],c:p[1],w:p.slice(2,5),why:p[5]||''})});
 /* table-driven: every row yields a question; distractors come from the same column */
-const tab=(t,tp,rows,defs,extra)=>defs.forEach(d=>{const pool=uniq(rows.map(r=>String(r[d.j])).concat(extra&&extra[d.j]||[]));rows.forEach(r=>{BANK[t].push({t,tp,q:d.f(r),c:String(r[d.j]),pool,why:d.why?d.why(r):''})})});
+const tab=(t,tp,rows,defs,extra)=>defs.forEach(d=>{const pool=uniq(rows.map(r=>String(r[d.j])).concat(extra&&extra[d.j]||[]));rows.forEach(r=>{BANK[t].push({t,tp,q:d.f(r),c:String(r[d.j]),pool,why:d.why?d.why(r):(Array.isArray(r)?r.join(' — '):'')})})});
 const num=(t,tp,q,c,w,why)=>BANK[t].push({t,tp,q,c:String(c),w:w.map(String),why:why||''});
 const spread=(v,k=3,lo=0)=>{const s=new Set();let g=0;while(s.size<k&&g++<200){const d=pick([-3,-2,-1,1,2,3,4,-4,5,-5,8,-8,16]);const x=typeof v=='number'&&Number.isInteger(v)?v+d*Math.max(1,Math.round(Math.abs(v)/10)||1):v;if(x!==v&&x>=lo)s.add(x)}return[...s]};
 const b8=n=>n.toString(2).padStart(8,'0');
@@ -147,7 +147,7 @@ tab(1,'Ethernet standards',[['10BASE-T','10 Mbit/s','Cat3 UTP','100 m'],['100BAS
 tab(1,'Connectors & modules',[['RJ45','8-pin connector for twisted pair Ethernet'],['LC','small duplex fibre connector used on SFPs'],['SC','larger push-pull square fibre connector'],['ST','bayonet-style round fibre connector'],['MPO/MTP','multi-fibre connector used for 40G/100G parallel optics'],['SFP','1 Gbit/s hot-swappable transceiver'],['SFP+','10 Gbit/s hot-swappable transceiver'],['QSFP28','100 Gbit/s transceiver form factor'],['F-connector','threaded coax connector used for cable TV/DOCSIS'],['RJ11','telephone/DSL connector with 2–6 pins']],[
  {j:1,f:r=>`What is ${r[0]} (connector or module)?`},{j:0,f:r=>`Which connector or module is described as: "${r[1]}"?`}]);
 tab(1,'T568B pin-out',[[1,'white/orange','transmit +'],[2,'orange','transmit −'],[3,'white/green','receive +'],[4,'blue','used by gigabit / PoE'],[5,'white/blue','used by gigabit / PoE'],[6,'green','receive −'],[7,'white/brown','used by gigabit / PoE'],[8,'brown','used by gigabit / PoE']],[
- {j:1,f:r=>`In the T568B standard, what colour is pin ${r[0]}?`},{j:2,f:r=>`On a 10/100 NIC, what is pin ${r[0]} (${r[1]}) used for?`,why:r=>''}],{2:['transmit +','transmit −','receive +','receive −','used by gigabit / PoE']});
+ {j:1,f:r=>`In the T568B standard, what colour is pin ${r[0]}?`},{j:2,f:r=>`On a 10/100 NIC, what is pin ${r[0]} (${r[1]}) used for?`,why:r=>`Pin ${r[0]} (${r[1]}): ${r[2]}. 10/100BASE-T uses only pins 1, 2, 3 and 6; gigabit and PoE use all eight.`}],{2:['transmit +','transmit −','receive +','receive −','used by gigabit / PoE']});
 tab(1,'Cable categories',[['Cat5','100 Mbit/s'],['Cat5e','1 Gbit/s'],['Cat6','1 Gbit/s (10 Gbit/s to ~55 m)'],['Cat6a','10 Gbit/s to 100 m'],['Cat8','25/40 Gbit/s to 30 m']],[
  {j:1,f:r=>`What is ${r[0]} cable best known for?`},{j:0,f:r=>`Which cable category matches: ${r[1]}?`}]);
 tab(1,'PoE standards',[['IEEE 802.3af (PoE)','15.4 W'],['IEEE 802.3at (PoE+)','30 W'],['IEEE 802.3bt Type 3','60 W'],['IEEE 802.3bt Type 4','90–100 W']],[{j:1,f:r=>`How much power can a port deliver (at the source) under ${r[0]}?`},{j:0,f:r=>`Which PoE standard provides up to ${r[1]} per port?`}]);
@@ -217,7 +217,7 @@ tab(2,'STP states',[['Blocking (802.1D)','Receives BPDUs only, no forwarding or 
  for(let k=0;k<10;k++){const v=pick([2,3,4,5,6,8]);num(2,'Counting',`A switch has ${v} VLANs configured, no router attached. How many broadcast domains exist?`,v,spread(v,3,1),`Each VLAN is a separate broadcast domain; without a Layer 3 device they cannot talk.`)}
  for(let k=0;k<10;k++){const p=pick([46,64,100,512,1000,1500]);num(2,'Frames',`An Ethernet II frame carries a ${p}-byte payload (no padding needed). What is the total frame size without a VLAN tag?`,p+18,[p+14,p+22,p+4],`14-byte header + payload + 4-byte FCS = payload + 18.`)}
  for(let k=0;k<10;k++){const m=pick([2,4,8]),s=pick([1,10]);num(2,'LAG',`${m} × ${s} Gbit/s links form a LACP bundle. What is the maximum for a single flow and the aggregate?`,`${s} Gbit/s and ${m*s} Gbit/s`,[`${m*s} Gbit/s and ${m*s} Gbit/s`,`${s} Gbit/s and ${s} Gbit/s`,`${m*s} Gbit/s and ${s} Gbit/s`],'Flows are hashed to one member link: one flow cannot exceed a member speed.')}
- for(let k=0;k<10;k++){const a=1+rnd(4094),w=[a+1,a+10,4095-(a%4090)].filter(x=>x!=a&&x>0);num(2,'VLAN IDs',`Which VLAN ID is valid for normal use on a trunk?`,String(a),['0','4095','4096'],'Usable IDs are 1–4094; 0 and 4095 are reserved and 4096 does not exist in 12 bits.')}}
+ for(let k=0;k<10;k++){num(2,'VLAN IDs',`Which of these is NOT a usable VLAN ID on a trunk?`,'4095',[String(1+rnd(100)),String(101+rnd(900)),String(1001+rnd(3000))],'Usable IDs are 1–4094; 0 and 4095 are reserved and 4096 does not exist in 12 bits.')}}
 
 /* ======================= TIER 3: Layer 3 addressing ======================= */
 hw(3,'IPv4 basics',[
@@ -365,7 +365,25 @@ tab(5,'Fault layer',[['Cut cable','Layer 1'],['Duplex mismatch','Layer 1–2'],[
  for(let k=0;k<12;k++){const n=pick([3,4,5,6,8,10]);num(5,'Mesh links',`How many links does a full mesh of ${n} nodes need?`,n*(n-1)/2,[n*(n-1),n,n*n/2],`n(n−1)/2 = ${n*(n-1)/2}.`)}}
 
 /* ======================= question drawing ======================= */
-function qBuild(q){const wrongs=uniq((q.w?q.w.slice():shuf(q.pool)).map(String).filter(x=>x!=q.c)).slice(0,3);const opts=shuf([q.c,...wrongs.slice(0,3)]);return{q:q.q,opts,a:opts.indexOf(q.c),why:q.why,tp:q.tp,c:q.c}}
+/* Answer-length balancing: when the correct answer is clearly the longest option (a test-wise "pick the longest" tell),
+   swap the shortest hand-written distractors for similarly long correct answers of OTHER questions from the same tier
+   (same topic first). Candidates sharing many words with the answer or with the question are skipped to avoid ambiguity. */
+const _tok=x=>new Set(String(x).toLowerCase().match(/[a-z0-9.\/]+/g)||[]);
+const _ov=(a,b)=>{const A=_tok(a),B=_tok(b);let n=0;A.forEach(w=>B.has(w)&&n++);return n/Math.max(1,Math.min(A.size,B.size))};
+const _CAND={};
+function _cands(t){return _CAND[t]||(_CAND[t]=BANK[t].filter(x=>x.w).map(x=>({c:x.c,tp:x.tp,q:x.q})))}
+function balance(q,wrongs){
+  const L=q.c.length,mx=Math.max(...wrongs.map(x=>x.length));
+  if(!q.w||L<18||L<=mx)return wrongs;
+  const have=new Set([q.c,...wrongs]);
+  const ok=x=>!have.has(x.c)&&x.q!==q.q&&x.c.length>=L*.5&&x.c.length<=L*1.15&&!/^[\d]/.test(x.c)==!/^[\d]/.test(q.c)&&_ov(x.c,q.c)<.34&&_ov(x.q,q.q)<.5&&_ov(x.c,q.q)<.5;
+  const pool=_cands(q.t).filter(ok),st=x=>x.q.split(' ').slice(0,2).join(' ').toLowerCase(),sq=st(q),g=[x=>st(x)==sq&&x.tp==q.tp,x=>st(x)==sq,x=>x.tp==q.tp,x=>true],same=[];g.forEach(f=>same.push(...shuf(pool.filter(x=>f(x)&&!same.includes(x)))));const other=[];
+  const pick2=[];for(const x of same.concat(other)){if(pick2.every(y=>_ov(x.c,y)<.5)&&pick2.length<2&&!wrongs.some(w=>_ov(x.c,w)>.6))pick2.push(x.c)}
+  if(!pick2.length)return wrongs;
+  const keep=wrongs.slice().sort((a,b)=>b.length-a.length).slice(0,3-pick2.length);
+  return keep.concat(pick2);
+}
+function qBuild(q){let wrongs=uniq((q.w?q.w.slice():shuf(q.pool)).map(String).filter(x=>x!=q.c)).slice(0,3);if(q.w)wrongs=balance(q,wrongs);const opts=shuf([q.c,...wrongs.slice(0,3)]);return{q:q.q,opts,a:opts.indexOf(q.c),why:q.why,tp:q.tp,c:q.c}}
 function bankStats(){const o={};Object.keys(BANK).forEach(t=>{const seen=new Set();BANK[t].forEach(x=>seen.add(x.q));o[t]=seen.size});return o}
 function draw(t,n){const seen=new Set(),all=shuf(BANK[t].filter(x=>{if(seen.has(x.q))return false;seen.add(x.q);return true})),by={};all.forEach(x=>(by[x.tp]=by[x.tp]||[]).push(x));const tps=shuf(Object.keys(by)),out=[];let g=0;while(out.length<n&&g++<500){const tp=tps[out.length%tps.length],a=by[tp];if(a.length)out.push(a.pop())}return shuf(out).map(qBuild)}
 
