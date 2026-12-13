@@ -114,3 +114,13 @@ hallways between the rows work the same way.
 ### City view (isometric)
 
 The **City view** button renders the topology as an isometric city: routers are roundabouts, switches sorting yards with VLAN-coloured doors, firewalls checkpoint gatehouses with a barrier, the internet a lighthouse, ISPs harbours, HA pairs share a golden key that flies to the new master on failover. Links are roads, packets are cars carrying mail/image/bit parcels; denied intents drive to the blocking node and get stamped. Zoom/pan/click-to-fail work as in the office view. Traffic is simulated from your intents, not measured.
+
+## Academy (learn networking, Layer 1 to Layer 3)
+
+`topolab serve` also serves a self-contained course at **/academy** (linked from the Lab header). It is built to take a complete beginner to a working network technician:
+
+- **6 tiers**: Foundations, Layer 1, Layer 2, Layer 3 addressing, Layer 3 routing and services, Design and troubleshooting. Each tier has 4–8 lessons that explain what, how and why, with an animation or simulator for each key idea (packet walks for ARP, DHCP, STP, VLAN trunks, NAT, OSPF, VRRP, TCP, DNS, traceroute; a signal/noise lab; a switch MAC-learning lab; a subnet visualiser; longest-prefix lookup; fibre and cable pin-out visuals), the commands to run, common mistakes and takeaways. Terms are linked to a glossary.
+- **Practice and drills**: unlimited random questions with explanations, plus applied drills with freshly generated numbers (subnetting, VLSM, summarisation, PoE and fibre budgets, switch learning, root-bridge election, routing lookups, ACLs, PAT, fault diagnosis from command output).
+- **Gated exams**: each tier exam draws 20 random questions and 5 practical exercises; you need 80 % on both to unlock the next tier. Every tier's bank holds at least 100 distinct questions (checked by a test), and the drills are generated, so exams differ every time.
+- A tier 5 exercise queries the real topolab analysis engine, so you predict an outage and the engine grades you.
+- Progress is stored in the browser only; a printable certificate is issued after tier 5. It is a self-assessment, not an industry certification.

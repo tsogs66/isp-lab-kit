@@ -1,0 +1,20 @@
+// Loads the academy data files in a bare VM (no DOM) and prints a JSON report; used by tests/test_academy.py
+const fs = require('fs'), vm = require('vm'), path = require('path');
+const dir = process.argv[2];
+const src = ['viz', 'gloss', 'lessons', 'bank'].map(n => fs.readFileSync(path.join(dir, `academy-${n}.js`), 'utf8')).join('\n;\n');
+const ctx = { console, window: { addEventListener() {} }, document: {}, performance: { now: () => 0 }, requestAnimationFrame() {}, fetch: () => Promise.reject(new Error('no server')), Math, JSON, Set, Array, Object, String, Number, Promise };
+vm.createContext(ctx);
+const out = vm.runInContext(src + `
+;(async () => {
+  const rep = { bank: bankStats(), tiers: TIERS.length, lessons: TIERS.map(t => t.lessons.length), missing: [], badq: 0, exProblems: [], vizMissing: [] };
+  TIERS.forEach(t => t.lessons.forEach(l => {
+    (l.body.match(/\\{\\{([^}]+)\\}\\}/g) || []).forEach(x => { if (!GLOSS[x.slice(2, -2).toLowerCase()]) rep.missing.push(x) });
+    (l.body.match(/data-v="([^"]+)"/g) || []).forEach(x => { const n = x.slice(8, -1); if (n.startsWith('scene:') ? !SCENES[n.slice(6)] : !VIZ[n]) rep.vizMissing.push(l.id + ':' + n) });
+    if (!l.obj.length || !l.recap.length) rep.missing.push('empty ' + l.id);
+  }));
+  for (let t = 0; t < 6; t++) BANK[t].forEach(q => { const b = qBuild(q); if (b.opts.length < 2 || b.a < 0 || new Set(b.opts).size != b.opts.length || !q.q) rep.badq++ });
+  for (let t = 0; t < 6; t++) for (let k = 0; k < 40; k++) { const [e] = await drawExercises(t, 1); if (!e.f.length || !e.why) rep.exProblems.push(t + ':' + e.title); e.f.forEach(f => { if (f.o && !f.o.map(String).includes(String(f.a))) rep.exProblems.push(t + ':' + e.title + ':' + f.l) }) }
+  rep.exProblems = [...new Set(rep.exProblems)];
+  return JSON.stringify(rep);
+})()`, ctx);
+out.then(s => console.log(s));
