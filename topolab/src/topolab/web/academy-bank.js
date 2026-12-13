@@ -374,7 +374,7 @@ const _CAND={};
 function _cands(t){return _CAND[t]||(_CAND[t]=BANK[t].filter(x=>x.w).map(x=>({c:x.c,tp:x.tp,q:x.q})))}
 function balance(q,wrongs){
   const L=q.c.length,mx=Math.max(...wrongs.map(x=>x.length));
-  if(!q.w||L<18||L<=mx)return wrongs;
+  if(!q.w||!BANK[q.t]||L<18||L<=mx)return wrongs;
   const have=new Set([q.c,...wrongs]);
   const ok=x=>!have.has(x.c)&&x.q!==q.q&&x.c.length>=L*.5&&x.c.length<=L*1.15&&!/^[\d]/.test(x.c)==!/^[\d]/.test(q.c)&&_ov(x.c,q.c)<.34&&_ov(x.q,q.q)<.5&&_ov(x.c,q.q)<.5;
   const pool=_cands(q.t).filter(ok),st=x=>x.q.split(' ').slice(0,2).join(' ').toLowerCase(),sq=st(q),g=[x=>st(x)==sq&&x.tp==q.tp,x=>st(x)==sq,x=>x.tp==q.tp,x=>true],same=[];g.forEach(f=>same.push(...shuf(pool.filter(x=>f(x)&&!same.includes(x)))));const other=[];
