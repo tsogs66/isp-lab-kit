@@ -140,5 +140,15 @@ const GLOSS={
 'port number':'A 16-bit number (0-65535) that identifies the application on a host. IP finds the host; the port finds the service.',
 'dnssec':'DNS extensions that add digital signatures so answers can be verified as authentic.',
 'split-horizon dns':'Answering the same DNS name differently for inside and outside clients.',
+'tls':'Transport Layer Security: encrypts, protects the integrity of and authenticates a connection. HTTPS is HTTP over TLS.',
+'certificate':'A signed document binding a name to a public key, issued by a certificate authority your device trusts.',
+'certificate authority':'A trusted organisation that signs certificates so clients can verify a server is genuine.',
+'wpa3':'The current Wi-Fi security standard. Uses SAE to resist offline passphrase guessing and protects management frames.',
+'wpa2':'Widely deployed Wi-Fi security using AES encryption. Strong only with a long passphrase or enterprise authentication.',
+'radius':'A central authentication server used by 802.1X, VPNs and enterprise Wi-Fi to check each user\'s credentials.',
+'roaming':'A Wi-Fi client moving from one access point to another while keeping its connection.',
+'load balancer':'A device that spreads requests across several servers and stops using a server that fails its health check.',
+'reverse proxy':'A server in front of other servers that receives client requests on their behalf.',
+'forward proxy':'A server in front of clients that makes web requests for them, allowing filtering, caching and logging.',
 'baseline':'A record of normal performance and configuration used for comparison during troubleshooting.'
 };
