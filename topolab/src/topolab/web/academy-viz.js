@@ -206,3 +206,15 @@ VIZ.cidrtable=(el)=>{let r='';for(let p=8;p<=30;p++){const h=Math.pow(2,32-p)-2;
   el.innerHTML=`<div class="vt">Prefix cheat-sheet (memorise the pattern: each +1 halves the block)</div><table class="kv"><tr><th>Prefix</th><th>Mask</th><th>Addresses</th><th>Usable hosts</th></tr>${r}</table>`};
 VIZ.crc=(el)=>{el.innerHTML=`<div class="vt">Frame anatomy (Ethernet II)</div><div class="frame">${[['Preamble','7 B','sync clock','#555'],['SFD','1 B','start marker','#555'],['Dest MAC','6 B','who is it for','#3ddc84'],['Src MAC','6 B','who sent it','#5aa9ff'],['(802.1Q tag)','4 B','VLAN ID + priority (only on trunks)','#a78bfa'],['EtherType','2 B','0x0800 IPv4 · 0x0806 ARP · 0x86DD IPv6','#ffb020'],['Payload','46–1500 B','the IP packet (MTU 1500)','#3df0ff'],['FCS','4 B','CRC check — bad = silently dropped','#ff7ab8']].map(f=>`<div class="fld" style="border-color:${f[3]}"><b>${f[0]}</b><span>${f[1]}</span><small>${f[2]}</small></div>`).join('')}</div>`};
 window.addEventListener('load',()=>{});
+
+/* ---------- calculators (pure functions, also unit-tested) ---------- */
+const ip2n=s=>{const p=String(s).trim().split('.');if(p.length!=4||p.some(x=>!/^\d{1,3}$/.test(x)||+x>255))return null;return((+p[0]*256+ +p[1])*256+ +p[2])*256+ +p[3]};
+const n2ip=n=>[n>>>24,(n>>>16)&255,(n>>>8)&255,n&255].join('.');
+/* subnetCalc('192.168.10.77/26') -> network, broadcast, mask, wildcard, first/last host, host count; null if invalid */
+function subnetCalc(text){const m=String(text).trim().match(/^([\d.]+)\s*\/\s*(\d{1,2})$/);if(!m)return null;const a=ip2n(m[1]),p=+m[2];if(a===null||p>32)return null;
+  const mask=p==0?0:(0xFFFFFFFF<<(32-p))>>>0,net=(a&mask)>>>0,bc=(net|(~mask>>>0))>>>0,size=Math.pow(2,32-p);
+  const hosts=p>=31?(p==32?1:2):size-2;
+  return {cidr:m[1]+'/'+p,prefix:p,mask:n2ip(mask),wildcard:n2ip(~mask>>>0),network:n2ip(net),broadcast:n2ip(bc),first:p>=31?n2ip(net):n2ip(net+1),last:p>=31?n2ip(bc):n2ip(bc-1),hosts,addresses:size}}
+/* convertNum('0xFF' | '255' | '0b1010' | '11111111'(binary only with 0b)) -> {dec,hex,bin}; null if invalid */
+function convertNum(text){let s=String(text).trim().toLowerCase(),n;if(/^0x[0-9a-f]+$/.test(s))n=parseInt(s.slice(2),16);else if(/^0b[01]+$/.test(s))n=parseInt(s.slice(2),2);else if(/^\d+$/.test(s))n=parseInt(s,10);else return null;
+  if(!isFinite(n)||n>4294967295)return null;return {dec:String(n),hex:'0x'+n.toString(16).toUpperCase(),bin:'0b'+n.toString(2)}}

@@ -23,6 +23,17 @@ const out = vm.runInContext(src + `
   Object.keys(CHECKS).forEach(k => CHECKS[k].forEach(r => { if (prog.test(r)) rep.coupled.push('check ' + k) }));
   for (let t = 0; t < 6; t++) BANK[t].forEach(q => { if (prog.test(q.q + q.c + (q.w || []).join() + q.why)) rep.coupled.push('question ' + q.q.slice(0, 40)) });
   rep.progBlocks = TIERS.reduce((a, t) => a + t.lessons.filter(l => l.body.includes('class="prog"')).length, 0);
+  rep.tools = [];
+  const sc = subnetCalc('192.168.10.77/26'); if (!sc || sc.network != '192.168.10.64' || sc.broadcast != '192.168.10.127' || sc.mask != '255.255.255.192' || sc.wildcard != '0.0.0.63' || sc.first != '192.168.10.65' || sc.last != '192.168.10.126' || sc.hosts != 62) rep.tools.push('/26');
+  const s24 = subnetCalc('10.1.2.3/24'); if (!s24 || s24.network != '10.1.2.0' || s24.broadcast != '10.1.2.255' || s24.hosts != 254) rep.tools.push('/24');
+  const s30 = subnetCalc('172.16.0.5/30'); if (!s30 || s30.network != '172.16.0.4' || s30.last != '172.16.0.6' || s30.hosts != 2) rep.tools.push('/30');
+  const s32 = subnetCalc('1.2.3.4/32'); if (!s32 || s32.hosts != 1 || s32.network != '1.2.3.4') rep.tools.push('/32');
+  const s0 = subnetCalc('8.8.8.8/0'); if (!s0 || s0.network != '0.0.0.0' || s0.broadcast != '255.255.255.255') rep.tools.push('/0');
+  if (subnetCalc('300.1.1.1/24') || subnetCalc('1.1.1.1/33') || subnetCalc('nonsense')) rep.tools.push('invalid');
+  const c = convertNum('0xFF'); if (!c || c.dec != '255' || c.bin != '0b11111111') rep.tools.push('hex');
+  const d = convertNum('10'); if (!d || d.hex != '0xA' || d.bin != '0b1010') rep.tools.push('dec');
+  const b = convertNum('0b11000000'); if (!b || b.dec != '192' || b.hex != '0xC0') rep.tools.push('bin');
+  if (convertNum('abc') || convertNum('0xZZ')) rep.tools.push('badnum');
   rep.exProblems = [...new Set(rep.exProblems)];
   return JSON.stringify(rep);
 })()`, ctx);
