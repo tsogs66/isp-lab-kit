@@ -143,7 +143,7 @@ $('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onc
 $('mc').onclick=()=>$('modal').style.display='none';
 
 // ---- pixel-art office view: every device is a worker at a desk, cables are glowing lines, packets run along real paths
-const FSC=1.35;let Z=3,omode='layers',prevNodes=null;const hires={},acct={},OV={set:false,z:1,x:0,y:0,mode:'',W:0};let view='diagram',office={raf:0,hit:[],lh:[]};
+const FSC=1.35;let Z=3,omode='layers',prevNodes=null;const hires={},acct={},ak={},OV={set:false,z:1,x:0,y:0,mode:'',W:0};let view='diagram',office={raf:0,hit:[],lh:[]};
 const ROOMS={0:['OUTSIDE WORLD','#2a3b55'],1:['OUTSIDE WORLD','#2a3b55'],2:['GATEWAY OPS','#5b2e2e'],3:['WIRING CLOSET','#2d3f2f'],4:['SERVER ROOM / FLOOR','#40305a']};
 const SKIN=['#f1c27d','#c68642','#8d5524','#ffdbac'],HAIR=['#2b1b0e','#6b3f1d','#d6a21f','#7a2fa0','#1d3b8a'];
 const hsh=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
@@ -152,7 +152,7 @@ const teamOf=n=>n.role=='internet'||n.role=='isp'?0:n.role=='firewall'||n.role==
 function roomLayout(){
   const per=2,DW=88,DH=112,colW=per*DW+16,LW=Math.max(440,2*colW+30),x0=(LW-(2*colW+10))/2,cx=[x0,x0+colW+10],colH=[38,38],pos={},rooms=[];
   TEAMS.forEach((tm,ti)=>{const ns=data.nodes.filter(n=>teamOf(n)==ti);if(!ns.length)return;
-    const ci=colH[0]<=colH[1]?0:1,rows=Math.ceil(ns.length/per),r={x:cx[ci],y:colH[ci],w:colW,h:34+rows*DH+6,label:tm[0],color:tm[1]};rooms.push(r);colH[ci]+=r.h+10;
+    const ci=colH[0]<=colH[1]?0:1,rows=Math.ceil(ns.length/per),r={x:cx[ci],y:colH[ci],w:colW,h:34+rows*DH+6,label:tm[0],color:tm[1],nodes:ns.map(n=>n.name)};rooms.push(r);colH[ci]+=r.h+10;
     ns.forEach((n,i)=>{const row=Math.floor(i/per),m=Math.min(per,ns.length-row*per),j=i%per;pos[n.name]={x:Math.round(r.x+colW/2+(j-(m-1)/2)*DW),y:r.y+34+row*DH+56}})});
   return {pos,LW,LH:Math.max(...colH)+44,rows:[],rooms};
 }
@@ -162,7 +162,7 @@ function officeLayout(){
   const L=layout(),keys=Object.keys(layers).map(Number).sort((a,b)=>a-b),mx=Math.max(...keys.map(k=>layers[k].length));
   const LW=Math.max(440,mx*78+40),RH=112,top=34,pos={},rows=[];
   keys.forEach((k,yi)=>{const arr=layers[k].slice().sort((a,b)=>L.pos[a.name].x-L.pos[b.name].x);
-    arr.forEach((n,i)=>pos[n.name]={x:Math.round((i+.5)*LW/arr.length),y:top+yi*RH+62});rows.push({k,y:top+yi*RH,h:RH})});
+    arr.forEach((n,i)=>pos[n.name]={x:Math.round((i+.5)*LW/arr.length),y:top+yi*RH+62});rows.push({k,y:top+yi*RH,h:RH,nodes:arr.map(n=>n.name)})});
   return {pos,LW,LH:top+keys.length*RH+44,rows};
 }
 function drawView(){
@@ -227,6 +227,18 @@ function startOffice(){
     lay.rows.forEach(r=>{const room=ROOMS[r.k];R(0,r.y+30,lay.LW,2,'#00000055');R(0,r.y+32,5,r.h-6,room[1]);T(room[0],10,r.y+41,'#fff',8,'left')});
   }
   const h0=r=>r.h-9;
+  function board(x,y,w,names,compact,t){
+    let tx=0,rx=0;const k={mail:0,image:0,bits:0};names.forEach(n=>{const a=acct[n];if(a){tx+=a.tx;rx+=a.rx}const b=ak[n];if(b){k.mail+=b.mail;k.image+=b.image;k.bits+=b.bits}});
+    const h=23;R(x-1,y-1,w+2,h+2,'#000');R(x,y,w,h,'#0b121a');R(x,y,w,1,'#3df0ff');
+    const ln=`TX ${fmtB(tx)} RX ${fmtB(rx)}`;
+    if(compact){T(ln,x+3,y+8,'#7fdcff',6.2,'left');let ox=x+3;sprite('mail',ox+4,y+16,t);T(String(Math.round(k.mail)),ox+11,y+18.5,'#fff',6.2,'left');ox+=24;sprite('image',ox+4,y+16,t);T(String(Math.round(k.image)),ox+12,y+18.5,'#fff',6.2,'left');ox+=24;T('01 '+Math.round(k.bits),ox,y+18.5,'#7dffb0',6.2,'left')}
+    else{T('TEAM DATA',x+3,y+7,'#ffd23f',6.5,'left');T(ln,x+w-3,y+7,'#7fdcff',6.5,'right');
+      let ox=x+4;sprite('mail',ox+4,y+16,t);T(String(Math.round(k.mail)),ox+12,y+18.5,'#fff',6.5,'left');ox+=32;sprite('image',ox+4,y+16,t);T(String(Math.round(k.image)),ox+13,y+18.5,'#fff',6.5,'left');ox+=32;T('01',ox,y+18.5,'#7dffb0',6.5,'left');T(String(Math.round(k.bits)),ox+9,y+18.5,'#fff',6.5,'left')}
+  }
+  function boards(t){
+    (lay.rooms||[]).forEach(r=>board(r.x+r.w-112,r.y+5,106,r.nodes,false,t));
+    lay.rows.forEach(r=>board(6,r.y+48,84,r.nodes,true,t));
+  }
   function plant(x,y){R(x,y,6,5,'#8a4b1f');R(x-2,y-8,10,8,'#2f9e44');R(x,y-11,6,5,'#51cf66')}
   function cable(l,t){
     const rt=routes[l.id];if(!rt)return;const down=fail.has('link:'+l.id)||!l.alive,col=down?'#ff5c6c':l.stp_blocked?'#8aa0b5':(COL[l.role]||'#7fdcff');
@@ -306,7 +318,7 @@ function startOffice(){
       else if(d>=p.rt.len+25&&d<2*p.rt.len+25){const q=pointAt(p.rv,d-p.rt.len-25);tr.push({...q,kind:p.kinds[1],back:true,p,i,pr:(d-p.rt.len-25)/p.rt.len})}
       else if(d>=p.rt.len&&d<p.rt.len+25){const e=p.rt.pts[p.rt.pts.length-1];if(Math.floor(t*8)%2){R(e[0]-1,e[1]-8,2,6,'#ffe066');R(e[0]-3,e[1]-6,6,2,'#ffe066')}}}});return tr}
   function account(dt){paths.forEach(p=>{const f=3*dt/(p.cyc/34),rb=SZ[p.kinds[0]]*f,sb=SZ[p.kinds[1]]*f,n=p.pts.length;
-    p.pts.forEach((nm,i)=>{const a=acct[nm]=acct[nm]||{tx:0,rx:0};
+    p.pts.forEach((nm,i)=>{const a=acct[nm]=acct[nm]||{tx:0,rx:0},k=ak[nm]=ak[nm]||{mail:0,image:0,bits:0};k[p.kinds[0]]+=f;k[p.kinds[1]]+=f;
       if(i==0){a.tx+=rb;a.rx+=sb}else if(i==n-1){a.rx+=rb;a.tx+=sb}else{a.tx+=rb+sb;a.rx+=rb+sb}})})}
   function memory(t){
     const bx=lay.LW-26,by=34,nb=data.diagnostics.filter(d=>d.level!='info').length;
@@ -329,7 +341,7 @@ function startOffice(){
     const tr=travelers(t);account(dt);near={};
     tr.forEach(q=>{const P=q.p.pts;P.forEach((nm,i)=>{const d=Math.hypot(pos[nm].x-q.x,pos[nm].y-q.y);if(d<30&&(!near[nm]||d<near[nm].d)){const lb=q.p.name.toUpperCase().replace(/-/g,' ').slice(0,16),n=P.length-1;
       near[nm]={d,txt:q.back?(i==n?'REPLY ':i==0?'GOT REPLY ':'ROUTE REPLY ')+(i==0||i==n?lb:''):(i==0?'SEND ':i==n?'RECEIVE ':'ROUTE ')+lb}}})});
-    data.links.forEach(l=>cable(l,t));
+    data.links.forEach(l=>cable(l,t));boards(t);
     if(!lay.rooms){plant(10,lay.LH-52);plant(lay.LW-16,lay.LH-52)}
     tr.forEach(q=>sprite(q.kind,q.x,q.y,t));
     data.nodes.slice().sort((a,b)=>pos[a.name].y-pos[b.name].y).forEach(n=>worker(n,pos[n.name],t));
