@@ -12,7 +12,7 @@ import pytest
 from topolab.server import make_server
 
 WEB = Path(__file__).parent.parent / "src" / "topolab" / "web"
-NAMES = ["viz", "gloss", "lessons", "bank", "bank2", "core"]
+NAMES = ["viz", "gloss", "lessons", "bank", "bank2", "bank3", "core"]
 
 
 @pytest.fixture(scope="module")
