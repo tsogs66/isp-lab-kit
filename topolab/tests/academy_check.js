@@ -1,7 +1,7 @@
 // Loads the academy data files in a bare VM (no DOM) and prints a JSON report; used by tests/test_academy.py
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const dir = process.argv[2];
-const src = ['viz', 'gloss', 'lessons', 'bank', 'bank2', 'bank3', 'bank4', 'bank5', 'checks'].map(n => fs.readFileSync(path.join(dir, `academy-${n}.js`), 'utf8')).join('\n;\n');
+const src = ['viz', 'gloss', 'lessons', 'bank', 'bank2', 'bank3', 'bank4', 'bank5', 'cases', 'checks'].map(n => fs.readFileSync(path.join(dir, `academy-${n}.js`), 'utf8')).join('\n;\n');
 const ctx = { console, window: { addEventListener() {} }, document: {}, performance: { now: () => 0 }, requestAnimationFrame() {}, fetch: () => { ctx.__fetches = (ctx.__fetches || 0) + 1; return Promise.reject(new Error('no server')) }, Math, JSON, Set, Array, Object, String, Number, Promise };
 vm.createContext(ctx);
 const out = vm.runInContext(src + `
@@ -34,6 +34,16 @@ const out = vm.runInContext(src + `
   const d = convertNum('10'); if (!d || d.hex != '0xA' || d.bin != '0b1010') rep.tools.push('dec');
   const b = convertNum('0b11000000'); if (!b || b.dec != '192' || b.hex != '0xC0') rep.tools.push('bin');
   if (convertNum('abc') || convertNum('0xZZ')) rep.tools.push('badnum');
+  rep.cases = [];
+  CASES.forEach(c => {
+    if (!c.title || !c.intro || !c.steps.length || !c.root || !c.root.fix) rep.cases.push('incomplete ' + c.id);
+    c.steps.forEach((s, i) => {
+      if (s.opts.length != 4 || s.opts.filter(o => o.g).length != 1 || s.opts.some(o => !o.t || !o.o) || !s.why) rep.cases.push(c.id + ' step ' + i);
+    });
+    if (c.root.opts.length != 4 || c.root.opts.filter(o => o.g).length != 1) rep.cases.push(c.id + ' root');
+    if (/topolab|[/]api[/]|the analyser|this program/i.test(JSON.stringify(c))) rep.cases.push(c.id + ' mentions the program');
+  });
+  if (CASES.length < 3) rep.cases.push('too few cases');
   rep.exProblems = [...new Set(rep.exProblems)];
   return JSON.stringify(rep);
 })()`, ctx);

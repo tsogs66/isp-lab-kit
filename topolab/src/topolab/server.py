@@ -15,7 +15,7 @@ MAX_BODY = 2 * 1024 * 1024
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 
 
-_ACADEMY_JS = {f"/academy-{n}.js" for n in ("viz", "gloss", "lessons", "bank", "bank2", "bank3", "bank4", "bank5", "checks", "core")}
+_ACADEMY_JS = {f"/academy-{n}.js" for n in ("viz", "gloss", "lessons", "bank", "bank2", "bank3", "bank4", "bank5", "cases", "checks", "core")}
 
 
 def _asset(name: str) -> bytes:
