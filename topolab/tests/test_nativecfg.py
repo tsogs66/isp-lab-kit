@@ -208,3 +208,18 @@ def test_bgp_in_every_vendor():
     assert "/routing bgp connection add" in r and "remote.as=65002" in r and "output.default-originate=always" in r
     p = nativecfg.generate(net, "e", "pfsense").text()
     assert "local AS 65001" in p and "Neighbor 198.51.100.1" in p
+
+
+def test_redistribution_in_native_configs():
+    d = {"nodes": [{"name": "e", "role": "router", "kind": "vyos",
+                    "interfaces": [{"name": "wan", "addresses": ["198.51.100.2/30"]}, {"name": "lan", "addresses": ["10.0.0.1/24"]}],
+                    "ospf": {"networks": ["10.0.0.0/24"], "redistribute": ["bgp"]},
+                    "bgp": {"asn": 65001, "redistribute": ["ospf"], "neighbors": [{"peer": "198.51.100.1", "remote_as": 65002}]}}]}
+    net = from_dict(d)
+    v = nativecfg.generate(net, "e").text()
+    assert "set protocols ospf redistribute bgp" in v and "ipv4-unicast redistribute ospf" in v
+    f = nativecfg.generate(net, "e", "linux").text()
+    assert " redistribute bgp" in f and "  redistribute ospf" in f
+    r = nativecfg.generate(net, "e", "routeros").text()
+    assert "redistribute=bgp" in r and "output.redistribute=ospf" in r
+    assert "redistribute bgp" in nativecfg.generate(net, "e", "pfsense").text()

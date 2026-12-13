@@ -283,9 +283,24 @@ def check_routes(net: Net) -> list[D]:
             out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
         if n.bgp and n.bgp.enabled and n.name in rt.rib:
             out.extend(_check_bgp(net, rt, n))
+        out.extend(_check_redistribute(n))
         if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
             if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
                 out.append(D("info", "ROUTE-NO-DEFAULT", f"{n.name} has no default route (only its connected/static/OSPF prefixes are reachable)", n.name))
+    return out
+
+
+def _check_redistribute(n) -> list[D]:
+    out = []
+    o = n.ospf if n.ospf and n.ospf.enabled else None
+    b = n.bgp if n.bgp and n.bgp.enabled else None
+    if o and "bgp" in o.redistribute and not b:
+        out.append(D("error", "REDIST-NO-PROTOCOL", f"{n.name}: OSPF redistributes bgp but BGP is not enabled on this node", n.name))
+    if b and "ospf" in b.redistribute and not o:
+        out.append(D("error", "REDIST-NO-PROTOCOL", f"{n.name}: BGP redistributes ospf but OSPF is not enabled on this node", n.name))
+    if o and b and "bgp" in o.redistribute and "ospf" in b.redistribute:
+        out.append(D("warning", "REDIST-LOOP", f"{n.name} redistributes BGP into OSPF and OSPF into BGP with no filters (the model has none): "
+                     "routes can be fed back and forth. Redistribute one way, or filter with tags/prefix lists on the real device", n.name))
     return out
 
 

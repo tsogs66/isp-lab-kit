@@ -100,6 +100,19 @@
           },
           "title": "Neighbors",
           "type": "array"
+        },
+        "redistribute": {
+          "description": "also originate these routes of this node into BGP",
+          "items": {
+            "enum": [
+              "connected",
+              "static",
+              "ospf"
+            ],
+            "type": "string"
+          },
+          "title": "Redistribute",
+          "type": "array"
         }
       },
       "required": [
@@ -797,6 +810,19 @@
           "default": false,
           "title": "Default Originate",
           "type": "boolean"
+        },
+        "redistribute": {
+          "description": "also advertise these routes of this node into OSPF",
+          "items": {
+            "enum": [
+              "connected",
+              "static",
+              "bgp"
+            ],
+            "type": "string"
+          },
+          "title": "Redistribute",
+          "type": "array"
         }
       },
       "title": "Ospf",

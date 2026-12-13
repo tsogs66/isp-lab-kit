@@ -76,10 +76,17 @@ class Router:
         for seg, owned in state.owned.items():
             for o in owned:
                 self.ips.setdefault(o.node, set()).add(o.ip)
-        self.rib = {n: self._base_rib(n) for n in self.alive}
-        self._ospf()
+        base = {n: self._base_rib(n) for n in self.alive}
         self.bgp_sessions, self.bgp_best = {}, {}
-        self._bgp()
+        self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
+        for _ in range(4):                 # mutual redistribution needs a few rounds to settle
+            self.rib = {n: list(base[n]) for n in self.alive}
+            self._ospf()
+            self._bgp()
+            now = {(n, p): frozenset(r.net for r in self.rib[n] if r.src == p) for n in self.rib for p in ("ospf", "bgp")}
+            if now == self._learned:
+                break
+            self._learned = now
         for n in self.rib:
             self.rib[n].sort(key=lambda r: (-r.net.prefixlen, r.distance, r.metric))
 
@@ -121,6 +128,16 @@ class Router:
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
         return rib
 
+    def _redistributed(self, n, protos):
+        """Prefixes this node injects into another protocol: connected/static from its own config, ospf/bgp as learned last round."""
+        out = set()
+        for p in protos:
+            if p in ("connected", "static"):
+                out |= {r.net for r in self.rib[n] if r.src == p}
+            else:
+                out |= set(self._learned.get((n, p), ()))
+        return out
+
     def _ospf(self):
         nodes = [n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled]
         if not nodes:
@@ -145,6 +162,7 @@ class Router:
             nets = {ipaddress.ip_network(x) for x in nets}
             if cfg.default_originate:
                 nets.add(ipaddress.ip_network("0.0.0.0/0"))
+            nets |= self._redistributed(n, cfg.redistribute)
             advertise[n] = nets
         for src in nodes:
             dist, first = {src: 0}, {}
@@ -200,6 +218,7 @@ class Router:
         for n in nodes:
             have = {r.net for r in self.rib[n]}
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
+            local[n] |= self._redistributed(n, cfg[n].redistribute)
         best = {n: {p: ((), None, None, None) for p in local[n]} for n in nodes}   # node -> {prefix: (as_path, via, relationship learned from, node)}
         for _ in range(32):
             changed = False
