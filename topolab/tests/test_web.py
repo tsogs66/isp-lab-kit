@@ -112,3 +112,11 @@ def test_server_never_returns_a_traceback(srv, monkeypatch):
     code, body, _ = req(srv + "/api/analyze", {"yaml": EXAMPLE})
     d = json.loads(body)
     assert code == 200 and d["ok"] is False and "Traceback" not in d["error"]
+
+
+def test_index_has_office_view_and_stays_offline():
+    from topolab.server import _asset
+    html = _asset("web/index.html").decode()
+    assert "NETWORK OFFICE" in html and "startOffice" in html and 'id="bV"' in html
+    import re
+    assert not re.search(r'(src|href)="https?://', html)          # still no external resources

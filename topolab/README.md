@@ -95,3 +95,9 @@ docs/ROADMAP.md        what is deliberately not done yet
 `topolab add` / the **+ Add device** button: pick a device, where it plugs in and what it may or may not reach; get the
 topology changes, a route/ACL **prediction** (paths, failure survival, regressions) and an ordered **setup guide**.
 See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).
+
+## Office view
+
+In `topolab serve`, **Office view** shows the network as a pixel-art office: every device is a worker at a desk (servers are robots,
+switches are racks, ISPs are clouds), cables are glowing lines, packets run along the real hop paths of your intents, and status bubbles
+show online / busy / idle / offline / "?" (an intent from that device is broken). Click a worker or a cable to fail it and watch the traffic move.

@@ -38,7 +38,7 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 </style></head><body>
 <header><h1>topolab</h1>
 <button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
-<button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
+<button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
 <span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
 <main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
@@ -64,7 +64,7 @@ function render(){
   const st=$('status');st.textContent=`${data.nodes.length} nodes · ${data.links.length} cables · ${ne} errors · ${nw} warnings`+(fail.size?` · ${fail.size} failed`:'');
   st.className='pill '+(ne||bad?'error':nw?'warning':'ok');
   $('bClear').style.display=fail.size?'':'none';
-  drawTabs();drawBody();drawDiagram();
+  drawTabs();drawBody();drawView();
 }
 function drawTabs(){
   const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
@@ -136,6 +136,111 @@ $('bSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObj
 async function exp(fmt,title){const r=await post('/api/export',{yaml:ed.value,format:fmt});$('mt').textContent=title;$('mx').value=r.ok?r.text:r.error;$('mn').textContent=(r.notes||[]).join('\n');$('modal').style.display='flex'}
 $('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onclick=()=>exp('mermaid','Mermaid diagram');
 $('mc').onclick=()=>$('modal').style.display='none';
+
+// ---- pixel-art office view: every device is a worker at a desk, cables are glowing lines, packets run along real paths
+let Z=3;let view='diagram',office={raf:0,hit:[],lh:[]};
+const ROOMS={0:['OUTSIDE WORLD','#2a3b55'],1:['OUTSIDE WORLD','#2a3b55'],2:['GATEWAY OPS','#5b2e2e'],3:['WIRING CLOSET','#2d3f2f'],4:['SERVER ROOM / FLOOR','#40305a']};
+const SKIN=['#f1c27d','#c68642','#8d5524','#ffdbac'],HAIR=['#2b1b0e','#6b3f1d','#d6a21f','#7a2fa0','#1d3b8a'];
+const hsh=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
+function officeLayout(){
+  const N=data.nodes,layers={};N.forEach(n=>{const l=Math.min(LAYER[n.role]??2,4);(layers[l]=layers[l]||[]).push(n)});
+  const L=layout(),keys=Object.keys(layers).map(Number).sort((a,b)=>a-b),mx=Math.max(...keys.map(k=>layers[k].length));
+  const LW=Math.max(440,mx*72+40),RH=88,top=34,pos={},rows=[];
+  keys.forEach((k,yi)=>{const arr=layers[k].slice().sort((a,b)=>L.pos[a.name].x-L.pos[b.name].x);
+    arr.forEach((n,i)=>pos[n.name]={x:Math.round((i+.5)*LW/arr.length),y:top+yi*RH+46});rows.push({k,y:top+yi*RH,h:RH})});
+  return {pos,LW,LH:top+keys.length*RH+44,rows};
+}
+function drawView(){
+  cancelAnimationFrame(office.raf);
+  $('bV').textContent=view=='office'?'Diagram view':'Office view';$('bV').className=view=='office'?'on':'';
+  if(view=='office')startOffice();else drawDiagram();
+}
+function startOffice(){
+  const lay=officeLayout(),dia=$('dia');Z=Math.max(1,Math.min(3,Math.floor((dia.clientWidth-4)/lay.LW)));const W=lay.LW*Z,H=lay.LH*Z;
+  dia.innerHTML=`<canvas id="oc" width="${W}" height="${H}" style="image-rendering:pixelated;display:block;cursor:default"></canvas>`;
+  const cv=$('oc'),c=cv.getContext('2d');c.imageSmoothingEnabled=false;
+  const R=(x,y,w,h,col)=>{c.fillStyle=col;c.fillRect(Math.round(x*Z),Math.round(y*Z),Math.round(w*Z),Math.round(h*Z))};
+  const T=(t,x,y,col,sz,al)=>{c.font=`bold ${(sz||9)*Z/3}px "Courier New",monospace`;c.textAlign=al||'center';c.fillStyle='#000a';c.fillText(t,x*Z+1,y*Z+1);c.fillStyle=col||'#fff';c.fillText(t,x*Z,y*Z)};
+  const pos=lay.pos,byName={};data.nodes.forEach(n=>byName[n.name]=n);
+  const paths=data.intents.filter(i=>i.ok&&i.path&&i.path.length>1&&i.path.every(p=>pos[p])).map((i,k)=>({pts:i.path,k,name:i.name}));
+  const traffic={};paths.forEach(p=>p.pts.forEach(n=>traffic[n]=(traffic[n]||0)+1));
+  const broken={};data.intents.filter(i=>!i.ok).forEach(i=>{(broken[i.from]=broken[i.from]||[]).push(i)});
+  const pair={};data.links.forEach(l=>{const k=[l.a,l.b].sort().join('|');(pair[k]=pair[k]||[]).push(l)});
+  office.hit=[];office.lh=[];
+  const status=n=>{const down=fail.has('node:'+n.name)||!n.alive;
+    if(down)return ['offline','#ff5c6c'];if(broken[n.name])return ['?','#ffb020'];if(n.severity=='error')return ['error','#ff5c6c'];if(n.severity=='warning')return ['warning','#ffb020'];
+    if((traffic[n.name]||0)>=3)return ['busy','#ff8a1f'];if(!(traffic[n.name]))return ['idle','#4c8dff'];return ['online','#2ecc71']};
+  function floor(){
+    R(0,0,lay.LW,lay.LH,'#c9742f');for(let y=0;y<lay.LH;y+=6){R(0,y,lay.LW,1,'#b3631f');for(let x=((y/6)%3)*37;x<lay.LW;x+=111)R(x,y,1,6,'#a85a1a')}
+    R(0,0,lay.LW,26,'#0f1720');T('NETWORK OFFICE',lay.LW/2,13,'#ffd23f',16);T('WATCH YOUR NETWORK THINK, WORK, FAIL OVER AND RECOVER',lay.LW/2,22,'#9fd0ff',8);
+    lay.rows.forEach(r=>{const room=ROOMS[r.k];R(0,r.y+26,lay.LW,2,'#00000055');R(0,r.y+28,5,r.h-4,room[1]);T(room[0],12,r.y+36,'#ffffffaa',8,'left')});
+  }
+  function plant(x,y){R(x,y,6,5,'#8a4b1f');R(x-2,y-8,10,8,'#2f9e44');R(x,y-11,6,5,'#51cf66')}
+  function cable(a,b,l,off,t){
+    const dx=b.x-a.x,dy=b.y-a.y,len=Math.hypot(dx,dy)||1,ox=-dy/len*off,oy=dx/len*off,down=fail.has('link:'+l.id)||!l.alive;
+    const x1=a.x+ox,y1=a.y+oy,x2=b.x+ox,y2=b.y+oy,col=down?'#ff5c6c':l.stp_blocked?'#8aa0b5':(COL[l.role]||'#7fdcff');
+    const steps=Math.floor(len/2);for(let i=0;i<=steps;i++){if(down&&i%3==1)continue;if(l.stp_blocked&&i%2)continue;const q=i/steps;R(x1+(x2-x1)*q,y1+(y2-y1)*q,1.6,1.6,i%7==Math.floor(t*6)%7&&!down?'#fff':col)}
+    const mx=(x1+x2)/2,my=(y1+y2)/2;if(down){R(mx-3,my-3,6,6,'#ff5c6c');T('X',mx,my+3,'#fff',8)}
+    office.lh.push({id:l.id,x1,y1,x2,y2,title:`${l.id} ${l.a}:${l.a_if} <-> ${l.b}:${l.b_if}  VLANs ${l.vlans.join(',')||'none'}${l.stp_blocked?' (STP blocked)':''}`});
+  }
+  function worker(n,p,t){
+    const [st,sc]=status(n),down=st=='offline',h=hsh(n.name),role=n.role,x=p.x,y=p.y,blink=Math.floor(t*3)%2;
+    if(role=='internet'||role=='isp'){ // cloud
+      const col=down?'#66404a':'#e8f4ff';R(x-14,y-8,28,12,col);R(x-9,y-14,14,8,col);R(x,y-12,12,8,col);R(x-14,y+3,28,1,'#9db8d4');
+      T(role=='isp'?'ISP':'WWW',x,y-1,'#2a4a78',9);
+    }else if(role=='switch'||role=='olt'){ // rack
+      R(x-11,y-18,22,32,'#1b2330');R(x-10,y-17,20,30,'#2a3342');
+      for(let u=0;u<4;u++){R(x-8,y-15+u*7,16,5,'#0f1720');for(let k=0;k<4;k++){const on=!down&&((k+u+Math.floor(t*4))%3!=0);R(x-6+k*4,y-14+u*7,2,2,down?'#ff5c6c':on?(role=='olt'?'#c084fc':'#3ddc97'):'#255c44')}}
+      R(x-11,y+14,22,2,'#000a');
+    }else{
+      const person=!(role=='server');
+      R(x-16,y+3,32,3,'#e0914a');R(x-16,y+6,32,9,'#8a4b1f');R(x-14,y+15,3,5,'#5a2f12');R(x+11,y+15,3,5,'#5a2f12');  // desk
+      R(x-8,y-2,10,12,'#1d3b8a');                                                                                    // chair
+      if(person){const skin=SKIN[h%4],hair=HAIR[(h>>3)%5],shirt={firewall:'#d64545',router:'#3b82f6',bng:'#3b82f6',cpe:'#2ecc71',host:'#2ecc71',client:'#2ecc71'}[role]||'#9b59b6';
+        const dy=down?3:0;R(x-8,y-8+dy,9,9,shirt);R(x-7,y-16+dy,7,8,skin);R(x-8,y-17+dy,9,3,hair);R(x-8,y-15+dy,2,5,hair);if(!down)R(x-4,y-13,1,1,'#000');else R(x-6,y-12+dy,3,1,'#000');
+        if(role=='firewall'){R(x-9,y-18+dy,11,2,'#ffd23f')}
+        if(!down)R(x-1,y-3+(blink?1:0),7,2,skin);                                                                  // typing arm
+      }else{ // robot (servers)
+        const dy=down?3:0;R(x-8,y-6+dy,10,8,'#9aa7b8');R(x-8,y-14+dy,10,8,'#c6d0dc');R(x-6,y-12+dy,2,2,down?'#000':'#2ecc71');R(x-2,y-12+dy,2,2,down?'#000':'#2ecc71');R(x-4,y-17+dy,2,3,'#ffd23f');R(x-5,y-18+dy,4,1,blink&&!down?'#ff5c6c':'#ffd23f');
+      }
+      R(x+4,y-12,13,10,'#14181f');R(x+5,y-11,11,7,down?'#000':'#0b3b4a');                                           // monitor
+      if(!down)for(let i=0;i<4;i++)R(x+6,y-10+i*2,3+((i*5+Math.floor(t*3+i))%6),1,i%2?'#7fdcff':'#3ddc97');else T('X',x+10.5,y-5,'#ff5c6c',8);
+      R(x+9,y-2,5,2,'#14181f');
+    }
+    // name tag + status bubble
+    const nm=n.name.toUpperCase();c.font=`bold ${3*Z}px "Courier New",monospace`;const tw=Math.ceil(c.measureText(nm).width/Z)+4;
+    R(x-tw/2,y+19,tw,7,'#000c');T(nm,x,y+25,'#fff',9);
+    const b=st=='?'?'?':st,bw=b=='?'?8:Math.ceil(c.measureText(b).width/Z)+5;
+    R(x-bw/2-1,y-33,bw+2,9,'#000');R(x-bw/2,y-32,bw,7,sc);T(b,x,y-26,st=='?'||st=='warning'||st=='busy'?'#1a1000':'#fff',8);R(x-1,y-24,2,2,sc);
+    office.hit.push({n:n.name,x:x-18,y:y-34,w:36,h:60,title:`${n.name} (${n.role}${n.model?', '+n.model:''}) ${st}${n.ha?'  HA '+n.ha:''}${broken[n.name]?'\n'+broken[n.name].map(i=>i.name+': '+i.reason).join('\n'):''}\nclick to ${down?'restore':'fail'} it`});
+  }
+  function packet(path,k,t){
+    const P=path.map(n=>pos[n]);let tot=0;const seg=[];for(let i=0;i<P.length-1;i++){const d=Math.hypot(P[i+1].x-P[i].x,P[i+1].y-P[i].y);seg.push(d);tot+=d}
+    let d=((t*38+k*53)%(tot+30));if(d>tot)return;
+    for(let i=0;i<seg.length;i++){if(d<=seg[i]){const q=d/seg[i],x=P[i].x+(P[i+1].x-P[i].x)*q,y=P[i].y+(P[i+1].y-P[i].y)*q;R(x-3,y-3,6,6,'#3df0ff55');R(x-2,y-2,4,4,'#3df0ff');R(x-1,y-1,2,2,'#fff');return}d-=seg[i]}
+  }
+  function feed(t){
+    const y0=lay.LH-40;R(0,y0,lay.LW,40,'#0f1720ee');R(0,y0,lay.LW,1,'#3df0ff');
+    const lines=data.intents.slice(0,4).map(i=>i.ok?[`OK   ${i.from} -> ${i.to}  ${i.expect=='reachable'?'works':'blocked as intended'}${i.path&&i.path.length?' via '+i.path.slice(1,-1).join(', '):''}`,'#3ddc97']:[`FAIL ${i.from} -> ${i.to}: ${(i.reason||'').slice(0,90)}`,'#ff5c6c']);
+    lines.forEach((l,i)=>T(l[0],6,y0+9+i*8,l[1],8,'left'));
+    const nb=data.diagnostics.filter(d=>d.level=='error').length;T(`${data.nodes.length} workers · ${data.links.length} cables · ${nb} errors`,lay.LW-6,y0+9,'#9fd0ff',8,'right');
+  }
+  const t0=performance.now();
+  (function frame(){
+    const t=(performance.now()-t0)/1000;floor();
+    Object.values(pair).forEach(ls=>ls.forEach((l,i)=>cable(pos[l.a],pos[l.b],l,(i-(ls.length-1)/2)*7,t)));
+    plant(10,lay.LH-52);plant(lay.LW-16,lay.LH-52);
+    data.nodes.slice().sort((a,b)=>pos[a.name].y-pos[b.name].y).forEach(n=>worker(n,pos[n.name],t));
+    paths.forEach(p=>packet(p.pts,p.k,t));feed(t);
+    office.raf=requestAnimationFrame(frame);
+  })();
+  const at=e=>{const r=cv.getBoundingClientRect(),sx=cv.width/r.width;return {x:(e.clientX-r.left)*sx/Z,y:(e.clientY-r.top)*sx/Z}};
+  const find=pt=>{const n=office.hit.find(h=>pt.x>=h.x&&pt.x<=h.x+h.w&&pt.y>=h.y&&pt.y<=h.y+h.h);if(n)return {node:n};
+    const l=office.lh.find(l=>{const dx=l.x2-l.x1,dy=l.y2-l.y1,q=Math.max(0,Math.min(1,((pt.x-l.x1)*dx+(pt.y-l.y1)*dy)/(dx*dx+dy*dy||1)));return Math.hypot(l.x1+dx*q-pt.x,l.y1+dy*q-pt.y)<3.5});return l?{link:l}:null};
+  cv.onmousemove=e=>{const f=find(at(e));cv.style.cursor=f?'pointer':'default';cv.title=f?(f.node?f.node.title:f.link.title):''};
+  cv.onclick=e=>{const f=find(at(e));if(f)toggle(f.node?'node:'+f.node.n:'link:'+f.link.id)};
+}
+$('bV').onclick=()=>{view=view=='office'?'diagram':'office';drawView()};
 
 // ---- add device
 let CAT=null,PLAN=null;
