@@ -264,6 +264,7 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols ospf parameters router-id {rid}")
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
+        ln += [f"set protocols ospf redistribute {x}" for x in n.ospf.redistribute]
     S("OSPF", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -274,6 +275,7 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols bgp parameters router-id {rid}")
         for p in b.networks:
             ln.append(f"set protocols bgp address-family ipv4-unicast network {p}")
+        ln += [f"set protocols bgp address-family ipv4-unicast redistribute {x}" for x in b.redistribute]
         for pl, pfx, nb, d in _bgp_plists(b):
             for i, x in enumerate(pfx):
                 ln.append(f"set policy prefix-list {pl} rule {10 * (i + 1)} action deny\nset policy prefix-list {pl} rule {10 * (i + 1)} prefix {x}\nset policy prefix-list {pl} rule {10 * (i + 1)} le 32")
@@ -358,7 +360,8 @@ def _ros(cx: _Ctx) -> Config:
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
         rid = _router_id(cx)
-        ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else ""),
+        ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else "")
+              + (f" redistribute={','.join(n.ospf.redistribute)}" if n.ospf.redistribute else ""),
               "/routing ospf area add name=backbone area-id=0.0.0.0 instance=ospf1"]
         ln += [f"/routing ospf interface-template add area=backbone networks={p}" for p in (n.ospf.networks or cx.networks())]
     S("OSPF (RouterOS 7 syntax)", ln)
@@ -367,6 +370,8 @@ def _ros(cx: _Ctx) -> Config:
         b = n.bgp
         rid = _router_id(cx)
         ln.append(f"/routing bgp template add name=ebgp as={b.asn}" + (f" router-id={rid}" if rid else "") + " output.network=bgp-nets")
+        if b.redistribute:
+            ln[-1] += f" output.redistribute={','.join(b.redistribute)}"
         if b.networks:
             ln.append("/ip firewall address-list add list=bgp-nets address=" + "\n/ip firewall address-list add list=bgp-nets address=".join(b.networks))
         for nb in b.neighbors:
@@ -454,11 +459,13 @@ def _pf(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled:
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
                       f"{_router_id(cx)}, area 0.0.0.0 on " + ", ".join(n.ospf.networks or cx.networks())
-                      + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")])
+                      + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")
+                      + (f"; redistribute {', '.join(n.ospf.redistribute)}" if n.ospf.redistribute else "")])
     if n.bgp and n.bgp.enabled:
         b = n.bgp
         lines = [f"Services > FRR > BGP: enable, local AS {b.asn}, router ID {_router_id(cx)}"]
         lines += [f"Networks to advertise: {', '.join(b.networks)}"] if b.networks else []
+        lines += [f"Redistribute: {', '.join(b.redistribute)}"] if b.redistribute else []
         for nb in b.neighbors:
             lines.append(f"Neighbor {nb.peer}: remote AS {nb.remote_as}"
                          + (f"; prefix-list deny (inbound) {', '.join(nb.import_deny)}" if nb.import_deny else "")
@@ -521,6 +528,7 @@ def _linux(cx: _Ctx) -> Config:
         ln += [f" network {p} area 0" for p in (n.ospf.networks or cx.networks())]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
+        ln += [f" redistribute {x}" for x in n.ospf.redistribute]
     S("OSPF: vtysh (FRR)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -535,6 +543,7 @@ def _linux(cx: _Ctx) -> Config:
         ln += [f" neighbor {nb.peer} remote-as {nb.remote_as}" for nb in b.neighbors]
         ln.append(" address-family ipv4 unicast")
         ln += [f"  network {p}" for p in b.networks]
+        ln += [f"  redistribute {x}" for x in b.redistribute]
         for nb in b.neighbors:
             tag = nb.peer.replace(".", "_")
             if nb.import_deny:

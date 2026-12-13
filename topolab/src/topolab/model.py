@@ -183,6 +183,8 @@ class Ospf(Base):
     enabled: bool = True
     networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
     default_originate: bool = False
+    redistribute: list[Literal["connected", "static", "bgp"]] = Field(
+        default_factory=list, description="also advertise these routes of this node into OSPF")
 
     @field_validator("networks")
     @classmethod
@@ -223,6 +225,8 @@ class Bgp(Base):
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
+    redistribute: list[Literal["connected", "static", "ospf"]] = Field(
+        default_factory=list, description="also originate these routes of this node into BGP")
 
     @field_validator("networks")
     @classmethod
