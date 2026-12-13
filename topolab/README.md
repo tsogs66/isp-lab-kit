@@ -106,3 +106,7 @@ The office view routes every cable as a tidy right-angle corridor with flowing l
 **mail**, **images** and **bits** along the real paths: a request goes out, is processed, and the reply comes back (web = mail out, image back;
 RADIUS = mail both ways; ping/DNS = bits). Each worker shows simulated `TX`/`RX` byte counters. These numbers are derived from your intents,
 not measured on a real network. Mouse wheel / pinch zooms, drag pans, and the buttons offer *Fit width* and *Fit all*.
+
+Floor plan rooms are joined by a tiled corridor; cables between rooms run through doorways in the walls and along the corridor, and each
+door slides open when mail, an image or bits pass through it (its lamp turns red if a cable through it is down). In the layered view the
+hallways between the rows work the same way.

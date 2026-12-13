@@ -150,11 +150,11 @@ const hsh=s=>{let h=0;for(const c of s)h=(h*31+c.charCodeAt(0))>>>0;return h};
 const TEAMS=[['OUTSIDE WORLD','#3b5b8a'],['EDGE TEAM','#8a3b3b'],['ACCESS TEAM','#3b7a4a'],['SWITCHING TEAM','#8a7a2a'],['SERVICES TEAM','#5a3b8a']];
 const teamOf=n=>n.role=='internet'||n.role=='isp'?0:n.role=='firewall'||n.role=='router'?1:['bng','olt','cpe'].includes(n.role)?2:n.role=='switch'?3:4;
 function roomLayout(){
-  const per=2,DW=88,DH=112,colW=per*DW+16,LW=Math.max(440,2*colW+30),x0=(LW-(2*colW+10))/2,cx=[x0,x0+colW+10],colH=[38,38],pos={},rooms=[];
+  const per=2,DW=88,DH=112,CW=28,colW=per*DW+16,LW=Math.max(440,2*colW+CW+24),x0=(LW-(2*colW+CW))/2,cx=[x0,x0+colW+CW],colH=[38,38],pos={},rooms=[];
   TEAMS.forEach((tm,ti)=>{const ns=data.nodes.filter(n=>teamOf(n)==ti);if(!ns.length)return;
-    const ci=colH[0]<=colH[1]?0:1,rows=Math.ceil(ns.length/per),r={x:cx[ci],y:colH[ci],w:colW,h:34+rows*DH+6,label:tm[0],color:tm[1],nodes:ns.map(n=>n.name)};rooms.push(r);colH[ci]+=r.h+10;
+    const ci=colH[0]<=colH[1]?0:1,rows=Math.ceil(ns.length/per),r={x:cx[ci],y:colH[ci],w:colW,h:34+rows*DH+6,label:tm[0],color:tm[1],nodes:ns.map(n=>n.name),col:ci};rooms.push(r);colH[ci]+=r.h+22;
     ns.forEach((n,i)=>{const row=Math.floor(i/per),m=Math.min(per,ns.length-row*per),j=i%per;pos[n.name]={x:Math.round(r.x+colW/2+(j-(m-1)/2)*DW),y:r.y+34+row*DH+56}})});
-  return {pos,LW,LH:Math.max(...colH)+44,rows:[],rooms};
+  return {pos,LW,LH:Math.max(...colH)+22,rows:[],rooms,corr:{x:x0+colW,w:CW,y0:34,y1:Math.max(...colH)-22}};
 }
 function officeLayout(){
   if(omode=='rooms')return roomLayout();
@@ -193,7 +193,17 @@ function startOffice(){
     const per={},slot={},grp={},out={};
     data.links.forEach(l=>{(per[l.a]=per[l.a]||[]).push(l);(per[l.b]=per[l.b]||[]).push(l)});
     Object.entries(per).forEach(([nm,ls])=>{ls.sort((p,q)=>{const o=x=>pos[x.a===nm?x.b:x.a].x;return o(p)-o(q)||p.id.localeCompare(q.id)});ls.forEach((l,i)=>slot[nm+'|'+l.id]=(i-(ls.length-1)/2)*4.2)});
-    data.links.forEach(l=>{const a=pos[l.a],b=pos[l.b],k=Math.abs(a.y-b.y)<24?'s'+Math.round(a.y):'d'+Math.round(Math.min(a.y,b.y))+'-'+Math.round(Math.max(a.y,b.y));(grp[k]=grp[k]||[]).push(l)});
+    const roomOf=nm=>lay.rooms&&lay.rooms.find(r=>r.nodes.includes(nm)),cross=[],dOff={};
+    if(lay.rooms){data.links.forEach(l=>{const A=roomOf(l.a),B=roomOf(l.b);if(A&&B&&A!==B)cross.push(l)});
+      cross.sort((p,q)=>(pos[p.a].y+pos[p.b].y)-(pos[q.a].y+pos[q.b].y)||p.id.localeCompare(q.id));
+      const per2=new Map();cross.forEach(l=>[l.a,l.b].forEach(nm=>{const r=roomOf(nm);const arr=per2.get(r)||[];arr.push(l.id);per2.set(r,arr)}));
+      per2.forEach((ids,r)=>ids.forEach((id,j)=>dOff[r.label+'|'+id]=(j-(ids.length-1)/2)*Math.min(3.6,16/ids.length)))}
+    const done={};
+    if(lay.rooms)cross.forEach((l,i)=>{const a=pos[l.a],b=pos[l.b],A=roomOf(l.a),B=roomOf(l.b),sp=Math.min(3.4,20/Math.max(1,cross.length)),
+      lx=lay.corr.x+lay.corr.w/2+(i-(cross.length-1)/2)*sp,ax=a.x+slot[l.a+'|'+l.id],bx=b.x+slot[l.b+'|'+l.id],
+      dyA=A.y+90+dOff[A.label+'|'+l.id],dyB=B.y+90+dOff[B.label+'|'+l.id],wA=A.x<lay.LW/2?A.x+A.w:A.x,wB=B.x<lay.LW/2?B.x+B.w:B.x;
+      out[l.id]=mk([[ax,a.y],[ax,dyA],[wA,dyA],[lx,dyA],[lx,dyB],[wB,dyB],[bx,dyB],[bx,b.y]]);done[l.id]=1});
+    data.links.forEach(l=>{if(done[l.id])return;const a=pos[l.a],b=pos[l.b],k=Math.abs(a.y-b.y)<24?'s'+Math.round(a.y):'d'+Math.round(Math.min(a.y,b.y))+'-'+Math.round(Math.max(a.y,b.y));(grp[k]=grp[k]||[]).push(l)});
     Object.values(grp).forEach(g=>{g.sort((p,q)=>(pos[p.a].x+pos[p.b].x)-(pos[q.a].x+pos[q.b].x));g.forEach((l,i)=>{
       const a=pos[l.a],b=pos[l.b],ax=a.x+slot[l.a+'|'+l.id],bx=b.x+slot[l.b+'|'+l.id];let pts;
       if(Math.abs(a.y-b.y)<24){const yl=a.y-46-i*3.5;pts=[[ax,a.y],[ax,yl],[bx,yl],[bx,b.y]]}
@@ -202,6 +212,25 @@ function startOffice(){
     return out;
   }
   const routes=buildRoutes();
+  const walls=[];if(lay.rooms)lay.rooms.forEach(r=>{walls.push({o:'h',c:r.y,a:r.x,b:r.x+r.w},{o:'h',c:r.y+r.h,a:r.x,b:r.x+r.w},{o:'v',c:r.x,a:r.y,b:r.y+r.h},{o:'v',c:r.x+r.w,a:r.y,b:r.y+r.h})});
+  else lay.rows.forEach((r,i)=>{walls.push({o:'h',c:r.y+30,a:0,b:lay.LW});if(i>0)walls.push({o:'h',c:r.y,a:0,b:lay.LW})});
+  const doors=[];
+  {const raw=[];data.links.forEach(l=>{const rt=routes[l.id];if(!rt)return;for(let i=1;i<rt.pts.length;i++){const [x1,y1]=rt.pts[i-1],[x2,y2]=rt.pts[i];
+      walls.forEach((w,wi)=>{if(w.o=='h'&&x1==x2&&Math.min(y1,y2)<w.c&&Math.max(y1,y2)>w.c&&x1>w.a&&x1<w.b)raw.push({wi,o:'h',u:x1,c:w.c,id:l.id});
+        if(w.o=='v'&&y1==y2&&Math.min(x1,x2)<w.c&&Math.max(x1,x2)>w.c&&y1>w.a&&y1<w.b)raw.push({wi,o:'v',u:y1,c:w.c,id:l.id})})}});
+    data.links.forEach(l=>{const rt=routes[l.id];if(!rt)return;rt.pts.forEach(([x,y])=>walls.forEach((w,wi)=>{      // a bend that sits exactly on a wall is a doorway too
+      if(w.o=='v'&&x==w.c&&y>w.a&&y<w.b)raw.push({wi,o:'v',u:y,c:w.c,id:l.id});if(w.o=='h'&&y==w.c&&x>w.a&&x<w.b)raw.push({wi,o:'h',u:x,c:w.c,id:l.id})}))});
+    raw.sort((p,q)=>p.wi-q.wi||p.u-q.u);
+    raw.forEach(r=>{const d=doors[doors.length-1];if(d&&d.wi==r.wi&&r.u-d.hi<=9){d.hi=r.u;d.ids.add(r.id)}else doors.push({wi:r.wi,o:r.o,c:r.c,lo:r.u,hi:r.u,ids:new Set([r.id]),open:0})});
+    doors.forEach(d=>{d.u=(d.lo+d.hi)/2;d.hw=Math.max(7,(d.hi-d.lo)/2+5)})}
+  function drawDoors(tr,dt){
+    doors.forEach(d=>{const x=d.o=='h'?d.u:d.c,y=d.o=='h'?d.c:d.u;let near1=false;
+      tr.forEach(q=>{if(Math.hypot(q.x-x,q.y-y)<d.hw+9)near1=true});d.open+=((near1?1:0)-d.open)*Math.min(1,dt*9);
+      const ok=[...d.ids].every(id=>{const l=data.links.find(z=>z.id==id);return l&&l.alive&&!fail.has('link:'+id)}),pw=d.hw*(1-.85*d.open),wood='#8a5a2b',hi='#b07a3e';
+      if(d.o=='h'){R(x-d.hw,y-1.6,2*d.hw,3.2,'#d9c9a3');R(x-d.hw,y-1,pw,2,wood);R(x+d.hw-pw,y-1,pw,2,wood);R(x-d.hw,y-1,pw,.6,hi);R(x+d.hw-pw,y-1,pw,.6,hi);
+        R(x-d.hw-1.5,y-3,2,6,'#3b2411');R(x+d.hw-.5,y-3,2,6,'#3b2411');R(x-1,y-5,2,1.6,ok?'#2ecc71':'#ff5c6c')}
+      else{R(x-1.6,y-d.hw,3.2,2*d.hw,'#d9c9a3');R(x-1,y-d.hw,2,pw,wood);R(x-1,y+d.hw-pw,2,pw,wood);R(x-1,y-d.hw,.6,pw,hi);R(x-1,y+d.hw-pw,.6,pw,hi);
+        R(x-3,y-d.hw-1.5,6,2,'#3b2411');R(x-3,y+d.hw-.5,6,2,'#3b2411');R(x-5,y-1,1.6,2,ok?'#2ecc71':'#ff5c6c')}})}
   function chain(u,v){ // shortest chain of live cables from u to v (the path lists only L3 hops; switches in between are bridged)
     const dead=l=>!l.alive||fail.has('link:'+l.id),seen={[u]:null},q=[u];
     while(q.length){const x=q.shift();if(x==v)break;data.links.forEach(l=>{if(dead(l))return;const y=l.a==x?l.b:l.b==x?l.a:null;if(y&&!(y in seen)){seen[y]={from:x,l};q.push(y)}})}
@@ -221,10 +250,15 @@ function startOffice(){
     R(0,0,lay.LW,30,'#1a2b52');R(0,28,lay.LW,2,'#3df0ff');
     c.font=`bold ${19*Z}px "Courier New",monospace`;c.textAlign='center';c.lineJoin='round';c.lineWidth=4*Z;c.strokeStyle='#1b2a6b';c.strokeText('NETWORK OFFICE',lay.LW/2*Z,15*Z);c.fillStyle='#ffd23f';c.fillText('NETWORK OFFICE',lay.LW/2*Z,15*Z);
     c.font=`bold ${7.5*Z}px "Courier New",monospace`;c.lineWidth=2*Z;c.strokeStyle='#0a1330';const sub='SELF-HEALING NETWORKS IN A PIXEL-ART VIRTUAL OFFICE';c.strokeText(sub,lay.LW/2*Z,25*Z);c.fillStyle='#fff';c.fillText(sub,lay.LW/2*Z,25*Z);
+    const hall=(x,y,w,h,vert)=>{R(x,y,w,h,'#9aa3ad');for(let i=0;i<w;i+=8)for(let j=0;j<h;j+=8)if(((i+j)/8)%2==0)R(x+i,y+j,Math.min(8,w-i),Math.min(8,h-j),'#8d97a2');
+      if(vert)for(let j=4;j<h;j+=10)R(x+w/2-.5,y+j,1,5,'#dfe5ea');else for(let i=4;i<w;i+=10)R(x+i,y+h/2-.5,5,1,'#dfe5ea');R(x,y,w,h,'#00000012')};
+    if(lay.corr){hall(lay.corr.x,lay.corr.y0,lay.corr.w,lay.corr.y1-lay.corr.y0,true);
+      lay.rooms.forEach(r=>{const nx=lay.rooms.filter(z=>z.col==r.col&&z.y>r.y).sort((p,q)=>p.y-q.y)[0];if(nx)hall(r.x,r.y+r.h,r.w,nx.y-r.y-r.h,false)})}
+    lay.rows.forEach((r,i)=>{if(i>0){hall(0,r.y,lay.LW,30,false);R(0,r.y,lay.LW,2,'#3b2411');}});
     (lay.rooms||[]).forEach(r=>{R(r.x,r.y,r.w,r.h,r.color+'66');R(r.x,r.y,r.w,2,'#3b2411');R(r.x,r.y+r.h-2,r.w,2,'#3b2411');R(r.x,r.y,2,r.h,'#3b2411');R(r.x+r.w-2,r.y,2,r.h,'#3b2411');
       c.font=`bold ${8*Z/3*1.0*FSC}px "Courier New",monospace`;const lw=Math.ceil(c.measureText(r.label).width/Z)+8;R(r.x+6,r.y+5,lw,11,'#1a2b52');R(r.x+6,r.y+5,lw,1,'#3df0ff');T(r.label,r.x+10,r.y+13.5,'#ffd23f',8,'left');
       R(r.x+r.w-12,r.y+h0(r),6,5,'#8a4b1f');R(r.x+r.w-14,r.y+h0(r)-8,10,8,'#2f9e44')});
-    lay.rows.forEach(r=>{const room=ROOMS[r.k];R(0,r.y+30,lay.LW,2,'#00000055');R(0,r.y+32,5,r.h-6,room[1]);T(room[0],10,r.y+41,'#fff',8,'left')});
+    lay.rows.forEach(r=>{const room=ROOMS[r.k];R(0,r.y+30,lay.LW,2,'#3b2411');R(0,r.y+32,5,r.h-6,room[1]);T(room[0],10,r.y+41,'#fff',8,'left')});
   }
   const h0=r=>r.h-9;
   function board(x,y,w,names,compact,t){
@@ -338,7 +372,7 @@ function startOffice(){
     const t=(performance.now()-t0)/1000,dt=Math.min(.1,t-last);last=t;office.hit=[];office.lh=[];
     c.setTransform(1,0,0,1,0,0);c.fillStyle='#0b121a';c.fillRect(0,0,cv.width,cv.height);c.setTransform(OV.z,0,0,OV.z,OV.x,OV.y);c.imageSmoothingEnabled=false;
     floor();
-    const tr=travelers(t);account(dt);near={};
+    const tr=travelers(t);account(dt);near={};drawDoors(tr,dt);
     tr.forEach(q=>{const P=q.p.pts;P.forEach((nm,i)=>{const d=Math.hypot(pos[nm].x-q.x,pos[nm].y-q.y);if(d<30&&(!near[nm]||d<near[nm].d)){const lb=q.p.name.toUpperCase().replace(/-/g,' ').slice(0,16),n=P.length-1;
       near[nm]={d,txt:q.back?(i==n?'REPLY ':i==0?'GOT REPLY ':'ROUTE REPLY ')+(i==0||i==n?lb:''):(i==0?'SEND ':i==n?'RECEIVE ':'ROUTE ')+lb}}})});
     data.links.forEach(l=>cable(l,t));boards(t);
