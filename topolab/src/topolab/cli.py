@@ -458,10 +458,10 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
 
-    s = sub.add_parser("config", help="native router/firewall config per node: VyOS, RouterOS, pfSense checklist, Linux (text only, not applied)")
+    s = sub.add_parser("config", help="native router/firewall/switch config per node: VyOS, RouterOS, pfSense checklist, Linux, Open vSwitch, Cisco-style (text only, not applied)")
     s.add_argument("file")
-    s.add_argument("--node", action="append", help="node name (repeatable); default: every router, firewall and bng")
-    s.add_argument("--vendor", choices=["vyos", "routeros", "pfsense", "linux"], help="override the vendor taken from the node's kind/model")
+    s.add_argument("--node", action="append", help="node name (repeatable); default: every router, firewall, bng and switch")
+    s.add_argument("--vendor", choices=["vyos", "routeros", "pfsense", "linux", "ovs", "cisco"], help="override the vendor taken from the node's kind/model")
     s.add_argument("--ifmap", action="append", metavar="TOPO=DEVICE", help="force a device name for a topology port (repeatable), e.g. lan1=eth3")
     s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
     s.set_defaults(fn=cmd_config)

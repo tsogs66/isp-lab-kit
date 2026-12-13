@@ -1,0 +1,314 @@
+"""Native config for SWITCH nodes (L2: VLANs, access/trunk ports, LAGs, STP, SVIs, management gateway).
+
+Used by nativecfg.generate() when the node's role is `switch`. Targets:
+  * ovs     Open vSwitch (`ovs-vsctl`), what the ISP lab kit's switches are
+  * linux   Linux bridge with VLAN filtering (iproute2 / `bridge vlan`), e.g. a Proxmox vmbr
+  * routeros  RouterOS 7 bridge with VLAN filtering
+  * vyos    VyOS 1.4 bridge with VLAN awareness
+  * cisco   Cisco IOS-style CLI (also close to many managed switches); port names are NOT translated
+
+Text generation only: never run on real equipment. Port names for ovs/linux/cisco are the topology's own names.
+"""
+from __future__ import annotations
+
+import ipaddress
+from dataclasses import dataclass, field
+from typing import Optional
+
+from .nativecfg import Config, _Ctx, _safe
+
+
+@dataclass
+class Port:
+    name: str                       # topology name
+    dev: str                        # device name for this vendor
+    mode: str                       # access | trunk
+    vlan: Optional[int]
+    native: Optional[int]
+    allowed: Optional[list]         # None = every VLAN
+    members: list                   # device names of LAG members (empty for plain ports)
+    lag_mode: Optional[str]
+    desc: Optional[str]
+    shutdown: bool
+    mtu: int
+
+
+def _ports(cx: _Ctx) -> list:
+    out = []
+    for i in cx.node.interfaces:
+        if i.lag or i.mode not in ("access", "trunk"):
+            continue
+        out.append(Port(i.name, cx.map.get(i.name, i.name), i.mode, i.vlan, i.native,
+                        None if i.allowed == "all" else list(i.allowed), [cx.map.get(m, m) for m in cx.members.get(i.name, [])],
+                        i.lag_mode if i.type == "lag" else None, i.description, i.shutdown, i.mtu))
+    return out
+
+
+def _vlan_ids(cx: _Ctx, ports: list) -> list:
+    ids = {v.id for v in cx.topo.vlans}
+    for p in ports:
+        if p.vlan:
+            ids.add(p.vlan)
+        if p.native:
+            ids.add(p.native)
+        ids.update(p.allowed or [])
+    ids.update(s.vlan for s in cx.node.svis)
+    return sorted(ids)
+
+
+def _trunk_vlans(p: Port, all_ids: list) -> list:
+    return sorted(set(all_ids if p.allowed is None else p.allowed) - ({p.native} if p.native else set()))
+
+
+def _vname(cx: _Ctx, vid: int) -> Optional[str]:
+    return next((v.name for v in cx.topo.vlans if v.id == vid), None)
+
+
+def _note_skipped(cx: _Ctx, n: Config, ports: list):
+    for i in cx.node.interfaces:
+        if not i.lag and i.mode == "routed" and (i.addresses or i.subinterfaces):
+            n.notes.append(f"{i.name} is a routed port on a switch; not generated here (give the node role router or use SVIs)")
+    if any(s.vips for s in cx.node.svis):
+        n.notes.append("SVI vips (shared gateway addresses) are not generated for switches; use the router/firewall pair for the gateway")
+    if cx.node.routes:
+        n.notes.append("static routes on a switch are listed only where the vendor supports them")
+
+
+# ---------------------------------------------------------------------------- Open vSwitch
+def _ovs(cx: _Ctx, cfg: Config) -> Config:
+    n, ports = cx.node, _ports(cx)
+    ids = _vlan_ids(cx, ports)
+    br = "br0"
+    ln = [f"ovs-vsctl --may-exist add-br {br}"]
+    if n.stp.enabled:
+        if n.stp.mode != "rstp":
+            cfg.notes.append(f"stp mode {n.stp.mode}: Open vSwitch speaks RSTP only; RSTP is configured")
+        ln += [f"ovs-vsctl set bridge {br} rstp_enable=true other_config:rstp-priority={n.stp.priority}"]
+    cfg.sections.append(("bridge and spanning tree", ln))
+    ln = []
+    for p in ports:
+        if p.members:
+            mode = {"lacp": "lacp=active", "active-backup": "bond_mode=active-backup", "static": "bond_mode=balance-slb"}[p.lag_mode]
+            ln.append(f"ovs-vsctl --may-exist add-bond {br} {p.name} {' '.join(p.members)} {mode}")
+        else:
+            ln.append(f"ovs-vsctl --may-exist add-port {br} {p.name}")
+        if p.mode == "access":
+            ln.append(f"ovs-vsctl set port {p.name} tag={p.vlan}")
+        else:
+            tr = "" if p.allowed is None else " trunks=" + ",".join(map(str, sorted(set(p.allowed) | ({p.native} if p.native else set()))))
+            ln.append(f"ovs-vsctl set port {p.name} vlan_mode={'native-untagged tag=' + str(p.native) if p.native else 'trunk'}{tr}")
+        if p.shutdown:
+            ln.append(f"ip link set {p.name} down")
+        if p.mtu != 1500:
+            ln.append(f"ovs-vsctl set interface {p.name} mtu_request={p.mtu}")
+    cfg.sections.append(("ports, trunks and bonds", ln))
+    ln = []
+    for s in n.svis:
+        nm = f"vlan{s.vlan}"
+        ln.append(f"ovs-vsctl --may-exist add-port {br} {nm} tag={s.vlan} -- set interface {nm} type=internal")
+        ln += [f"ip addr add {a} dev {nm}" for a in s.addresses] + [f"ip link set {nm} up"]
+    if n.gateway:
+        ln.append(f"ip route replace default via {n.gateway}")
+    cfg.sections.append(("management addresses (SVIs) and default gateway", ln))
+    return cfg
+
+
+# ---------------------------------------------------------------------------- Linux bridge
+def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
+    n, ports = cx.node, _ports(cx)
+    ids = _vlan_ids(cx, ports)
+    br = "br0"
+    ln = [f"ip link add {br} type bridge vlan_filtering 1" + (" stp_state 1" if n.stp.enabled else ""), f"ip link set {br} up"]
+    if n.stp.enabled:
+        ln.append(f"ip link set {br} type bridge priority {n.stp.priority}")
+        cfg.notes.append("the Linux bridge implements classic STP only (no RSTP/MSTP); use Open vSwitch for RSTP")
+    cfg.sections.append(("bridge", ln))
+    ln = []
+    for p in ports:
+        if p.members:
+            mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[p.lag_mode]
+            ln.append(f"ip link add {p.name} type bond mode {mode}")
+            for m in p.members:
+                ln += [f"ip link set {m} down", f"ip link set {m} master {p.name}"]
+            ln.append(f"ip link set {p.name} up")
+        ln += [f"ip link set {p.name} master {br}", f"ip link set {p.name} {'down' if p.shutdown else 'up'}", f"bridge vlan del dev {p.name} vid 1"]
+        if p.mode == "access":
+            ln.append(f"bridge vlan add dev {p.name} vid {p.vlan} pvid untagged")
+        else:
+            ln += [f"bridge vlan add dev {p.name} vid {v}" for v in _trunk_vlans(p, ids)]
+            if p.native:
+                ln.append(f"bridge vlan add dev {p.name} vid {p.native} pvid untagged")
+    cfg.sections.append(("ports, trunks and bonds", ln))
+    ln = []
+    for s in n.svis:
+        nm = f"{br}.{s.vlan}"
+        ln += [f"bridge vlan add dev {br} vid {s.vlan} self", f"ip link add link {br} name {nm} type vlan id {s.vlan}", f"ip link set {nm} up"]
+        ln += [f"ip addr add {a} dev {nm}" for a in s.addresses]
+    if n.gateway:
+        ln.append(f"ip route replace default via {n.gateway}")
+    cfg.sections.append(("management addresses (SVIs) and default gateway", ln))
+    return cfg
+
+
+# ---------------------------------------------------------------------------- RouterOS 7
+def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
+    n, ports = cx.node, _ports(cx)
+    ids = _vlan_ids(cx, ports)
+    br = "bridge1"
+    stp = {"rstp": "rstp", "mstp": "mstp", "pvst": "rstp"}[n.stp.mode]
+    cfg.sections.append(("system and bridge", [f"/system identity set name={_safe(n.name)}",
+                                               f"/interface bridge add name={br} vlan-filtering=no protocol-mode={stp if n.stp.enabled else 'none'}"
+                                               + (f" priority=0x{n.stp.priority:x}" if n.stp.enabled else "")]))
+    ln = []
+    for p in ports:
+        if p.members:
+            mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[p.lag_mode]
+            ln.append(f"/interface bonding add name={p.name} slaves={','.join(p.members)} mode={mode}" + (" transmit-hash-policy=layer-2-and-3" if p.lag_mode == "lacp" else ""))
+    for p in ports:
+        pv = p.vlan if p.mode == "access" else (p.native or 1)
+        ft = "admit-only-untagged-and-priority-tagged" if p.mode == "access" else ("admit-all" if p.native else "admit-only-vlan-tagged")
+        ln.append(f"/interface bridge port add bridge={br} interface={p.dev} pvid={pv} frame-types={ft} ingress-filtering=yes" + (" disabled=yes" if p.shutdown else ""))
+    cfg.sections.append(("LAGs and bridge ports", ln))
+    ln = []
+    svi = {s.vlan for s in n.svis}
+    for v in ids:
+        tagged = [br] if v in svi else []
+        untagged = []
+        for p in ports:
+            if p.mode == "access" and p.vlan == v:
+                untagged.append(p.dev)
+            elif p.mode == "trunk":
+                if p.native == v:
+                    untagged.append(p.dev)
+                elif v in _trunk_vlans(p, ids):
+                    tagged.append(p.dev)
+        if tagged or untagged:
+            ln.append(f"/interface bridge vlan add bridge={br} vlan-ids={v}" + (f" tagged={','.join(tagged)}" if tagged else "")
+                      + (f" untagged={','.join(untagged)}" if untagged else "") + (f' comment="{_vname(cx, v)}"' if _vname(cx, v) else ""))
+    cfg.sections.append(("VLAN table", ln))
+    ln = []
+    for s in n.svis:
+        ln.append(f"/interface vlan add name=vlan{s.vlan} vlan-id={s.vlan} interface={br}")
+        ln += [f"/ip address add address={a} interface=vlan{s.vlan}" for a in s.addresses]
+    if n.gateway:
+        ln.append(f"/ip route add dst-address=0.0.0.0/0 gateway={n.gateway}")
+    cfg.sections.append(("management addresses (SVIs) and default gateway", ln))
+    cfg.sections.append(("enable VLAN filtering LAST (earlier would cut your own session)", [f"/interface bridge set {br} vlan-filtering=yes"]))
+    return cfg
+
+
+# ---------------------------------------------------------------------------- VyOS 1.4
+def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
+    n, ports = cx.node, _ports(cx)
+    ids = _vlan_ids(cx, ports)
+    br = "br0"
+    ln = [f"set system host-name {_safe(n.name)}", f"set interfaces bridge {br} enable-vlan"]
+    if n.stp.enabled:
+        ln += [f"set interfaces bridge {br} stp", f"set interfaces bridge {br} priority {n.stp.priority}"]
+    cfg.sections.append(("system and bridge", ln))
+    ln = []
+    for p in ports:
+        if p.members:
+            mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "xor-hash"}[p.lag_mode]
+            ln.append(f"set interfaces bonding {p.dev} mode {mode}")
+            ln += [f"set interfaces ethernet {m} bond-group {p.dev}" for m in p.members]
+    for p in ports:
+        b = f"set interfaces bridge {br} member interface {p.dev}"
+        if p.mode == "access":
+            ln.append(f"{b} native-vlan {p.vlan}")
+        else:
+            if p.native:
+                ln.append(f"{b} native-vlan {p.native}")
+            ln += [f"{b} allowed-vlan {v}" for v in _trunk_vlans(p, ids)]
+        if p.shutdown:
+            ln.append(f"set interfaces {'bonding' if p.members else 'ethernet'} {p.dev} disable")
+    cfg.sections.append(("bonds and bridge members", ln))
+    ln = []
+    for s in n.svis:
+        ln += [f"set interfaces bridge {br} vif {s.vlan} address {a}" for a in s.addresses]
+    if n.gateway:
+        ln.append(f"set protocols static route 0.0.0.0/0 next-hop {n.gateway}")
+    cfg.sections.append(("management addresses (SVIs) and default gateway", ln))
+    cfg.sections.append(("apply", ["commit", "save"]))
+    return cfg
+
+
+# ---------------------------------------------------------------------------- Cisco IOS style
+def _cisco(cx: _Ctx, cfg: Config) -> Config:
+    n, ports = cx.node, _ports(cx)
+    ids = _vlan_ids(cx, ports)
+    cfg.notes.append("port names are the topology's own: replace them with your switch's (e.g. GigabitEthernet1/0/1) before pasting")
+    ln = [f"hostname {_safe(n.name)}"]
+    for v in ids:
+        if v != 1:
+            ln += [f"vlan {v}"] + ([f" name {_vname(cx, v)}"] if _vname(cx, v) else [])
+    cfg.sections.append(("system and VLANs", ln))
+    ln = []
+    if n.stp.enabled:
+        mode = {"rstp": "rapid-pvst", "mstp": "mst", "pvst": "pvst"}[n.stp.mode]
+        ln = [f"spanning-tree mode {mode}", f"spanning-tree vlan 1-4094 priority {n.stp.priority}"] if mode != "mst" else \
+             ["spanning-tree mode mst", f"spanning-tree mst 0 priority {n.stp.priority}"]
+    else:
+        ln = ["no spanning-tree vlan 1-4094"]
+    cfg.sections.append(("spanning tree", ln))
+    ln = []
+    ch = 0
+    for p in ports:
+        if p.members:
+            ch += 1
+            if p.lag_mode == "active-backup":
+                cfg.notes.append(f"{p.name}: active-backup has no IOS channel-group mode; members are left as separate trunks (use STP or a flex-link)")
+            else:
+                cm = "active" if p.lag_mode == "lacp" else "on"
+                ln += [f"interface range {', '.join(p.members)}", f" channel-group {ch} mode {cm}", " no shutdown", "!"]
+        name = f"Port-channel{ch}" if p.members else p.name
+        ln.append(f"interface {name}")
+        if p.desc:
+            ln.append(f" description {p.desc}")
+        if p.mode == "access":
+            ln += [" switchport mode access", f" switchport access vlan {p.vlan}"] + ([] if p.members else [" spanning-tree portfast"])
+        else:
+            ln.append(" switchport mode trunk")
+            if p.allowed is not None:
+                ln.append(f" switchport trunk allowed vlan {','.join(map(str, sorted(set(p.allowed) | ({p.native} if p.native else set()))))}")
+            if p.native:
+                ln.append(f" switchport trunk native vlan {p.native}")
+        ln += [" shutdown" if p.shutdown else " no shutdown", "!"]
+    cfg.sections.append(("ports, trunks and port-channels", ln))
+    ln = []
+    for s in n.svis:
+        ln.append(f"interface Vlan{s.vlan}")
+        for a in s.addresses:
+            i = ipaddress.ip_interface(a)
+            ln.append(f" ip address {i.ip} {i.network.netmask}")
+        ln += [" no shutdown", "!"]
+    if n.gateway:
+        ln.append(f"ip default-gateway {n.gateway}")
+    cfg.sections.append(("management addresses (SVIs) and default gateway", ln))
+    cfg.sections.append(("save", ["end", "write memory"]))
+    return cfg
+
+
+SWITCH_VENDORS = {"ovs": _ovs, "linux": _linux_sw, "routeros": _ros_sw, "vyos": _vyos_sw, "cisco": _cisco}
+
+
+def vendor_of_switch(node) -> str:
+    k, m = (node.kind or ""), (node.model or "").lower()
+    if k == "routeros" or "mikrotik" in m:
+        return "routeros"
+    if k == "vyos":
+        return "vyos"
+    if k == "ovs":
+        return "ovs"
+    if k in ("linux", "frr"):
+        return "linux"
+    return "cisco"
+
+
+def generate_switch(cx: _Ctx) -> Config:
+    if cx.vendor not in SWITCH_VENDORS:
+        raise ValueError(f"a switch can be generated for {', '.join(SWITCH_VENDORS)}, not {cx.vendor}")
+    cfg = Config(cx.node.name, cx.vendor, mapping=dict(cx.map) if cx.vendor in ("vyos", "routeros") else {})
+    cfg.notes = []
+    _note_skipped(cx, cfg, [])
+    return SWITCH_VENDORS[cx.vendor](cx, cfg)

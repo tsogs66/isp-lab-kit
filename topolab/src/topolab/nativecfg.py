@@ -1,4 +1,4 @@
-"""Generate a complete NATIVE configuration for each router / firewall node of a topology.
+"""Generate a complete NATIVE configuration for each router / firewall / switch node of a topology (switches: see switchcfg.py).
 
     topolab config topology.yaml --node pf-main            # one node, vendor from the node's kind/model
     topolab config topology.yaml -o out/                   # every router/firewall/bng, one file each
@@ -23,8 +23,8 @@ from typing import Optional
 
 from .model import Node, Topology
 
-CONFIG_ROLES = ("router", "firewall", "bng")
-VENDORS = ("vyos", "routeros", "pfsense", "linux")
+CONFIG_ROLES = ("router", "firewall", "bng", "switch")
+VENDORS = ("vyos", "routeros", "pfsense", "linux", "ovs", "cisco")
 
 
 def vendor_of(node: Node) -> str:
@@ -478,9 +478,17 @@ def generate(topo: Topology, node: str, vendor: Optional[str] = None, ifmap: Opt
     n = next((x for x in topo.nodes if x.name == node), None)
     if n is None:
         raise KeyError(f"no node named {node!r}")
+    if n.role == "switch":
+        from . import switchcfg
+        v = vendor or switchcfg.vendor_of_switch(n)
+        if v not in switchcfg.SWITCH_VENDORS:
+            raise ValueError(f"a switch can be generated for {', '.join(switchcfg.SWITCH_VENDORS)}, not {v}")
+        return switchcfg.generate_switch(_Ctx(topo, n, v, ifmap))
     v = vendor or vendor_of(n)
     if v not in VENDORS:
         raise ValueError(f"vendor must be one of {', '.join(VENDORS)}")
+    if v not in _GEN:
+        raise ValueError(f"{v} is only available for switch nodes; for {n.name} use vyos, routeros, pfsense or linux")
     return _GEN[v](_Ctx(topo, n, v, ifmap))
 
 

@@ -91,7 +91,7 @@ def test_user_ifmap_wins():
 
 def test_example_topology_every_router_gets_a_config():
     cfgs = nativecfg.generate_all(load(EX))
-    assert {c.node for c in cfgs} == {"pf-main", "pf-backup", "mt-bng"}
+    assert {c.node for c in cfgs} == {"pf-main", "pf-backup", "mt-bng", "sw-a", "sw-b", "pve-vmbr0"}
     by = {c.node: c for c in cfgs}
     assert by["pf-main"].vendor == "pfsense" and by["mt-bng"].vendor == "routeros"
     ros = by["mt-bng"].text()
@@ -110,7 +110,7 @@ def test_unknown_node_and_vendor():
 
 def test_cli_writes_files(tmp_path, capsys):
     assert main(["config", str(EX), "-o", str(tmp_path)]) == 0
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["mt-bng.routeros.txt", "pf-backup.pfsense.txt", "pf-main.pfsense.txt"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mt-bng.routeros.txt", "pf-backup.pfsense.txt", "pf-main.pfsense.txt", "pve-vmbr0.linux.txt", "sw-a.ovs.txt", "sw-b.ovs.txt"]
     assert main(["config", str(EX), "--node", "pf-main", "--vendor", "vyos", "--ifmap", "lan1=eth9"]) == 0
     out = capsys.readouterr().out
     assert "eth9" in out and "set high-availability vrrp" in out
@@ -121,9 +121,65 @@ def test_web_api_and_route():
     from topolab import webapi
     txt = EX.read_text()
     r = webapi.config(txt)
-    assert r["ok"] and [n["name"] for n in r["nodes"]] == ["pf-main", "pf-backup", "mt-bng"]
+    assert r["ok"] and {"pf-main", "pf-backup", "mt-bng", "sw-a"} <= {n["name"] for n in r["nodes"]}
     assert r["node"] == "pf-main" and "CARP" in r["text"]
     r2 = webapi.config(txt, "mt-bng", "vyos")
     assert r2["vendor"] == "vyos" and "set interfaces" in r2["text"]
     assert webapi.config(txt, "ghost")["ok"] is False
     assert webapi.config("not: [valid")["ok"] is False
+
+
+SW = {
+    "vlans": [{"id": 10, "name": "USERS"}, {"id": 20, "name": "VOICE"}, {"id": 99, "name": "MGMT"}],
+    "nodes": [{"name": "sw", "role": "switch", "kind": "ovs", "gateway": "10.99.0.1", "stp": {"enabled": True, "priority": 4096},
+               "interfaces": [{"name": "p1", "mode": "access", "vlan": 10}, {"name": "p2", "mode": "trunk", "allowed": [10, 20, 99], "native": 99},
+                              {"name": "p3", "lag": "up"}, {"name": "p4", "lag": "up"},
+                              {"name": "up", "type": "lag", "lag_mode": "lacp", "mode": "trunk", "allowed": "all"}],
+               "svis": [{"vlan": 99, "addresses": ["10.99.0.5/24"]}]}],
+}
+
+
+def sw(vendor=None):
+    return nativecfg.generate(from_dict(SW), "sw", vendor).text()
+
+
+def test_switch_defaults_to_ovs_and_has_every_feature():
+    t = sw()
+    assert "ovs-vsctl set bridge br0 rstp_enable=true other_config:rstp-priority=4096" in t
+    assert "ovs-vsctl set port p1 tag=10" in t
+    assert "ovs-vsctl set port p2 vlan_mode=native-untagged tag=99 trunks=10,20,99" in t
+    assert "add-bond br0 up p3 p4 lacp=active" in t and "ovs-vsctl set port up vlan_mode=trunk" in t
+    assert "ovs-vsctl --may-exist add-port br0 vlan99 tag=99 -- set interface vlan99 type=internal" in t
+    assert "ip addr add 10.99.0.5/24 dev vlan99" in t and "ip route replace default via 10.99.0.1" in t
+
+
+def test_switch_linux_bridge():
+    t = sw("linux")
+    assert "ip link add br0 type bridge vlan_filtering 1 stp_state 1" in t
+    assert "bridge vlan add dev p1 vid 10 pvid untagged" in t
+    assert "bridge vlan add dev p2 vid 99 pvid untagged" in t and "bridge vlan add dev p2 vid 10" in t
+    assert "ip link add up type bond mode 802.3ad" in t and "ip link add link br0 name br0.99 type vlan id 99" in t
+
+
+def test_switch_routeros_vlan_table_and_filtering_last():
+    t = sw("routeros")
+    assert '/interface bridge vlan add bridge=bridge1 vlan-ids=10 tagged=ether2,up untagged=ether1 comment="USERS"' in t
+    assert "vlan-ids=99 tagged=bridge1" in t and "untagged=ether2" in t
+    assert t.rstrip().endswith("/interface bridge set bridge1 vlan-filtering=yes")
+    assert "protocol-mode=rstp priority=0x1000" in t
+
+
+def test_switch_vyos_and_cisco():
+    v = sw("vyos")
+    assert "set interfaces bridge br0 enable-vlan" in v and "member interface eth0 native-vlan 10" in v and "vif 99 address 10.99.0.5/24" in v
+    c = sw("cisco")
+    assert "vlan 10\n name USERS" in c and "switchport trunk native vlan 99" in c and "channel-group 1 mode active" in c
+    assert "spanning-tree mode rapid-pvst" in c and "interface Vlan99\n ip address 10.99.0.5 255.255.255.0" in c and "ip default-gateway 10.99.0.1" in c
+    assert c.rstrip().endswith("write memory")
+
+
+def test_vendor_rules_for_switch_and_router():
+    with pytest.raises(ValueError):
+        nativecfg.generate(from_dict(SW), "sw", "pfsense")
+    with pytest.raises(ValueError):
+        nativecfg.generate(topo(), "edge", "ovs")       # ovs/cisco are switch-only

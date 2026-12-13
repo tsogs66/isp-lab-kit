@@ -1,6 +1,6 @@
-# Native router and firewall config
+# Native router, firewall and switch config
 
-`topolab config` turns the topology into the configuration you would otherwise type by hand on each router or firewall.
+`topolab config` turns the topology into the configuration you would otherwise type by hand on each router, firewall or switch.
 
 ```
 topolab config topology.yaml                       # every router, firewall and bng, printed
@@ -31,6 +31,19 @@ The vendor comes from the node's `kind` / `model` (`pfsense`/`opnsense` -> pfSen
 The first member of an `ha_group` gets VRRP priority 200, then 150, 100, 50; CARP skew grows by 100 per member. The
 VRID/VHID is derived from the shared address, so both members of a pair always agree.
 
+## Switches
+
+A node with `role: switch` gets L2 config: VLANs (with names from `vlans:`), access ports, trunks (`allowed`, `native`),
+LAGs (`lacp` / `active-backup` / `static`), spanning tree (mode and priority) and SVIs with a management gateway.
+The vendor follows `kind`: `ovs` -> Open vSwitch (`ovs-vsctl`), `linux` -> Linux bridge with VLAN filtering,
+`routeros`, `vyos`; anything else (e.g. a TP-Link or Cisco model) -> Cisco IOS-style CLI. `--vendor ovs|linux|routeros|vyos|cisco` overrides.
+
+* `ovs` and `cisco` are switch-only. pfSense cannot be a switch.
+* RouterOS: VLAN filtering is switched on **last**, as in MikroTik's own guidance, so a half-applied config does not lock you out.
+* Linux bridge has classic STP only; Open vSwitch does RSTP. `cisco` active-backup LAGs have no channel-group equivalent (noted).
+* Port names for `ovs`, `linux` and `cisco` are the topology's own; replace them with the real ones (Cisco: `GigabitEthernet1/0/1`).
+* SVI `vips` (shared gateway addresses) are not generated for switches: put them on the router/firewall pair.
+
 ## Read this before using it
 
 * **Text only, never run on real equipment.** Nothing logs in to a device. The output has not been loaded onto a real
@@ -43,5 +56,5 @@ VRID/VHID is derived from the shared address, so both members of a pair always a
 * **CARP only exists on pfSense/OPNsense (and BSD).** A `carp` HA group becomes VRRP on VyOS, RouterOS and Linux, with a
   note. Both members of a pair must run the same protocol, so do not mix.
 * **Gateway monitoring** (`monitor:` on a route) has no direct equivalent on VyOS or RouterOS: a note says what to use instead.
-* **Not covered:** switch/bridge and VLAN-port config (bridged ports are listed in a note), IPv6 routing, BGP, DHCP, DNS, VPNs,
+* **Not covered:** per-port security, DHCP snooping, storm control, QoS, PoE, IPv6 routing, BGP, DHCP, DNS, VPNs,
   users/SSH keys, anything the topology cannot express. ACLs are applied to **transit** traffic only.
