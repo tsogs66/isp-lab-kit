@@ -111,3 +111,37 @@ ex(5,()=>{
   if(ports)f.push({l:'Port to inspect first',a:ports});
   return{title:'Read the switch log',html:`This appeared in the switch log:${pre(v.t)}`,f,why:v.why}});
 }
+
+/* hand-written questions for the lessons on Layer 2 security, transport, monitoring and QoS */
+hw(2,'Switching',[
+'Which feature limits how many MAC addresses a switch port will learn?|Port security|Spanning tree|Link aggregation|Trunking|It blunts MAC flooding and can shut the port on a violation.',
+'What does DHCP snooping do on a switch?|Blocks DHCP offers from untrusted ports|Assigns addresses itself|Encrypts DHCP|Speeds up leases|Only ports facing the real DHCP server are marked trusted.',
+'What does Dynamic ARP Inspection check ARP replies against?|The DHCP snooping binding table|The routing table|The VLAN database|The NTP clock|Replies that do not match a known IP-to-MAC binding are dropped.',
+'Which attack sends a frame carrying two VLAN tags so it reaches another VLAN?|Double tagging|MAC flooding|ARP spoofing|Port mirroring|The outer tag is the native VLAN and is stripped by the first switch.',
+'Which setting best prevents double-tagging attacks on trunks?|Use an unused VLAN as the native VLAN|Use VLAN 1 as the native VLAN|Enable more VLANs|Disable STP|The attacker cannot match the native VLAN if nobody is in it.',
+'What does BPDU guard do on an edge port?|Disables the port if a BPDU arrives|Forwards BPDUs faster|Removes the VLAN|Changes the root bridge|It stops rogue switches from joining the spanning tree.',
+'What is the purpose of a private VLAN?|Stop hosts in one subnet talking directly to each other|Increase bandwidth|Create more subnets automatically|Encrypt traffic|Isolated ports reach only the promiscuous port such as the gateway.',
+'What is the safest thing to do with an unused switch port?|Shut it down and put it in an unused VLAN|Leave it enabled in VLAN 1|Make it a trunk|Enable DHCP on it|An open port is an invitation to plug in.']);
+hw(4,'NAT, DHCP, DNS, ACL, HA',[
+'What does the TCP three-way handshake do?|Opens a connection before data flows|Encrypts the session|Assigns an IP address|Resolves a name|SYN, SYN-ACK, ACK agree the starting sequence numbers.',
+'Which TCP flag does a server send to accept a connection request?|SYN-ACK|FIN|RST|URG|It acknowledges the client SYN and sends its own SYN.',
+'Which flag abruptly resets a TCP connection?|RST|SYN|ACK|PSH|FIN ends a connection politely, RST tears it down at once.',
+'Which transport protocol suits a live voice call?|UDP|TCP with long retransmits|ICMP|ARP|Late packets are useless, so retransmitting them only adds delay.',
+'What identifies the application receiving a packet on a host?|The port number|The MAC address|The VLAN ID|The TTL|The IP address finds the host and the port finds the service.',
+'Ping to a server works but the web page times out. What is a likely cause?|A firewall blocking TCP port 443|A wrong MAC address|A duplex mismatch on the printer|An STP loop|Ping uses ICMP, which says nothing about a TCP port.',
+'What does NetFlow (or IPFIX) export?|Records of conversations: addresses, ports and byte counts|Full packet contents|Device passwords|Cable test results|It is good for finding top talkers without storing payloads.',
+'Which protocol lets a monitoring server poll interface counters on a device?|SNMP|DHCP|ARP|STP|Use SNMPv3 for authentication and encryption.',
+'What is a major weakness of SNMP versions 1 and 2c?|The community string is sent in plain text|They cannot read counters|They need a VPN|They use TCP only|v3 adds authentication and encryption.',
+'Which syslog severity number is the most serious?|0 (emergency)|7 (debug)|3 (error)|5 (notice)|Severities run from 0 emergency down to 7 debug.',
+'Why send device logs to a central syslog server?|They survive a device crash or compromise|It raises throughput|It assigns addresses|It speeds up routing|Local logs vanish with the device.',
+'What is a bastion (jump) host?|A hardened gateway used to reach management networks|A backup router|A DHCP relay|A type of switch|Admins connect to it first, which gives one audited entry point.',
+'What is out-of-band management?|Reaching a device over a separate path from production traffic|Using Wi-Fi only|Monitoring with SNMP|A kind of VLAN tag|It still works when the production network is down.',
+'What does DSCP do?|Marks packets with a priority for QoS|Assigns IP addresses|Encrypts packets|Resolves names|It is a field in the IP header that queues can act on.',
+'Which Layer 2 field carries priority in a VLAN-tagged frame?|The 802.1p bits|The FCS|The TTL|The preamble|Three priority bits sit inside the 802.1Q tag.',
+'What is the difference between shaping and policing?|Shaping buffers excess traffic, policing drops it|They are identical|Shaping drops, policing buffers|Policing encrypts traffic|Shaping smooths bursts, policing enforces a hard limit.',
+'What does ECMP do?|Uses several equal-cost routes at once|Picks the longest route|Blocks redundant links|Encrypts the path|Flows are spread over the equal paths.',
+'What is the wildcard mask for a /26?|0.0.0.63|0.0.0.192|255.255.255.192|0.0.0.31|A wildcard mask is the inverse of the subnet mask 255.255.255.192.',
+'What is dual stack?|Running IPv4 and IPv6 together on the same device|Two routers in one box|Two switches stacked|Two VLANs on a port|It is the usual way to transition to IPv6.',
+'What problem does hairpin NAT solve?|Inside users reaching an inside server by its public address|Slow DNS|Loops in the LAN|Duplicate MACs|The router translates the traffic back out of the same inside interface.',
+'What is the main job of a site-to-site VPN?|Join two networks over an untrusted path with an encrypted tunnel|Speed up Wi-Fi|Assign VLANs|Replace DNS|Typically IPsec between two gateways.',
+'Why does a VPN tunnel often lower the usable MTU?|The tunnel adds extra headers to each packet|Encryption slows the link|It removes the IP header|It disables fragmentation|Large packets may then need fragmenting or a smaller MSS.']);
