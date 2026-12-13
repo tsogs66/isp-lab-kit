@@ -248,7 +248,7 @@ const TIERS=[
  {id:'4.8',title:'High availability: gateway redundancy',obj:['Explain VRRP/CARP/HSRP','Follow a failover','Spot single points of failure'],
   body:`<p>If your default gateway dies, every host loses the Internet. A <b>first-hop redundancy protocol</b> (VRRP, HSRP, CARP) lets two routers or firewalls share one <b>virtual IP</b> and MAC. The highest-priority one is <b>master</b>; if its advertisements stop, the backup takes over.</p>${V('scene:vrrp')}
   <h4>Design rules</h4><ul><li>Pair devices at every layer: two firewalls, two core switches, two ISP links.</li><li>Dual-home important servers and use a LAG across two switches.</li><li>Track upstream links: if the WAN link dies, lower the priority so the other node takes over.</li><li>Test failover regularly; an untested HA pair is a hope, not a design.</li></ul>
-  <p>The topolab analyser in this repo models exactly this: <i>blast radius</i> and <i>what if this node fails?</i> That is the habit to build: ask "what is the single point of failure?" about every design.</p>`,
+  <p>Network engineers call this a <i>blast-radius</i> review: for every device and link ask "what stops working if this fails?" That is the habit to build: find the single point of failure before the outage does.</p>`,
   mistakes:['Both nodes thinking they are master (split brain) because the heartbeat link failed.','Different configs on the two nodes after a change.'],
   cli:[['Linux','keepalived; ip addr show | grep vrrp'],['pfSense','Status → CARP'],['Cisco','show standby brief']],
   recap:['Virtual IP shared by master/backup','Track upstream links','Test the failover']}
@@ -274,12 +274,23 @@ const TIERS=[
   mistakes:['Redundant devices on a single power feed.','Two links in the same conduit that one digger cuts.'],
   cli:[['Planning','Draw first; label VLAN, subnet, gateway, uplink; then configure']],
   recap:['Three tiers','Oversubscription, availability maths','Eliminate single points of failure']},
- {id:'5.4',title:'Live lab: predict, then verify',obj:['Predict an outage from the diagram','Verify with the analyser'],
-  body:`<p>The best way to learn is to predict then check. The <a href="/" target="_blank">Lab</a> page loads a realistic ISP network (two firewalls in an HA pair, two switches, a BNG, an OLT, subscribers and servers). Click any device or cable to <b>fail it</b> and watch the analysis. In the City view, a failed HA master hands its golden key to the standby.</p>
-  <h4>Exercises to do</h4><ol><li>Fail the MAIN firewall. What does the BACKUP do? Which intents change?</li><li>Fail one inter-switch cable. Does STP re-route?</li><li>Use <b>Add device</b>, put a server on VLAN 60 and read the prediction and the vendor guide.</li><li>Switch to Office/City view and explain the traffic path out loud.</li></ol>
-  <p>In the Tier 5 practical, one exercise asks the real topolab engine and grades your prediction.</p>`,
-  mistakes:['Clicking without predicting first: you learn nothing from a result you did not expect.'],
-  cli:[['Run','python3 -m topolab serve  → open the Lab and Academy']],
-  recap:['Predict, then verify','Use blast-radius thinking']}
- ]}
+ {id:'5.4',title:'Case studies: three real outages, step by step',obj:['Apply the troubleshooting method to a realistic fault','Read the evidence that separates DNS, Layer 2 and routing problems','Name the root cause and the permanent fix, not just the workaround'],
+  body:`<p>Method only becomes skill when you use it on messy facts. Each case below gives the <b>report</b>, the <b>checks in order</b>, the <b>root cause</b> and the <b>permanent fix</b>. Cover the answer, decide what you would check first, then read on.</p>
+  <h4>Case 1 · "The internet is down" (but only some things)</h4>
+  <p><b>Report:</b> staff on one VLAN say no website loads. Chat and VPN still work.</p>
+  <ol><li><b>Link and address:</b> the laptop has a valid address, gateway and a green link. Layer 1 to 3 on the host is fine.</li><li><b>Gateway:</b> <code>ping 10.20.0.1</code> answers. The local segment works.</li><li><b>Beyond the gateway by number:</b> <code>ping 8.8.8.8</code> answers. Routing, NAT and the ISP work.</li><li><b>By name:</b> <code>nslookup example.com</code> times out. The break is name resolution.</li></ol>
+  <p><b>Root cause:</b> the DHCP scope for that VLAN handed out a DNS server in another VLAN, and a new ACL blocked UDP/TCP 53 between the two. <b>Fix:</b> give the scope a reachable DNS server (or permit port 53 to it), then document which DNS server each VLAN uses. <b>Lesson:</b> pinging an IP and pinging a name are different tests; together they split "network" from "DNS" in two commands.</p>
+  <h4>Case 2 · The whole floor freezes after "a small change"</h4>
+  <p><b>Report:</b> at 14:05 every device on floor 2 lost the network. It started right after someone plugged in a spare switch.</p>
+  <ol><li><b>What changed?</b> One new switch with two cables to the floor switch.</li><li><b>Symptoms of a loop:</b> every port LED blinks together, switch CPU near 100%, the MAC table shows the same MACs moving between two ports (<i>MAC flapping</i>).</li><li><b>Contain it:</b> unplug one of the two new cables. Within seconds the network recovers.</li></ol>
+  <p><b>Root cause:</b> a Layer 2 loop with no spanning tree on the new switch: a <b>broadcast storm</b>. <b>Fix:</b> enable RSTP on every switch, set the root bridge deliberately, and turn on <b>BPDU guard</b> and <b>PortFast</b> on user ports so a rogue switch is shut down instead of joining the tree. <b>Lesson:</b> "what changed?" is the fastest question in networking, and containment (remove the change) comes before the full diagnosis.</p>
+  <h4>Case 3 · Branch can reach head office, head office cannot reach branch</h4>
+  <p><b>Report:</b> a branch user opens the head-office intranet, but head-office staff cannot ping the branch printer at 192.168.50.10.</p>
+  <ol><li><b>Direction matters:</b> forward traffic works, so the physical link and the branch side are fine.</li><li><b>Traceroute from head office</b> stops after the head-office firewall: no answer from the next hop. The packet leaves, nothing replies.</li><li><b>Routing table on the firewall:</b> no route to 192.168.50.0/24 and the default route points at the Internet.</li></ol>
+  <p><b>Root cause:</b> the branch network was added to the VPN peer but nobody added the matching <b>return route</b> on the head-office side, so only branch-initiated (stateful) flows worked. <b>Fix:</b> add the static route (or advertise it dynamically) and add the prefix to the change checklist for every new site. <b>Lesson:</b> a path needs a route in <i>both</i> directions; "one way works" points at routing, not cabling.</p>
+  <h4>The habit</h4><p>In every case you (1) asked what changed, (2) tested in an order that halves the search space, (3) contained before perfecting, (4) found the root cause and (5) wrote the fix down. That is the job.</p>`,
+  mistakes:['Fixing the symptom (reboot, reconnect) and never finding the root cause, so the outage returns.','Testing only one direction of a path.','Changing several things at once, then not knowing which one helped.'],
+  cli:[['Name vs number','ping 8.8.8.8   then   nslookup example.com'],['Where does it stop?','traceroute 192.168.50.10   (Windows: tracert)'],['Loop signs','show mac address-table  # same MAC flapping between ports']],
+  recap:['Test by number, then by name','Ask what changed; contain first','Check both directions of a path','Fix the root cause and document it']}
+]}
 ];
