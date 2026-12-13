@@ -26,6 +26,7 @@ topolab validate  examples/isp-lab.topology.yaml          # design checks (-v sh
 topolab blast     examples/isp-lab.topology.yaml          # single points of failure (--depth 2 = pairs)
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
+topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
 topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags)
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml

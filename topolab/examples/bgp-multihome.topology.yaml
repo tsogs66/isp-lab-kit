@@ -1,0 +1,105 @@
+# yaml-language-server: $schema=../schema/topology.schema.json
+# A customer site (AS 65001) multi-homed to two ISPs (AS 65010 and 65020) that both buy transit from AS 65030,
+# which hosts a web server. Shows eBGP, local-pref (ISP A is primary), AS-path prepending (so return traffic also
+# prefers ISP A) and customer/provider relationships (the site never becomes a transit between its providers).
+#
+#   topolab routes examples/bgp-multihome.topology.yaml --node site-gw
+#   topolab trace  examples/bgp-multihome.topology.yaml pc web
+#   topolab trace  examples/bgp-multihome.topology.yaml pc web --fail-node isp-a    # fails over to ISP B
+#   topolab trace  examples/bgp-multihome.topology.yaml web pc                       # return path: through ISP A
+schema_version: 1
+meta:
+  name: bgp-multihome
+  description: Multi-homed customer with primary/backup ISPs (eBGP, local-pref, prepending, relationships)
+
+nodes:
+  - name: pc
+    role: client
+    gateway: 10.10.0.1
+    interfaces: [{name: eth0, addresses: [10.10.0.2/24]}]
+
+  - name: site-gw
+    role: router
+    kind: frr
+    interfaces:
+      - {name: lan, addresses: [10.10.0.1/24]}
+      - {name: to-a, addresses: [10.0.1.2/30]}
+      - {name: to-b, addresses: [10.0.2.2/30]}
+    bgp:
+      asn: 65001
+      networks: [10.10.0.0/24]
+      neighbors:
+        - {peer: 10.0.1.1, remote_as: 65010, relationship: provider, local_pref: 200}   # primary
+        - {peer: 10.0.2.1, remote_as: 65020, relationship: provider, prepend: 2}         # backup: also looks longer to ISP B
+
+  - name: isp-a
+    role: isp
+    kind: frr
+    interfaces:
+      - {name: cust, addresses: [10.0.1.1/30]}
+      - {name: up, addresses: [10.0.3.1/30]}
+    bgp:
+      asn: 65010
+      neighbors:
+        - {peer: 10.0.1.2, remote_as: 65001, relationship: customer}
+        - {peer: 10.0.3.2, remote_as: 65030, relationship: provider}
+
+  - name: isp-b
+    role: isp
+    kind: frr
+    interfaces:
+      - {name: cust, addresses: [10.0.2.1/30]}
+      - {name: up, addresses: [10.0.4.1/30]}
+    bgp:
+      asn: 65020
+      neighbors:
+        - {peer: 10.0.2.2, remote_as: 65001, relationship: customer}
+        - {peer: 10.0.4.2, remote_as: 65030, relationship: provider}
+
+  - name: transit
+    role: isp
+    kind: frr
+    interfaces:
+      - {name: to-a, addresses: [10.0.3.2/30]}
+      - {name: to-b, addresses: [10.0.4.2/30]}
+      - {name: lan, addresses: [10.200.0.1/24]}
+    bgp:
+      asn: 65030
+      networks: [10.200.0.0/24]
+      neighbors:
+        - {peer: 10.0.3.1, remote_as: 65010, relationship: customer}
+        - {peer: 10.0.4.1, remote_as: 65020, relationship: customer}
+
+  - name: web
+    role: server
+    gateway: 10.200.0.1
+    interfaces: [{name: eth0, addresses: [10.200.0.2/24]}]
+
+links:
+  - {id: L1, a: "pc:eth0", b: "site-gw:lan"}
+  - {id: L2, a: "site-gw:to-a", b: "isp-a:cust", role: isp}
+  - {id: L3, a: "site-gw:to-b", b: "isp-b:cust", role: isp}
+  - {id: L4, a: "isp-a:up", b: "transit:to-a", role: uplink}
+  - {id: L5, a: "isp-b:up", b: "transit:to-b", role: uplink}
+  - {id: L6, a: "transit:lan", b: "web:eth0"}
+
+intents:
+  - {name: pc-web, from: pc, to: web}
+  - {name: web-pc, from: web, to: pc}
+
+scenarios:
+  - name: isp-a-down
+    description: The primary ISP dies; traffic must fail over to ISP B in both directions
+    fail: [node:isp-a]
+    expect: [{intent: pc-web}, {intent: web-pc}]
+  - name: isp-b-down
+    description: The backup ISP dies; nothing changes for the customer
+    fail: [node:isp-b]
+    expect: [{intent: pc-web}, {intent: web-pc}]
+  - name: primary-link-cut
+    fail: [link:L2]
+    expect: [{intent: pc-web}, {intent: web-pc}]
+  - name: transit-down
+    description: Known single point of failure (one upstream); documents the expected outage
+    fail: [node:transit]
+    expect: [{intent: pc-web, reachable: false}]

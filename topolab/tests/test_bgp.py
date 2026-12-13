@@ -200,3 +200,25 @@ def test_prepend_on_the_customer_steers_the_providers_return_traffic():
     rib = Router(build(nodes, links).state()).rib["up"]
     via = next(r.via for r in rib if str(r.net) == "10.1.0.0/24" and r.src == "bgp")
     assert via == "10.0.4.1"                               # UP goes back through PB, because C's announcement to PA is long
+
+
+def test_bgp_multihome_example():
+    from pathlib import Path
+
+    import jsonschema
+    import yaml
+
+    from topolab.loader import load
+    from topolab.model import json_schema
+    from topolab.net import Net
+    from topolab.reach import run_scenarios
+
+    f = Path(__file__).parent.parent / "examples" / "bgp-multihome.topology.yaml"
+    jsonschema.validate(yaml.safe_load(f.read_text()), json_schema())
+    t = load(f)
+    assert [str(d) for d in validate(t) if d.level != "info"] == []
+    net = Net(t)
+    assert net.state().probe("pc", "web").path == ["pc", "site-gw", "isp-a", "transit", "web"]       # local-pref: ISP A is primary
+    assert net.state().probe("web", "pc").path == ["web", "transit", "isp-a", "site-gw", "pc"]       # prepending: the return path agrees
+    assert net.state(failed_nodes=["isp-a"]).probe("pc", "web").path == ["pc", "site-gw", "isp-b", "transit", "web"]
+    assert all(r.passed for r in run_scenarios(net))
