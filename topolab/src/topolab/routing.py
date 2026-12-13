@@ -234,11 +234,11 @@ class Router:
                             continue
                         if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
                             continue
-                        newpath = (cfg[a].asn,) + path
+                        newpath = (cfg[a].asn,) * (1 + nb_a.prepend) + path
                         if cfg[b].asn in newpath or covered(pfx, nb_b.import_deny):
                             continue
                         via = nb_b.peer                  # b reaches a at the address b configured for it
-                        k = (len(newpath), ipaddress.ip_address(via))
+                        k = (-nb_b.local_pref, len(newpath), ipaddress.ip_address(via))
                         cur = cand[b].get(pfx)
                         if cur is None or k < cur[0]:
                             cand[b][pfx] = (k, newpath, via, nb_b.relationship, a)

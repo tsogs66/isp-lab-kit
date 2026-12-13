@@ -149,3 +149,54 @@ def test_shortest_as_path_wins():
     rib2 = Router(cut).rib["a"]
     alt = [x for x in rib2 if str(x.net) == "10.9.0.0/24"]
     assert alt and alt[0].via == "10.0.1.2" and alt[0].metric == 2
+
+
+def dual_homed(pref_a=100, pref_b=100, prepend_a=0, prepend_b=0):
+    """Customer C (AS65001, owns 10.1.0.0/24) with providers PA (65010) and PB (65020), both connected to UP (65030),
+    which owns the server prefix 10.9.0.0/24. C chooses which provider to use towards the server."""
+    c = router("c", [("lan", "10.1.0.1/24"), ("a", "10.0.1.2/30"), ("b", "10.0.2.2/30")],
+               {"asn": 65001, "networks": ["10.1.0.0/24"],
+                "neighbors": [{"peer": "10.0.1.1", "remote_as": 65010, "local_pref": pref_a, "prepend": prepend_a},
+                              {"peer": "10.0.2.1", "remote_as": 65020, "local_pref": pref_b, "prepend": prepend_b}]})
+    pa = router("pa", [("c", "10.0.1.1/30"), ("x", "10.0.3.1/30")],
+                {"asn": 65010, "neighbors": [{"peer": "10.0.1.2", "remote_as": 65001}, {"peer": "10.0.3.2", "remote_as": 65030}]})
+    pb = router("pb", [("c", "10.0.2.1/30"), ("x", "10.0.4.1/30")],
+                {"asn": 65020, "neighbors": [{"peer": "10.0.2.2", "remote_as": 65001}, {"peer": "10.0.4.2", "remote_as": 65030}]})
+    up = router("up", [("a", "10.0.3.2/30"), ("b", "10.0.4.2/30"), ("lan", "10.9.0.1/24")],
+                {"asn": 65030, "networks": ["10.9.0.0/24"],
+                 "neighbors": [{"peer": "10.0.3.1", "remote_as": 65010}, {"peer": "10.0.4.1", "remote_as": 65020}]})
+    nodes = [c, pa, pb, up, host("srv", "10.9.0.2/24", "10.9.0.1"), host("cust", "10.1.0.2/24", "10.1.0.1")]
+    links = [{"a": "c:lan", "b": "cust:e"}, {"a": "c:a", "b": "pa:c"}, {"a": "c:b", "b": "pb:c"}, {"a": "pa:x", "b": "up:a"}, {"a": "pb:x", "b": "up:b"}, {"a": "up:lan", "b": "srv:e"}]
+    return nodes, links
+
+
+def best_via(nodes, links, node="c", pfx="10.9.0.0/24"):
+    rib = Router(build(nodes, links).state()).rib[node]
+    return next(r.via for r in rib if str(r.net) == pfx and r.src == "bgp")
+
+
+def test_equal_paths_tie_break_on_the_lowest_neighbor_address():
+    assert best_via(*dual_homed()) == "10.0.1.1"
+
+
+def test_local_pref_overrides_the_tie_break_and_path_length():
+    assert best_via(*dual_homed(pref_b=200)) == "10.0.2.1"
+
+
+def test_local_pref_beats_a_shorter_path():
+    nodes, links = dual_homed(pref_a=200)
+    nodes[1]["bgp"]["neighbors"][1]["prepend"] = 3         # PA prepends towards UP, so the path via PA is much longer
+    assert best_via(nodes, links) == "10.0.1.1"            # still PA: local-pref is checked first
+
+
+def test_prepend_makes_a_path_less_attractive():
+    nodes, links = dual_homed()
+    nodes[3]["bgp"]["neighbors"][0]["prepend"] = 2         # UP prepends towards PA
+    assert best_via(nodes, links) == "10.0.2.1"            # C now prefers PB
+
+
+def test_prepend_on_the_customer_steers_the_providers_return_traffic():
+    nodes, links = dual_homed(prepend_a=3)
+    rib = Router(build(nodes, links).state()).rib["up"]
+    via = next(r.via for r in rib if str(r.net) == "10.1.0.0/24" and r.src == "bgp")
+    assert via == "10.0.4.1"                               # UP goes back through PB, because C's announcement to PA is long

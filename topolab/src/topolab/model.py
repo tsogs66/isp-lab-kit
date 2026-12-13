@@ -204,6 +204,10 @@ class BgpNeighbor(Base):
     import_deny: list[str] = Field(default_factory=list, description="prefixes (and their more-specifics) refused from this neighbour")
     export_deny: list[str] = Field(default_factory=list, description="prefixes (and their more-specifics) never sent to this neighbour")
     default_originate: bool = Field(False, description="send a default route to this neighbour")
+    local_pref: int = Field(100, ge=0, le=4294967295, description="preference for routes learned from this neighbour; higher wins, "
+                            "and is checked before AS-path length (use it to make one provider primary and another backup)")
+    prepend: int = Field(0, ge=0, le=10, description="extra copies of our AS number added when sending to this neighbour, "
+                         "which makes our routes look longer to it (steers its traffic towards our other links)")
 
     @field_validator("peer")
     @classmethod
@@ -219,8 +223,8 @@ class BgpNeighbor(Base):
 
 
 class Bgp(Base):
-    """BGP-lite: eBGP only. Shortest AS path wins (lowest neighbour address breaks ties); AS-path loop prevention;
-    no MED, local-pref, communities, iBGP, multihop, aggregation or route reflectors."""
+    """BGP-lite: eBGP only. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
+    AS-path loop prevention and prepending. No MED, communities, iBGP, multihop, aggregation or route reflectors."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
