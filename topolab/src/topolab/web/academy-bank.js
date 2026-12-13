@@ -384,6 +384,8 @@ function balance(q,wrongs){
   return keep.concat(pick2);
 }
 function qBuild(q){let wrongs=uniq((q.w?q.w.slice():shuf(q.pool)).map(String).filter(x=>x!=q.c)).slice(0,3);if(q.w)wrongs=balance(q,wrongs);const opts=shuf([q.c,...wrongs.slice(0,3)]);return{q:q.q,opts,a:opts.indexOf(q.c),why:q.why,tp:q.tp,c:q.c}}
+/* n random unique questions of one tier restricted to the given topics (used for weak-area practice) */
+function drawTopics(t,topics,n){const ok=new Set(topics),seen=new Set(),pool=shuf(BANK[t].filter(x=>ok.has(x.tp)&&!seen.has(x.q)&&seen.add(x.q)));return pool.slice(0,n).map(qBuild)}
 function bankStats(){const o={};Object.keys(BANK).forEach(t=>{const seen=new Set();BANK[t].forEach(x=>seen.add(x.q));o[t]=seen.size});return o}
 function draw(t,n){const seen=new Set(),all=shuf(BANK[t].filter(x=>{if(seen.has(x.q))return false;seen.add(x.q);return true})),by={};all.forEach(x=>(by[x.tp]=by[x.tp]||[]).push(x));const tps=shuf(Object.keys(by)),out=[];let g=0;while(out.length<n&&g++<500){const tp=tps[out.length%tps.length],a=by[tp];if(a.length)out.push(a.pop())}return shuf(out).map(qBuild)}
 

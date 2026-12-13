@@ -6,7 +6,7 @@ const ctx = { console, window: { addEventListener() {} }, document: {}, performa
 vm.createContext(ctx);
 const out = vm.runInContext(src + `
 ;(async () => {
-  const rep = { bank: bankStats(), tiers: TIERS.length, lessons: TIERS.map(t => t.lessons.length), missing: [], badq: 0, conflicts: 0, bias: [], extreme: 0,  nowhy: 0, exProblems: [], vizMissing: [] };
+  const rep = { bank: bankStats(), tiers: TIERS.length, lessons: TIERS.map(t => t.lessons.length), missing: [], badq: 0, conflicts: 0, weakBad: 0, bias: [], extreme: 0,  nowhy: 0, exProblems: [], vizMissing: [] };
   TIERS.forEach(t => t.lessons.forEach(l => {
     (l.body.match(/\\{\\{([^}]+)\\}\\}/g) || []).forEach(x => { if (!GLOSS[x.slice(2, -2).toLowerCase()]) rep.missing.push(x) });
     (l.body.match(/data-v="([^"]+)"/g) || []).forEach(x => { const n = x.slice(8, -1); if (n.startsWith('scene:') ? !SCENES[n.slice(6)] : !VIZ[n]) rep.vizMissing.push(l.id + ':' + n) });
@@ -17,6 +17,7 @@ const out = vm.runInContext(src + `
   const seen = {}; for (let t = 0; t < 6; t++) BANK[t].forEach(q => { if (seen[q.q] !== undefined && seen[q.q] !== q.c) rep.conflicts++; seen[q.q] = q.c; if (!q.why) rep.nowhy++ });
   for (let t = 0; t < 6; t++) { let lg = 0, n = 0; for (let r = 0; r < 8; r++) BANK[t].forEach(q => { if (!q.w) return; const b = qBuild(q); n++; const m = Math.max(...b.opts.filter((_, i) => i != b.a).map(x => x.length)); const L = b.opts[b.a].length; if (L > m) lg++; if (L > 40 && L > m * 1.6) rep.extreme++ }); rep.bias.push(lg / n) }
   TIERS.forEach(t => t.lessons.forEach(l => { const c = CHECKS[l.id] || []; if (c.length < 2) rep.missing.push('no checks ' + l.id); c.forEach(r => { const p = r.split('|'); if (p.length != 6 || new Set(p.slice(1, 5)).size != 4 || !p[5]) rep.missing.push('bad check ' + l.id + ': ' + p[0]) }) }));
+  for (let t = 0; t < 6; t++) { const tps = [...new Set(BANK[t].map(q => q.tp))].slice(0, 2); for (let k = 0; k < 20; k++) drawTopics(t, tps, 5).forEach(q => { if (!tps.includes(q.tp)) rep.weakBad++ }); if (!drawTopics(t, tps, 5).length) rep.weakBad++ }
   rep.exProblems = [...new Set(rep.exProblems)];
   return JSON.stringify(rep);
 })()`, ctx);
