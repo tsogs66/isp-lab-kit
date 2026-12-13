@@ -67,3 +67,20 @@ def test_redistributing_a_protocol_that_is_not_running_is_an_error():
     nodes[3]["bgp"]["enabled"] = False
     codes = {d.code for d in validate(from_dict({"nodes": nodes, "links": links}))}
     assert "REDIST-NO-PROTOCOL" in codes
+
+
+def test_redistribute_deny_keeps_a_prefix_out():
+    nodes, links = topo(edge_ospf_redis=["bgp"])
+    nodes[3]["ospf"]["redistribute_deny"] = ["10.9.0.0/16"]
+    assert "10.9.0.0/24" not in nets(build(nodes, links), "core", "ospf")
+
+
+def test_filters_on_both_sides_silence_the_loop_warning_and_still_converge():
+    nodes, links = topo(edge_ospf_redis=["bgp"], edge_bgp_redis=["ospf"])
+    nodes[3]["ospf"]["redistribute_deny"] = ["10.1.0.0/16"]      # never feed core's own prefixes back (illustrative)
+    nodes[3]["bgp"]["redistribute_deny"] = ["10.9.0.0/16"]
+    codes = {d.code for d in validate(from_dict({"nodes": nodes, "links": links}))}
+    assert "REDIST-LOOP" not in codes
+    net = build(nodes, links)
+    assert "10.1.0.0/24" in nets(net, "isp", "bgp")             # ospf->bgp was not blocked (only bgp->ospf side blocks 10.1)
+    assert "10.9.0.0/24" in nets(net, "core", "ospf")           # bgp->ospf is not blocked (only ospf->bgp blocks 10.9)

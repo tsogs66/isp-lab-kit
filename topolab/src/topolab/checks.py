@@ -298,9 +298,10 @@ def _check_redistribute(n) -> list[D]:
         out.append(D("error", "REDIST-NO-PROTOCOL", f"{n.name}: OSPF redistributes bgp but BGP is not enabled on this node", n.name))
     if b and "ospf" in b.redistribute and not o:
         out.append(D("error", "REDIST-NO-PROTOCOL", f"{n.name}: BGP redistributes ospf but OSPF is not enabled on this node", n.name))
-    if o and b and "bgp" in o.redistribute and "ospf" in b.redistribute:
-        out.append(D("warning", "REDIST-LOOP", f"{n.name} redistributes BGP into OSPF and OSPF into BGP with no filters (the model has none): "
-                     "routes can be fed back and forth. Redistribute one way, or filter with tags/prefix lists on the real device", n.name))
+    if o and b and "bgp" in o.redistribute and "ospf" in b.redistribute and not (o.redistribute_deny and b.redistribute_deny):
+        out.append(D("warning", "REDIST-LOOP", f"{n.name} redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: "
+                     "routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides "
+                     "(deny what came from the other protocol)", n.name))
     return out
 
 

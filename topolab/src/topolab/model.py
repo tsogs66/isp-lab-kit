@@ -185,6 +185,15 @@ class Ospf(Base):
     default_originate: bool = False
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
+    redistribute_deny: list[str] = Field(
+        default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
+
+    @field_validator("redistribute_deny")
+    @classmethod
+    def _rd(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=False)
+        return v
 
     @field_validator("networks")
     @classmethod
@@ -231,6 +240,15 @@ class Bgp(Base):
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
     redistribute: list[Literal["connected", "static", "ospf"]] = Field(
         default_factory=list, description="also originate these routes of this node into BGP")
+    redistribute_deny: list[str] = Field(
+        default_factory=list, description="prefixes (and their more-specifics) never redistributed into BGP: the loop-prevention filter")
+
+    @field_validator("redistribute_deny")
+    @classmethod
+    def _rd(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=False)
+        return v
 
     @field_validator("networks")
     @classmethod
