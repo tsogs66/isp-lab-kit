@@ -1,7 +1,7 @@
 // Loads the academy data files in a bare VM (no DOM) and prints a JSON report; used by tests/test_academy.py
 const fs = require('fs'), vm = require('vm'), path = require('path');
 const dir = process.argv[2];
-const src = ['viz', 'gloss', 'lessons', 'bank', 'bank2'].map(n => fs.readFileSync(path.join(dir, `academy-${n}.js`), 'utf8')).join('\n;\n');
+const src = ['viz', 'gloss', 'lessons', 'bank', 'bank2', 'bank3'].map(n => fs.readFileSync(path.join(dir, `academy-${n}.js`), 'utf8')).join('\n;\n');
 const ctx = { console, window: { addEventListener() {} }, document: {}, performance: { now: () => 0 }, requestAnimationFrame() {}, fetch: () => Promise.reject(new Error('no server')), Math, JSON, Set, Array, Object, String, Number, Promise };
 vm.createContext(ctx);
 const out = vm.runInContext(src + `
