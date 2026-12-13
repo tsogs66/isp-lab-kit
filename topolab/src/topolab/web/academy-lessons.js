@@ -151,7 +151,21 @@ const TIERS=[
   <h4>Symptoms</h4><table class="kv"><tr><th>Symptom</th><th>Check</th></tr><tr><td>ARP incomplete</td><td>VLAN/port/link</td></tr><tr><td>Everything slow, CPU 100 %</td><td>loop, storm, STP</td></tr><tr><td>Connectivity intermittent</td><td>duplicate IP, flapping link</td></tr><tr><td>One VLAN missing at far switch</td><td>trunk allowed list, VLAN db</td></tr></table>`,
   mistakes:['Changing IP addresses when the real fault is the VLAN.','Missing a native VLAN mismatch warning in the logs.'],
   cli:[['Cisco','show vlan brief; show mac address-table interface Gi0/5; show errdisable recovery'],['Linux','bridge vlan; ip neigh show']],
-  recap:['Port → VLAN → trunk → MAC → ARP → STP','Loops show as flapping MACs and high CPU']}
+  recap:['Port → VLAN → trunk → MAC → ARP → STP','Loops show as flapping MACs and high CPU']},
+ {id:'2.8',title:'Layer 2 attacks and defences',obj:['Name common Layer 2 attacks','Match each attack to its defence','Harden an access port'],
+  body:`<p>Switches trust their neighbours by default, so Layer 2 is where an attacker who plugs in gets the most for the least effort. Know the attack, then the defence:</p>
+  <table class="kv"><tr><th>Attack</th><th>What happens</th><th>Defence</th></tr>
+  <tr><td>MAC flooding</td><td>Thousands of fake source MACs fill the switch's MAC table; the switch then floods frames out every port, so the attacker can sniff traffic</td><td>{{port security}} (limit MACs per port)</td></tr>
+  <tr><td>Rogue DHCP server</td><td>A fake server hands out a malicious gateway or DNS</td><td>DHCP snooping: only trusted ports may send DHCP offers</td></tr>
+  <tr><td>ARP spoofing</td><td>A host claims to be the gateway's IP and intercepts traffic</td><td>Dynamic ARP Inspection (uses the DHCP snooping table)</td></tr>
+  <tr><td>VLAN hopping: switch spoofing</td><td>A host negotiates a trunk and sees every VLAN</td><td>Set access ports to access mode and disable trunk negotiation</td></tr>
+  <tr><td>VLAN hopping: double tagging</td><td>A frame with two tags escapes the native VLAN into another VLAN</td><td>Never use VLAN 1 or an access VLAN as the trunk native VLAN</td></tr>
+  <tr><td>Rogue switch / STP attack</td><td>A device claims to be root bridge and pulls traffic through itself</td><td>BPDU guard and root guard on edge ports</td></tr></table>
+  <h4>A hardened access port</h4><ul><li>Fixed to access mode in one VLAN, trunk negotiation off.</li><li>Port security: a small MAC limit, violation action shutdown or restrict.</li><li>BPDU guard on, DHCP snooping and ARP inspection on untrusted ports.</li><li>Unused ports shut down and parked in an unused VLAN.</li></ul>
+  <p>For stronger identity, {{802.1x}} lets a port pass traffic only after the device or user authenticates against a central server. A <b>private VLAN</b> goes the other way: it stops hosts in the same subnet from talking to each other directly, useful for hosting and guest networks.</p>`,
+  mistakes:['Leaving unused ports enabled in the default VLAN.','Using VLAN 1 as the native VLAN on trunks.','Turning on DHCP snooping without marking the uplink to the real DHCP server as trusted, which breaks DHCP for everyone.'],
+  cli:[['Cisco','show port-security interface Gi0/5; show ip dhcp snooping binding; show ip arp inspection'],['Linux','bridge link; ebtables -L']],
+  recap:['Match attack to defence','Trust only the ports that need it','Shut unused ports']}
  ]},
 {id:3,name:'Layer 3 · Addressing',sub:'IPv4, subnetting, VLSM, IPv6, ICMP',icon:'🧮',goal:'Calculate subnets in your head, design VLSM plans and summaries, understand IPv6 basics and use ICMP tools.',
  lessons:[
@@ -252,7 +266,38 @@ const TIERS=[
   <div class="prog"><b>Example in the program</b>: open the Lab page's <i>Blast radius</i> tab. It lists the single points of failure of the sample ISP network and what breaks if each device or cable fails. Compare it with your own answer to "what is the single point of failure?" (optional exercise, the lesson stands without it).</div>`,
   mistakes:['Both nodes thinking they are master (split brain) because the heartbeat link failed.','Different configs on the two nodes after a change.'],
   cli:[['Linux','keepalived; ip addr show | grep vrrp'],['pfSense','Status → CARP'],['Cisco','show standby brief']],
-  recap:['Virtual IP shared by master/backup','Track upstream links','Test the failover']}
+  recap:['Virtual IP shared by master/backup','Track upstream links','Test the failover']},
+ {id:'4.9',title:'Transport: TCP, UDP and ports',obj:['Explain what ports do','Follow the TCP three-way handshake','Choose TCP or UDP for a service'],
+  body:`<p>An IP address finds the right host; a <b>port number</b> (0 to 65535) finds the right application on it. The pair IP:port is a <i>socket</i>. Well-known ports include 22 (SSH), 53 (DNS), 80 (HTTP), 443 (HTTPS), 123 (NTP) and 3389 (RDP).</p>
+  <h4>{{tcp}}: reliable, ordered</h4><p>Before any data moves, TCP sets up a connection with the {{three-way handshake}}:</p><ol><li><b>SYN</b>: the client says "I want to talk, my starting sequence number is X".</li><li><b>SYN-ACK</b>: the server says "OK, and mine is Y".</li><li><b>ACK</b>: the client confirms. Data can now flow.</li></ol>
+  <p>TCP then numbers every byte, acknowledges what arrives, resends what is lost, and slows down when the network is congested. The connection ends with FIN (or is torn down at once with RST).</p>
+  <h4>{{udp}}: fast, no promises</h4><p>UDP just sends. There is no handshake, no resend and no ordering. That is ideal when old data is useless: voice, video calls, games, and tiny request/reply services such as DNS.</p>
+  <table class="kv"><tr><th></th><th>TCP</th><th>UDP</th></tr><tr><td>Setup</td><td>Handshake</td><td>None</td></tr><tr><td>Reliable and ordered</td><td>Yes</td><td>No</td></tr><tr><td>Overhead</td><td>Higher</td><td>Lower</td></tr><tr><td>Typical use</td><td>Web, email, SSH, file transfer</td><td>DNS, VoIP, streaming, DHCP</td></tr></table>
+  <p>Firewalls and NAT rely on ports. A stateful firewall remembers the handshake and lets the replies back in; a NAT device tells connections apart by their port numbers. When a service "times out" but ping works, a port blocked by a firewall is a prime suspect.</p>`,
+  mistakes:['Saying "ping works so the service is up": ping is ICMP and says nothing about the port.','Assuming UDP services are never filtered.'],
+  cli:[['Linux','ss -tuln; nc -vz host 443'],['Windows','netstat -ano; Test-NetConnection host -Port 443'],['Cisco','show tcp brief']],
+  recap:['IP finds the host, port finds the application','SYN, SYN-ACK, ACK','TCP reliable, UDP fast']},
+ {id:'4.10',title:'Management and monitoring',obj:['Explain SNMP, syslog, NTP and NetFlow','Design safe management access','Say why correct time matters'],
+  body:`<p>A network you cannot see is a network you cannot fix. Four standard tools give you eyes:</p>
+  <table class="kv"><tr><th>Tool</th><th>Answers</th><th>Notes</th></tr>
+  <tr><td>SNMP</td><td>How busy is this interface? Is the fan failing?</td><td>A monitoring system polls devices; devices can also send <i>traps</i>. Use SNMPv3 (authentication and encryption); v1/v2c send a plain-text community string.</td></tr>
+  <tr><td>Syslog</td><td>What happened, and when?</td><td>Devices send event messages with a severity from 0 (emergency) to 7 (debug) to a central server, so logs survive a device crash.</td></tr>
+  <tr><td>NTP</td><td>Is the time right?</td><td>Logs from different devices only line up if every clock agrees. Certificates and Kerberos also fail when the clock drifts.</td></tr>
+  <tr><td>NetFlow / IPFIX</td><td>Who is talking to whom, and how much?</td><td>Records of conversations (source, destination, port, bytes), not the packet contents. Good for finding top talkers and odd traffic.</td></tr></table>
+  <h4>Safe management access</h4><ul><li>Use SSH, never Telnet; HTTPS, never plain HTTP.</li><li>Put management interfaces in a dedicated management VLAN, reachable only from admin hosts or a <b>bastion</b> (jump) host.</li><li><b>Out-of-band</b> management (a separate console or management network) lets you reach a device even when the production network is down.</li><li>Back up configurations and track changes.</li></ul>
+  <p>Monitor trends as well as up/down: a link at 90 % utilisation or a rising error counter is a problem you can fix before users notice. A <b>baseline</b> of normal values tells you what "abnormal" means.</p>`,
+  mistakes:['Leaving the default SNMP community string "public".','Sending logs only to the device itself, so they vanish with it.','Unsynchronised clocks that make an incident timeline impossible.'],
+  cli:[['Linux','snmpwalk -v3 host; journalctl -f; chronyc tracking'],['Cisco','show logging; show ntp status; show snmp'],['RouterOS','/system ntp client print; /log print']],
+  recap:['SNMP polls, syslog logs, NTP times, NetFlow counts','Management goes on its own network','Know your baseline']},
+ {id:'4.11',title:'QoS, VPNs and path choices',obj:['Explain why and how traffic is prioritised','Describe what a VPN does','Recognise equal-cost paths and dual stack'],
+  body:`<p><b>{{qos}}</b> (Quality of Service). When a link is full, something has to wait or be dropped. QoS decides what. Real-time traffic such as voice needs low {{latency}} and {{jitter}}; a file download does not.</p>
+  <ul><li><b>Classify and mark:</b> packets get a priority label: DSCP in the IP header at Layer 3, or 802.1p (the 3 priority bits in the VLAN tag) at Layer 2.</li><li><b>Queue:</b> a priority queue serves voice first, other queues share what is left.</li><li><b>Shape or police:</b> shaping buffers traffic to a rate, policing drops what exceeds it.</li></ul>
+  <p>QoS only matters on congested links, and marks are only trusted if they are set at the network edge.</p>
+  <h4>VPNs</h4><p>A <b>VPN</b> builds an encrypted tunnel across an untrusted network such as the Internet. <b>Site-to-site</b> links two networks (often with IPsec); <b>remote-access</b> connects one user's device (for example WireGuard or OpenVPN). Remember the tunnel adds headers, which lowers the usable {{mtu}}.</p>
+  <h4>Other path and addressing ideas</h4><ul><li><b>ECMP</b> (equal-cost multipath): when two routes have the same metric the router uses both and spreads flows across them.</li><li><b>Dual stack</b>: devices run IPv4 and IPv6 side by side during the transition.</li><li><b>Hairpin NAT</b>: an inside user reaches an inside server through its public address; the router must translate the traffic back inside.</li><li><b>Wildcard mask</b>: the inverse of a subnet mask used by OSPF and some ACLs. /24 is 0.0.0.255, where 0 means "must match" and 1 means "don't care".</li></ul>`,
+  mistakes:['Marking all traffic as high priority, which means nothing has priority.','Forgetting the tunnel overhead and breaking large packets.','Mixing up subnet masks and wildcard masks in an ACL.'],
+  cli:[['Cisco','show policy-map interface; show crypto ipsec sa'],['Linux','tc qdisc show; wg show; ip route (look for multiple nexthop lines)']],
+  recap:['QoS decides who waits during congestion','VPN = encrypted tunnel','Wildcard mask is the inverse of the subnet mask']}
  ]},
 {id:5,name:'Design & Troubleshooting',sub:'Method, design, live scenarios',icon:'🛠️',goal:'Apply everything: troubleshoot with a method, design resilient networks, and predict the effect of failures using real analysis.',
  lessons:[
