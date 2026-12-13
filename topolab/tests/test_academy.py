@@ -74,3 +74,4 @@ def test_curriculum_content_is_complete_and_consistent():
     assert rep["progBlocks"] >= 1
     assert rep["nowhy"] == 0, "every question needs an explanation"
     assert rep["exProblems"] == [], rep["exProblems"]
+    assert rep["tools"] == [], rep["tools"]
