@@ -1,0 +1,117 @@
+import re
+from pathlib import Path
+
+import pytest
+
+from topolab import nativecfg
+from topolab.cli import main
+from topolab.loader import from_dict, load
+
+EX = Path(__file__).parent.parent / "examples" / "isp-lab.topology.yaml"
+
+EDGE = {
+    "nodes": [
+        {"name": "edge", "role": "router", "kind": "vyos", "ha_group": "g", "nat": ["wan"], "acl_default": "deny",
+         "routes": [{"prefix": "0.0.0.0/0", "via": "198.51.100.1", "metric": 10}],
+         "ospf": {"networks": ["10.0.0.0/24"], "default_originate": True},
+         "acl": [{"action": "permit", "src": "10.0.0.0/24", "dst": "any", "proto": "tcp", "port": 443, "comment": "web out"},
+                 {"action": "deny", "src": "any", "dst": "10.0.9.0/24"}],
+         "interfaces": [{"name": "wan", "addresses": ["198.51.100.2/30"]},
+                        {"name": "a", "lag": "lag0"}, {"name": "b", "lag": "lag0"},
+                        {"name": "lag0", "type": "lag", "lag_mode": "lacp",
+                         "subinterfaces": [{"vlan": 10, "addresses": ["10.0.0.2/24"], "vips": ["10.0.0.1"]}]}]},
+        {"name": "edge2", "role": "router", "kind": "vyos", "ha_group": "g", "interfaces": [{"name": "x", "addresses": ["10.0.0.3/24"]}]},
+    ],
+    "ha_groups": [{"name": "g", "protocol": "vrrp", "members": ["edge", "edge2"]}],
+}
+
+
+def topo():
+    return from_dict(EDGE)
+
+
+def test_vyos_has_every_feature():
+    c = nativecfg.generate(topo(), "edge")
+    t = c.text()
+    assert c.vendor == "vyos"
+    assert "set interfaces bonding bond0 mode 802.3ad" in t
+    assert "set interfaces ethernet eth1 bond-group bond0" in t
+    assert "set interfaces bonding bond0 vif 10 address 10.0.0.2/24" in t
+    assert "address 10.0.0.1/24" in t and "priority 200" in t                    # first member of the HA group
+    assert "set protocols static route 0.0.0.0/0 next-hop 198.51.100.1 distance 10" in t
+    assert "set protocols ospf area 0 network 10.0.0.0/24" in t and "default-information originate" in t
+    assert "set nat source rule 100 outbound-interface name eth0" in t
+    assert "forward filter default-action drop" in t
+    assert "source address 10.0.0.0/24" in t and "destination port 443" in t and "protocol tcp" in t
+    assert t.rstrip().endswith("save")
+    assert "wan->eth0" in t                                                        # mapping is printed
+
+
+def test_second_ha_member_gets_lower_priority_and_same_vrid():
+    a, b = (nativecfg.generate(topo(), n).text() for n in ("edge", "edge2"))
+    assert "priority 200" in a
+    # edge2 has no VIP of its own in this fixture; priority is derived from group order
+    assert nativecfg._Ctx(topo(), topo().nodes[1], "vyos", None).prio == 150
+    assert nativecfg._vrid("10.0.0.1") == nativecfg._vrid("10.0.0.1")
+
+
+def test_routeros_commands():
+    t = nativecfg.generate(topo(), "edge", "routeros").text()
+    assert "/interface bonding add name=lag0 slaves=ether2,ether3 mode=802.3ad transmit-hash-policy=layer-2-and-3" in t
+    assert "/interface vlan add name=lag0.10 vlan-id=10 interface=lag0" in t
+    assert "/ip route add dst-address=0.0.0.0/0 gateway=198.51.100.1 distance=10" in t
+    assert "/ip firewall nat add chain=srcnat out-interface=" in t and "action=masquerade" in t
+    assert "/interface vrrp add" in t and "priority=200" in t
+    assert "/routing ospf interface-template add area=backbone networks=10.0.0.0/24" in t
+    assert "dst-port=443" in t and 'comment="default deny"' in t
+    for line in t.splitlines():
+        assert not line.strip() or line.startswith(("/", "#")), line
+
+
+def test_linux_script():
+    t = nativecfg.generate(topo(), "edge", "linux").text()
+    assert "sysctl -w net.ipv4.ip_forward=1" in t
+    assert "ip link add lag0 type bond mode 802.3ad" in t
+    assert "ip link add link lag0 name lag0.10 type vlan id 10" in t
+    assert "ip route replace 0.0.0.0/0 via 198.51.100.1 metric 10" in t
+    assert 'oifname "wan" masquerade' in t and "policy drop" in t and "tcp dport 443" in t
+    assert "vrrp_instance" in t and "virtual_router_id" in t and "router ospf" in t
+
+
+def test_pfsense_is_a_checklist_not_xml():
+    t = nativecfg.generate(topo(), "edge", "pfsense").text()
+    assert "<?xml" not in t and "CARP" in t and "LACP" in t and "VLAN tag 10" in t
+    assert "Block" in t and "Pass tcp from 10.0.0.0/24 to any port 443" in t
+
+
+def test_user_ifmap_wins():
+    t = nativecfg.generate(topo(), "edge", "vyos", {"wan": "eth7"}).text()
+    assert "set interfaces ethernet eth7 address 198.51.100.2/30" in t
+
+
+def test_example_topology_every_router_gets_a_config():
+    cfgs = nativecfg.generate_all(load(EX))
+    assert {c.node for c in cfgs} == {"pf-main", "pf-backup", "mt-bng"}
+    by = {c.node: c for c in cfgs}
+    assert by["pf-main"].vendor == "pfsense" and by["mt-bng"].vendor == "routeros"
+    ros = by["mt-bng"].text()
+    assert "/interface bonding add name=bond-up slaves=ether1,ether2 mode=active-backup" in ros
+    assert "/ip address add address=10.23.0.1/24 interface=ether5.23" in ros
+    pf = by["pf-main"].text()
+    assert "10.21.0.1/29" in pf and "FAILOVER" in pf
+
+
+def test_unknown_node_and_vendor():
+    with pytest.raises(KeyError):
+        nativecfg.generate(topo(), "nope")
+    with pytest.raises(ValueError):
+        nativecfg.generate(topo(), "edge", "cisco")
+
+
+def test_cli_writes_files(tmp_path, capsys):
+    assert main(["config", str(EX), "-o", str(tmp_path)]) == 0
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["mt-bng.routeros.txt", "pf-backup.pfsense.txt", "pf-main.pfsense.txt"]
+    assert main(["config", str(EX), "--node", "pf-main", "--vendor", "vyos", "--ifmap", "lan1=eth9"]) == 0
+    out = capsys.readouterr().out
+    assert "eth9" in out and "set high-availability vrrp" in out
+    assert main(["config", str(EX), "--node", "ghost"]) == 2

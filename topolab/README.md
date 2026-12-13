@@ -30,6 +30,7 @@ topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.ym
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # Containerlab: apply failures, probe, diff vs model
 topolab proxmox plan|prepare|up|run|down examples/isp-lab.topology.yaml --pve pve.yaml   # Proxmox VE backend, see docs/PROXMOX.md
+topolab config    examples/isp-lab.topology.yaml -o cfg/        # native VyOS / RouterOS / pfSense checklist / Linux config per router and firewall (text only, docs/NATIVECONFIG.md)
 topolab schema -o schema/topology.schema.json             # JSON Schema for editor completion
 topolab import-ipplan ../reference/ipplan.json            # bring in the kit's VLAN table
 ```
@@ -68,6 +69,7 @@ src/topolab/reach.py    intents, blast radius, scenarios
 src/topolab/export.py   containerlab, mermaid
 src/topolab/runtime.py  Lab abstraction + scenario runner (model vs lab diff)
 src/topolab/proxmox.py  Proxmox VE backend: plan, prepare, up, down, failure injection, probes
+src/topolab/nativecfg.py native router/firewall config text (VyOS, RouterOS, pfSense checklist, Linux)
 src/topolab/webapi.py   one-call analysis for the UI;  server.py = stdlib HTTP server;  web/index.html = the UI
 docs/SCHEMA.md         field reference and modelling rules
 docs/PROXMOX.md        Proxmox backend: steps, mapping, safety, known differences

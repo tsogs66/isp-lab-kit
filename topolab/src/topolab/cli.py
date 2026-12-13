@@ -307,6 +307,38 @@ def cmd_serve(a) -> int:
     return 0
 
 
+def cmd_config(a) -> int:
+    from . import nativecfg
+    net = _load(a)
+    ifmap = {}
+    for kv in a.ifmap or []:
+        if "=" not in kv:
+            print(f"error: --ifmap wants topology=device, got {kv!r}", file=sys.stderr)
+            return 2
+        k, v = kv.split("=", 1)
+        ifmap[k] = v
+    try:
+        cfgs = [nativecfg.generate(net.t, n, a.vendor, ifmap) for n in a.node] if a.node else nativecfg.generate_all(net.t, a.vendor)
+    except (KeyError, ValueError) as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    if not cfgs:
+        print("no router/firewall/bng nodes in this topology (use --node NAME for others)", file=sys.stderr)
+        return 1
+    if a.output:
+        import os
+        os.makedirs(a.output, exist_ok=True)
+        for c in cfgs:
+            path = os.path.join(a.output, f"{c.node}.{c.vendor}.txt")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(c.text())
+            print(f"wrote {path}")
+    else:
+        for c in cfgs:
+            print(c.text())
+    return 0
+
+
 def cmd_export(a) -> int:
     net = _load(a)
     if a.format == "containerlab":
@@ -425,6 +457,14 @@ def main(argv=None) -> int:
     s.add_argument("format", choices=["containerlab", "mermaid"])
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
+
+    s = sub.add_parser("config", help="native router/firewall config per node: VyOS, RouterOS, pfSense checklist, Linux (text only, not applied)")
+    s.add_argument("file")
+    s.add_argument("--node", action="append", help="node name (repeatable); default: every router, firewall and bng")
+    s.add_argument("--vendor", choices=["vyos", "routeros", "pfsense", "linux"], help="override the vendor taken from the node's kind/model")
+    s.add_argument("--ifmap", action="append", metavar="TOPO=DEVICE", help="force a device name for a topology port (repeatable), e.g. lan1=eth3")
+    s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
+    s.set_defaults(fn=cmd_config)
 
     s = sub.add_parser("catalog", help="list device templates for `add`")
     s.set_defaults(fn=cmd_catalog)
