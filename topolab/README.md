@@ -110,3 +110,7 @@ not measured on a real network. Mouse wheel / pinch zooms, drag pans, and the bu
 Floor plan rooms are joined by a tiled corridor; cables between rooms run through doorways in the walls and along the corridor, and each
 door slides open when mail, an image or bits pass through it (its lamp turns red if a cable through it is down). In the layered view the
 hallways between the rows work the same way.
+
+### City view (isometric)
+
+The **City view** button renders the topology as an isometric city: routers are roundabouts, switches sorting yards with VLAN-coloured doors, firewalls checkpoint gatehouses with a barrier, the internet a lighthouse, ISPs harbours, HA pairs share a golden key that flies to the new master on failover. Links are roads, packets are cars carrying mail/image/bit parcels; denied intents drive to the blocking node and get stamped. Zoom/pan/click-to-fail work as in the office view. Traffic is simulated from your intents, not measured.

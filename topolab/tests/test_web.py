@@ -119,6 +119,7 @@ def test_index_has_office_view_and_stays_offline():
     html = _asset("web/index.html").decode()
     assert "NETWORK OFFICE" in html and "startOffice" in html and 'id="bV"' in html
     assert "zoomAt" in html and "buildRoutes" in html and "SIMULATED" in html and "TEAM DATA" in html and "drawDoors" in html
+    assert "startCity" in html and "id=\"bC\"" in html and "CHECKPOINT" in html
     assert "NEW HIRE!" in html and "roomLayout" in html and "HELP! OFFLINE" in html
     import re
     assert not re.search(r'(src|href)="https?://', html)          # still no external resources
