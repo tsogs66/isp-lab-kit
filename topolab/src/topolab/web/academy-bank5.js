@@ -158,3 +158,13 @@ hw(4,'NAT, DHCP, DNS, ACL, HA',[
 'A browser warns that a certificate has expired. What should you do?|Renew the certificate on the server|Ignore the warning|Disable TLS|Change the VLAN|Expiry dates must be tracked and renewed.',
 'What is a reverse proxy?|A server that receives client requests on behalf of the real servers|A client-side filter|A type of switch|A DHCP relay|It hides and protects the servers behind it.',
 'What does TLS termination mean?|The proxy or load balancer decrypts the traffic|The connection is closed|The certificate is deleted|TLS is turned off for good|The certificate lives on that device.']);
+
+hw(4,'NAT, DHCP, DNS, ACL, HA',[
+'Which access technology shares a coaxial segment between neighbours?|Cable (DOCSIS)|Leased line|GPON|DSL|Speed can drop when many neighbours are busy.',
+'What limits DSL speed most?|Distance from the exchange|The colour of the cable|The VLAN ID|The DNS server|The longer the copper line, the slower the speed.',
+'What does PPPoE do for a home router?|Logs in to the provider with a username and password|Assigns VLANs|Encrypts Wi-Fi|Resolves names|The provider then assigns an address and a speed plan.',
+'What is CGNAT?|The provider shares one public address between many customers|A type of firewall rule|A cable standard|A VLAN feature|It stretches the shrinking IPv4 address supply.',
+'Which service gives guaranteed symmetric capacity and a strong SLA?|Leased line|Consumer cable|4G|Public Wi-Fi|It is a dedicated path, which is why it costs more.',
+'What does SD-WAN add to ordinary Internet links?|Central policy that steers each application over the best path|Longer cables|Free bandwidth|A new IP version|Tunnels, monitoring and automatic failover.',
+'What does a BNG do at the provider?|Authenticates subscribers and applies their speed plan|Cuts fibre|Stores web pages|Replaces DNS|It is the edge gateway for broadband customers.',
+'What does an SLA define?|The uptime, speed or repair time the provider promises|The colour of the cable|The VLAN numbering|The subnet mask|Check it before choosing a link for a critical site.']);

@@ -319,7 +319,21 @@ const TIERS=[
   <p>Whenever a site "works by IP but not by name over HTTPS", think certificate names; when "some requests fail", think a bad server behind a load balancer.</p>`,
   mistakes:['Clicking through certificate warnings.','Letting a certificate expire because nobody tracked the date.','Forgetting that a load balancer hides which server answered when troubleshooting.'],
   cli:[['Linux','openssl s_client -connect host:443 -servername host; curl -vI https://host'],['Linux','openssl x509 -noout -dates -subject']],
-  recap:['TLS gives encryption, integrity, authentication','A certificate binds a name to a key, signed by a CA','Load balancers need health checks']}
+  recap:['TLS gives encryption, integrity, authentication','A certificate binds a name to a key, signed by a CA','Load balancers need health checks']},
+ {id:'4.13',title:'WAN and Internet access technologies',obj:['Compare DSL, cable, fibre and leased lines','Explain PPPoE and CGNAT','Describe MPLS and SD-WAN at a high level'],
+  body:`<p>A {{wan}} connects sites that are too far apart for your own cabling, so you rent the path from a carrier or ISP. The technology decides speed, price, latency and what the provider promises.</p>
+  <table class="kv"><tr><th>Technology</th><th>How it works</th><th>Typical traits</th></tr>
+  <tr><td>DSL</td><td>Data over the old copper phone line</td><td>Speed falls with distance from the exchange; usually asymmetric (faster down than up)</td></tr>
+  <tr><td>Cable (DOCSIS)</td><td>Data over the TV coaxial network</td><td>Shared segment, so speed can drop at busy times</td></tr>
+  <tr><td>Fibre to the home ({{gpon}})</td><td>One fibre from the exchange is split passively to many homes</td><td>High speed, low latency; an OLT at the exchange talks to an ONT at each home</td></tr>
+  <tr><td>Fixed wireless / 4G / 5G</td><td>Radio link to a tower</td><td>Quick to deploy; speed varies with signal</td></tr>
+  <tr><td>Leased line / dedicated Ethernet</td><td>A private path with guaranteed capacity</td><td>Symmetric, strong {{sla}}, much more expensive</td></tr></table>
+  <h4>How the customer gets an address</h4><ul><li>Many broadband services use <b>{{pppoe}}</b>: the home router logs in with a username and password to the provider's <b>BNG</b> (broadband network gateway), which then hands out an address and applies the customer's speed plan. The PPPoE header costs 8 bytes, so the usable MTU is 1492.</li><li>Others use plain DHCP or a static address.</li><li>Because IPv4 addresses ran out, providers may use <b>{{cgnat}}</b> (carrier-grade NAT): many customers share one public address. Port forwarding and hosting a server at home then stop working unless you have a public address or use IPv6.</li></ul>
+  <h4>Connecting company sites</h4><ul><li><b>MPLS VPN:</b> the carrier labels your packets and keeps your sites in a private network across its backbone. Reliable and with quality guarantees, but slow to order and costly.</li><li><b>{{sdwan}}:</b> routers at each site build encrypted tunnels over ordinary Internet links (and sometimes MPLS), and a central controller steers each application over the best path, with automatic failover.</li><li><b>Plain Internet + VPN:</b> cheapest; quality is best effort.</li></ul>
+  <p>When you buy a service ask about: committed speed, latency, uptime ({{availability}}), repair time, and whether the address is public or shared.</p>`,
+  mistakes:['Forgetting PPPoE overhead and getting an MTU of 1500, which breaks some large transfers.','Planning to host a server behind CGNAT.','Buying a single link for a site that cannot be offline.'],
+  cli:[['Linux','ip link show ppp0; ping -M do -s 1464 host (tests a 1492 MTU)'],['Any','traceroute host (look for the provider hops)'],['RouterOS','/interface pppoe-client print']],
+  recap:['DSL, cable, fibre, wireless and leased lines differ in speed, sharing and SLA','PPPoE logs in; CGNAT shares addresses','MPLS is the carrier private path; SD-WAN steers traffic over many links']}
  ]},
 {id:5,name:'Design & Troubleshooting',sub:'Method, design, live scenarios',icon:'🛠️',goal:'Apply everything: troubleshoot with a method, design resilient networks, and predict the effect of failures using real analysis.',
  lessons:[

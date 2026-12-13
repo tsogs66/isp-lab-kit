@@ -150,5 +150,13 @@ const GLOSS={
 'load balancer':'A device that spreads requests across several servers and stops using a server that fails its health check.',
 'reverse proxy':'A server in front of other servers that receives client requests on their behalf.',
 'forward proxy':'A server in front of clients that makes web requests for them, allowing filtering, caching and logging.',
+'gpon':'Gigabit Passive Optical Network: fibre to the home where one fibre from an OLT is split passively to many ONTs.',
+'pppoe':'Point-to-Point Protocol over Ethernet: the customer router logs in to the provider with a username and password. Costs 8 bytes of MTU (1492 usable).',
+'cgnat':'Carrier-grade NAT: the provider shares one public IPv4 address between many customers.',
+'sdwan':'Software-defined WAN: site routers build encrypted tunnels over several links and a controller steers each application over the best path.',
+'sla':'Service level agreement: the provider written promise on uptime, speed or repair time.',
+'bng':'Broadband network gateway: the provider device that authenticates subscribers, assigns addresses and applies speed plans.',
+'olt':'Optical line terminal: the provider fibre equipment that serves many customer ONTs.',
+'mpls':'A carrier backbone technology that forwards packets by labels and can keep customer sites in private VPNs.',
 'baseline':'A record of normal performance and configuration used for comparison during troubleshooting.'
 };
