@@ -95,3 +95,22 @@ docs/ROADMAP.md        what is deliberately not done yet
 `topolab add` / the **+ Add device** button: pick a device, where it plugs in and what it may or may not reach; get the
 topology changes, a route/ACL **prediction** (paths, failure survival, regressions) and an ordered **setup guide**.
 See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).
+
+## Office view
+
+In `topolab serve`, **Office view** shows the network as a pixel-art office: every device is a worker at a desk (servers are robots,
+switches are racks, ISPs are clouds), cables are glowing lines, packets run along the real hop paths of your intents, and status bubbles
+show online / busy / idle / offline / "?" (an intent from that device is broken). Click a worker or a cable to fail it and watch the traffic move. Workers speak (`SEND` / `ROUTE` / `RECEIVE <intent>` as a packet passes, `NO ROUTE!`, `HELP! OFFLINE`), a device you add gets a `NEW HIRE!` popup, and **Floor plan** groups the desks into team rooms (edge, access, switching, services, outside world).
+
+The office view routes every cable as a tidy right-angle corridor with flowing lights (white one way, orange the other) and sends
+**mail**, **images** and **bits** along the real paths: a request goes out, is processed, and the reply comes back (web = mail out, image back;
+RADIUS = mail both ways; ping/DNS = bits). Each worker shows simulated `TX`/`RX` byte counters. These numbers are derived from your intents,
+not measured on a real network. Mouse wheel / pinch zooms, drag pans, and the buttons offer *Fit width* and *Fit all*.
+
+Floor plan rooms are joined by a tiled corridor; cables between rooms run through doorways in the walls and along the corridor, and each
+door slides open when mail, an image or bits pass through it (its lamp turns red if a cable through it is down). In the layered view the
+hallways between the rows work the same way.
+
+### City view (isometric)
+
+The **City view** button renders the topology as an isometric city: routers are roundabouts, switches sorting yards with VLAN-coloured doors, firewalls checkpoint gatehouses with a barrier, the internet a lighthouse, ISPs harbours, HA pairs share a golden key that flies to the new master on failover. Links are roads, packets are cars carrying mail/image/bit parcels; denied intents drive to the blocking node and get stamped. Zoom/pan/click-to-fail work as in the office view. Traffic is simulated from your intents, not measured.

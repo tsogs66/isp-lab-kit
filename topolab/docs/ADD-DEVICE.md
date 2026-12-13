@@ -31,3 +31,22 @@ topolab add FILE ... --apply -o new.yaml                                 # also 
 - Rules are generated at the front of the existing list on the nearest firewall/forwarder; review them (security-relevant ones are flagged).
 - If something cannot be done automatically it is listed under "unresolved" instead of being guessed.
 - Round-tripping through ruamel.yaml keeps comments but may re-space column-aligned flow mappings.
+
+## Putting a planned device into the lab you already built (`provision`)
+
+```bash
+topolab add old.yaml --template server --name nvr --switch sw-b --vlan 70 --reach internet --apply -o new.yaml
+topolab proxmox provision old.yaml new.yaml --map examples/isp-lab.adopt.yaml --ssh root@pve            # prints the plan
+topolab proxmox provision old.yaml new.yaml --map examples/isp-lab.adopt.yaml --ssh root@pve --apply    # executes it
+```
+
+It compares the two topologies and does only two things on the Proxmox host:
+1. **New host/client/server device** -> `pct create` + `pct start` of `lab-<name>` (same options as `scripts/04-create-cts.sh`): the bridge of
+   the OVS switch it plugs into, VLAN tag, address, gateway and a deterministic MAC from the topology. The VMID is the first free one from
+   `--vmid-base` (default 9760); an existing guest is never overwritten.
+2. **VLAN newly allowed on a trunk** -> the pfSense/RouterOS VM NIC `trunks=` list (`qm set`) or the OVS port `trunks` (`ovs-vsctl set port`)
+   is widened by merging with what is configured now.
+
+Not done automatically (printed as `MANUAL:`): pfSense/RouterOS/VyOS interfaces, VIPs, ACLs, routes, DHCP, access points, switches; add the new
+guest to your adopt map. `--apply` first runs the adopt-check against the real host and refuses on a mismatch. **Not yet run on a real
+Proxmox host**: run it without `--apply` first and read the commands.

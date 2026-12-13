@@ -55,12 +55,12 @@ def analyze(text: str, fail=()) -> dict:
         if it.from_ not in names or it.to not in names:
             continue
         v = st.probe(it.from_, it.to, it.proto, it.port)
-        intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "reachable": v.ok,
+        intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "proto": it.proto, "port": it.port, "reachable": v.ok,
                         "ok": v.ok == (it.expect == "reachable"), "path": v.path, "reason": v.reason})
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,
-                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled}
+                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled, "nat": bool(n.nat)}
                   for n in net.t.nodes],
         "links": links,
         "diagnostics": [d.as_dict() for d in diags],

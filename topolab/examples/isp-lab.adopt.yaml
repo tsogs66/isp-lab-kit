@@ -1,0 +1,134 @@
+# Maps examples/isp-lab.topology.yaml onto the guests/bridges built by the ISP Lab Kit scripts (IDs from lab.conf).
+# Use with: topolab proxmox adopt-check|adopt-status|adopt-run FILE --map examples/isp-lab.adopt.yaml
+# If you changed VM_*/CT_* in lab.conf, change the vmid values here too.
+nodes:
+  internet:
+    external: true
+    note: the real internet through host NAT (labinet)
+  isp1:
+    kind: ct
+    vmid: 9011
+    nics:
+      wan:
+        net: 0
+        bridge: labinet
+    probe: false
+    note: 'lan1/lan2 share one bridge (labisp1) so they are not mapped: failing C03/C04 pulls the pfSense end'
+  isp2:
+    kind: ct
+    vmid: 9012
+    nics:
+      wan:
+        net: 0
+        bridge: labinet
+    probe: false
+    note: lan1/lan2 share one bridge (labisp2)
+  pf-main:
+    kind: vm
+    vmid: 9021
+    nics:
+      lan1:
+        net: 0
+        bridge: labisp1
+      lan2:
+        net: 1
+        bridge: labisp2
+      sync:
+        net: 5
+        bridge: labsync1
+      sfp1:
+        net: 7
+        bridge: labswa
+      sfp2:
+        net: 8
+        bridge: labswb
+  pf-backup:
+    kind: vm
+    vmid: 9022
+    nics:
+      lan1:
+        net: 0
+        bridge: labisp1
+      lan2:
+        net: 1
+        bridge: labisp2
+      sync:
+        net: 5
+        bridge: labsync1
+      sfp1:
+        net: 7
+        bridge: labswa
+      sfp2:
+        net: 8
+        bridge: labswb
+  sw-a:
+    kind: bridge
+    bridge: labswa
+    ports:
+      p1: vm:9031:0
+      p25: vm:9021:7
+      p26: vm:9022:7
+      p4: svca1
+      p27: isl1a
+      p28: isl2a
+  sw-b:
+    kind: bridge
+    bridge: labswb
+    ports:
+      p1: vm:9031:1
+      p25: vm:9021:8
+      p26: vm:9022:8
+      p4: svcb1
+      p27: isl1b
+      p28: isl2b
+  mt-bng:
+    kind: vm
+    vmid: 9031
+    nics:
+      ether1:
+        net: 0
+        bridge: labswa
+      ether2:
+        net: 1
+        bridge: labswb
+      ether5:
+        net: 4
+        bridge: labolt
+  olt:
+    kind: ct
+    vmid: 9032
+    nics:
+      uplink:
+        net: 0
+        bridge: labolt
+    probe: false
+    note: management stub only; the PON side is simulated in subsim
+  cpe1:
+    kind: vm
+    vmid: 9033
+    shared: true
+    nics: {}
+    probe: false
+    note: 'a genieacs-sim device inside the subsim VM, which also runs BNG Blaster: never stopped'
+  pve-vmbr0:
+    kind: bridge
+    bridge: labsvc
+    ports:
+      nic0: svca0
+      nic1: svcb0
+      ct-radius: veth9636i0
+      ct-genieacs: veth9641i0
+  radius:
+    kind: ct
+    vmid: 9636
+    nics:
+      eth0:
+        net: 0
+        bridge: labsvc
+  genieacs:
+    kind: ct
+    vmid: 9641
+    nics:
+      eth0:
+        net: 0
+        bridge: labsvc
