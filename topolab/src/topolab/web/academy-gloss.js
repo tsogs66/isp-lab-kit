@@ -158,5 +158,14 @@ const GLOSS={
 'bng':'Broadband network gateway: the provider device that authenticates subscribers, assigns addresses and applies speed plans.',
 'olt':'Optical line terminal: the provider fibre equipment that serves many customer ONTs.',
 'mpls':'A carrier backbone technology that forwards packets by labels and can keep customer sites in private VPNs.',
+'router advertisement':'An ICMPv6 message from a router announcing the prefix, default gateway and configuration flags to IPv6 hosts.',
+'prefix delegation':'DHCPv6-PD: the provider hands the customer router a block (for example a /56) that it slices into /64 subnets.',
+'neighbor discovery':'The IPv6 mechanism (ICMPv6) that replaces ARP and also finds routers and checks for duplicate addresses.',
+'mx record':'DNS record naming the mail servers for a domain, with priorities.',
+'cname':'DNS record that makes one name an alias of another name.',
+'ptr record':'DNS record that maps an IP address back to a name (reverse lookup).',
+'soa':'Start of Authority: the DNS record holding the zone administration data such as the serial number and timers.',
+'authoritative server':'A DNS server that holds the real records for a zone, rather than a cached copy.',
+'ttl dns':'In DNS, how long a resolver may cache a record before asking again.',
 'baseline':'A record of normal performance and configuration used for comparison during troubleshooting.'
 };

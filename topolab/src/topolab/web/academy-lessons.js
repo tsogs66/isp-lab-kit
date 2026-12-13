@@ -217,7 +217,18 @@ const TIERS=[
   <h4>Reading results</h4><ul><li><b>Request timed out</b>: no reply (dropped, filtered or down).</li><li><b>Destination unreachable</b>: someone has no route or an ACL rejected it.</li><li><b>* * *</b> in traceroute: that hop does not answer ICMP, not necessarily broken.</li></ul>`,
   mistakes:['Concluding a host is down because ping fails: firewalls often block ICMP.','Judging a hop by its reply time in traceroute: routers deprioritise ICMP.'],
   cli:[['Linux','ping -c4 host; traceroute -n host; mtr host'],['Windows','ping host; tracert host; pathping host']],
-  recap:['Echo 8/0, unreachable 3, time exceeded 11','TTL stops loops','Traceroute increments TTL']}
+  recap:['Echo 8/0, unreachable 3, time exceeded 11','TTL stops loops','Traceroute increments TTL']},
+ {id:'3.6',title:'IPv6 in practice: getting online and moving over',obj:['Follow how an IPv6 host gets an address','Explain Neighbor Discovery and prefix delegation','Compare dual stack, tunnelling and translation'],
+  body:`<p>Lesson 3.4 showed what IPv6 addresses look like. This lesson shows how they are <i>used</i> on a real network.</p>
+  <h4>How a host configures itself</h4><ol><li>It builds a <b>link-local</b> address (fe80::) from its interface, so it can talk on the local link immediately.</li><li>It sends a <b>Router Solicitation</b> to the all-routers multicast address ff02::2.</li><li>The router answers (or sends periodic unsolicited ones) with a <b>Router Advertisement</b> carrying the /64 prefix, the default gateway (the router's link-local address) and flags.</li><li>With {{slaac}} the host forms its own address from that prefix plus a random 64-bit interface ID (modern systems use random, changing IDs for privacy; the older EUI-64 method derived it from the MAC address).</li><li>Before using an address the host runs <b>duplicate address detection</b> with a Neighbor Solicitation.</li></ol>
+  <p>The flags in the advertisement can tell hosts to ask a <b>DHCPv6</b> server for extras: either the DNS servers only (stateless) or a full address (stateful). DHCPv6 does not hand out the default gateway; routers do.</p>
+  <h4>Neighbor Discovery</h4><p>NDP replaces ARP. To find the MAC for an on-link IPv6 address the host sends a <b>Neighbor Solicitation</b> to the target's <i>solicited-node multicast</i> address and the owner replies with a <b>Neighbor Advertisement</b>. Only the hosts that share the last 24 bits are bothered, instead of everyone as with an ARP broadcast.</p>
+  <h4>What the provider gives you</h4><p>An ISP normally delegates a prefix to the customer router with <b>prefix delegation</b> (DHCPv6-PD), for example a /56 or /60. The router slices it into /64 subnets, one per VLAN, and advertises them. Because there is plenty of space, there is usually no NAT.</p>
+  <h4>Addressing choices</h4><ul><li><b>Global unicast</b> (2000::/3): routable on the Internet.</li><li><b>Unique local</b> (fc00::/7, in practice fd00::/8): private, for internal use only.</li><li>Always plan <b>/64</b> per subnet and give each site or VLAN a tidy block so routes can be summarised.</li></ul>
+  <h4>Living with IPv4 during the move</h4><ul><li><b>Dual stack:</b> run both. The simplest and most common.</li><li><b>Tunnelling:</b> carry IPv6 inside IPv4 across a network that is not ready.</li><li><b>NAT64/DNS64:</b> let IPv6-only clients reach IPv4-only servers.</li></ul>`,
+  mistakes:['Blocking ICMPv6 and breaking Neighbor Discovery and path MTU discovery.','Using a subnet smaller than /64 and breaking SLAAC.','Writing firewall rules for IPv4 only, leaving IPv6 wide open on a dual-stack host.'],
+  cli:[['Linux','ip -6 addr; ip -6 neigh; ip -6 route'],['Windows','ipconfig; netsh interface ipv6 show neighbors'],['Cisco','show ipv6 interface brief; show ipv6 neighbors']],
+  recap:['Link-local first, then Router Advertisement, then SLAAC','NDP replaces ARP','Providers delegate a prefix; you slice it into /64s','Dual stack is the common transition']}
  ]},
 {id:4,name:'Layer 3 · Routing & services',sub:'Routing tables, OSPF, NAT, DHCP, DNS, ACL, HA',icon:'🛣️',goal:'Explain how routers decide, configure static/dynamic routing, inter-VLAN routing, NAT, DHCP, DNS, ACLs and gateway redundancy.',
  lessons:[
@@ -333,7 +344,23 @@ const TIERS=[
   <p>When you buy a service ask about: committed speed, latency, uptime ({{availability}}), repair time, and whether the address is public or shared.</p>`,
   mistakes:['Forgetting PPPoE overhead and getting an MTU of 1500, which breaks some large transfers.','Planning to host a server behind CGNAT.','Buying a single link for a site that cannot be offline.'],
   cli:[['Linux','ip link show ppp0; ping -M do -s 1464 host (tests a 1492 MTU)'],['Any','traceroute host (look for the provider hops)'],['RouterOS','/interface pppoe-client print']],
-  recap:['DSL, cable, fibre, wireless and leased lines differ in speed, sharing and SLA','PPPoE logs in; CGNAT shares addresses','MPLS is the carrier private path; SD-WAN steers traffic over many links']}
+  recap:['DSL, cable, fibre, wireless and leased lines differ in speed, sharing and SLA','PPPoE logs in; CGNAT shares addresses','MPLS is the carrier private path; SD-WAN steers traffic over many links']},
+ {id:'4.14',title:'DNS in depth: records, caching and troubleshooting',obj:['Name the common record types','Explain caching and TTL','Diagnose a name-resolution problem'],
+  body:`<p>{{dns}} is a distributed database. Each entry is a <b>resource record</b>. Know these:</p>
+  <table class="kv"><tr><th>Record</th><th>Holds</th><th>Example use</th></tr>
+  <tr><td>A / AAAA</td><td>IPv4 / IPv6 address for a name</td><td>www points to a server</td></tr>
+  <tr><td>CNAME</td><td>An alias to another name</td><td>shop points to the hosting provider's name</td></tr>
+  <tr><td>MX</td><td>Mail servers for the domain, with priorities</td><td>Where email is delivered</td></tr>
+  <tr><td>NS</td><td>The authoritative name servers for a zone</td><td>Delegation to the provider</td></tr>
+  <tr><td>TXT</td><td>Free text</td><td>Email anti-spoofing (SPF, DKIM) and domain ownership proofs</td></tr>
+  <tr><td>PTR</td><td>Name for an IP address (reverse lookup)</td><td>Mail servers and logs</td></tr>
+  <tr><td>SOA</td><td>Zone administration data</td><td>Serial number, refresh timers</td></tr></table>
+  <h4>Who answers?</h4><p>Your device asks a <b>recursive resolver</b> (the router, the ISP or a public service). The resolver walks the tree: root servers point to the top-level domain servers, which point to the domain's <b>authoritative</b> servers, which hold the real answer. The resolver then <b>caches</b> it for the record's TTL (time to live). A long TTL cuts load; a short TTL lets changes spread quickly, so lower the TTL <i>before</i> a planned change.</p>
+  <h4>Inside and outside</h4><p><b>Split-horizon DNS</b> answers the same name differently for inside and outside clients, for example the private address for staff. <b>DNSSEC</b> adds signatures so answers can be verified, protecting against forged replies.</p>
+  <h4>Troubleshooting order</h4><ol><li>Can you ping an IP address? If yes, the network works and the fault is naming.</li><li>Which resolver is the device using?</li><li>Ask that resolver and then an authoritative server directly: do they agree?</li><li>Suspect cache: old answers survive until TTL expires.</li><li>Check the record itself: wrong value, missing AAAA, a CNAME pointing nowhere.</li></ol>`,
+  mistakes:['Putting a CNAME at the zone apex, where other records must exist.','Forgetting that changes seem to "not work" because of caching.','Leaving only one resolver configured.'],
+  cli:[['Linux','dig example.com A; dig @8.8.8.8 example.com MX; dig -x 203.0.113.5'],['Windows','nslookup -type=MX example.com'],['Any','dig +trace example.com (follow the delegation from the root)']],
+  recap:['A/AAAA name to address, CNAME alias, MX mail, NS delegation, TXT text, PTR reverse','Caching lasts for the TTL','Ping the IP first to separate naming from routing']}
  ]},
 {id:5,name:'Design & Troubleshooting',sub:'Method, design, live scenarios',icon:'🛠️',goal:'Apply everything: troubleshoot with a method, design resilient networks, and predict the effect of failures using real analysis.',
  lessons:[

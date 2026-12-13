@@ -168,3 +168,21 @@ hw(4,'NAT, DHCP, DNS, ACL, HA',[
 'What does SD-WAN add to ordinary Internet links?|Central policy that steers each application over the best path|Longer cables|Free bandwidth|A new IP version|Tunnels, monitoring and automatic failover.',
 'What does a BNG do at the provider?|Authenticates subscribers and applies their speed plan|Cuts fibre|Stores web pages|Replaces DNS|It is the edge gateway for broadband customers.',
 'What does an SLA define?|The uptime, speed or repair time the provider promises|The colour of the cable|The VLAN numbering|The subnet mask|Check it before choosing a link for a critical site.']);
+
+hw(3,'IPv6',[
+'What is the first IPv6 address a host builds on an interface?|A link-local address starting fe80|A global unicast address|A multicast address|A broadcast address|It lets the host talk on the local link straight away.',
+'Which message carries the prefix to IPv6 hosts?|Router Advertisement|DHCP Offer|ARP reply|Echo reply|SLAAC hosts build their address from it.',
+'Which device announces the default gateway to IPv6 hosts?|The router, in its Router Advertisement|The DHCPv6 server|The DNS server|The switch|DHCPv6 does not carry a default gateway.',
+'What does duplicate address detection check?|That no one else on the link already uses the address|That the cable is good|That DNS works|That the VLAN is allowed|It uses a Neighbor Solicitation before the address is used.',
+'What is prefix delegation?|The provider gives the router a block it slices into /64s|A host chooses its own prefix|NAT for IPv6|A DNS feature|For example a /56 split into 256 subnets.',
+'Which subnet size should an IPv6 LAN normally use?|/64|/128|/48|/24|SLAAC needs a 64-bit interface identifier.',
+'What does dual stack mean?|Hosts run IPv4 and IPv6 at the same time|Two routers share one address|Two VLANs on a port|IPv6 inside IPv4 only|It is the usual transition method.',
+'Which transition method lets IPv6-only clients reach IPv4-only servers?|NAT64 with DNS64|Dual stack|Tunnel broker|VRRP|The translator maps IPv4 addresses into an IPv6 prefix.']);
+hw(4,'NAT, DHCP, DNS, ACL, HA',[
+'Which DNS record maps a name to an IPv6 address?|AAAA|A|MX|PTR|A is for IPv4.',
+'Which DNS record gives an alias for another name?|CNAME|NS|SOA|TXT|The alias then follows the target name.',
+'Which DNS record maps an IP address back to a name?|PTR|MX|A|NS|It is used in reverse lookups.',
+'Which DNS record type is often used for SPF and domain ownership proofs?|TXT|MX|PTR|SOA|It holds free-form text.',
+'What does an authoritative DNS server hold?|The real records for a zone|Only cached answers|Only reverse records|Only mail|Resolvers cache, authoritative servers own the data.',
+'What should you do before a planned DNS change?|Lower the TTL in advance|Raise the TTL|Delete the zone|Disable DNSSEC|Caches then expire quickly after the change.',
+'You can ping a server by IP address but not by name. What is wrong?|Name resolution|The cable|The default gateway|The speed duplex setting|The network path works, so the naming layer is the problem.']);
