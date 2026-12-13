@@ -145,3 +145,16 @@ hw(4,'NAT, DHCP, DNS, ACL, HA',[
 'What problem does hairpin NAT solve?|Inside users reaching an inside server by its public address|Slow DNS|Loops in the LAN|Duplicate MACs|The router translates the traffic back out of the same inside interface.',
 'What is the main job of a site-to-site VPN?|Join two networks over an untrusted path with an encrypted tunnel|Speed up Wi-Fi|Assign VLANs|Replace DNS|Typically IPsec between two gateways.',
 'Why does a VPN tunnel often lower the usable MTU?|The tunnel adds extra headers to each packet|Encryption slows the link|It removes the IP header|It disables fragmentation|Large packets may then need fragmenting or a smaller MSS.']);
+
+hw(2,'Switching',[
+'Which Wi-Fi security option is broken and should never be used?|WEP|WPA3|WPA2 with AES|WPA3 Enterprise|WEP keys can be recovered in minutes.',
+'What does WPA3 use to resist offline passphrase guessing?|SAE|WEP|TKIP|A hidden SSID|Simultaneous Authentication of Equals replaces the old handshake.',
+'What does a RADIUS server do for enterprise Wi-Fi?|Checks each user\'s own credentials|Assigns IP addresses|Amplifies the signal|Routes between VLANs|It is the authentication server behind 802.1X.',
+'Why put guest Wi-Fi in its own VLAN?|To keep guests away from internal systems|To make the signal stronger|To hide the SSID|To skip encryption|Separation limits what a guest device can reach.',
+'What does a wireless controller do?|Configures and coordinates many access points|Replaces the router|Acts as a DHCP client|Stores user files|It can set channels, power and fast roaming centrally.']);
+hw(4,'NAT, DHCP, DNS, ACL, HA',[
+'What three protections does TLS provide?|Encryption, integrity and authentication|Routing, caching and speed|Addressing, naming and leasing|Compression, mirroring and logging|It protects data on top of TCP.',
+'Who signs a server certificate?|A certificate authority|The DHCP server|The default gateway|The user|Clients trust the CA, so they trust what it signed.',
+'A browser warns that a certificate has expired. What should you do?|Renew the certificate on the server|Ignore the warning|Disable TLS|Change the VLAN|Expiry dates must be tracked and renewed.',
+'What is a reverse proxy?|A server that receives client requests on behalf of the real servers|A client-side filter|A type of switch|A DHCP relay|It hides and protects the servers behind it.',
+'What does TLS termination mean?|The proxy or load balancer decrypts the traffic|The connection is closed|The certificate is deleted|TLS is turned off for good|The certificate lives on that device.']);

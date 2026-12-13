@@ -165,7 +165,20 @@ const TIERS=[
   <p>For stronger identity, {{802.1x}} lets a port pass traffic only after the device or user authenticates against a central server. A <b>private VLAN</b> goes the other way: it stops hosts in the same subnet from talking to each other directly, useful for hosting and guest networks.</p>`,
   mistakes:['Leaving unused ports enabled in the default VLAN.','Using VLAN 1 as the native VLAN on trunks.','Turning on DHCP snooping without marking the uplink to the real DHCP server as trusted, which breaks DHCP for everyone.'],
   cli:[['Cisco','show port-security interface Gi0/5; show ip dhcp snooping binding; show ip arp inspection'],['Linux','bridge link; ebtables -L']],
-  recap:['Match attack to defence','Trust only the ports that need it','Shut unused ports']}
+  recap:['Match attack to defence','Trust only the ports that need it','Shut unused ports']},
+ {id:'2.9',title:'Wi-Fi security, roaming and controllers',obj:['Compare WPA2 and WPA3','Explain personal and enterprise modes','Describe roaming and controller-based Wi-Fi'],
+  body:`<p>Radio waves pass through walls, so anyone nearby can hear a wireless frame. Wi-Fi security therefore has two jobs: decide <b>who may join</b> and <b>encrypt</b> everything so eavesdroppers learn nothing.</p>
+  <table class="kv"><tr><th>Standard</th><th>Status</th><th>Notes</th></tr>
+  <tr><td>Open</td><td>No protection</td><td>Anyone can join and read unencrypted traffic. Captive portals do not add encryption.</td></tr>
+  <tr><td>WEP</td><td>Broken</td><td>Cracked in minutes. Never use it.</td></tr>
+  <tr><td>WPA2 (AES-CCMP)</td><td>Widely used</td><td>Strong with a long passphrase. A weak passphrase can be guessed offline from a captured handshake.</td></tr>
+  <tr><td>WPA3</td><td>Current</td><td>Replaces the handshake with SAE, which resists offline guessing, and protects management frames. Older devices may only support WPA2, so many networks run a mixed mode.</td></tr></table>
+  <h4>Personal and enterprise</h4><ul><li><b>Personal (PSK):</b> everyone shares one passphrase. Simple, but one leaked passphrase means changing it everywhere.</li><li><b>Enterprise ({{802.1x}}):</b> each user or device logs in with its own credentials, checked by a RADIUS server. You can revoke one person without touching anyone else.</li></ul>
+  <p>Good practice: separate guest and staff networks by putting each SSID in its own {{vlan}}, disable WPS, and keep access point firmware updated. Hiding the SSID is not security.</p>
+  <h4>Roaming and controllers</h4><p>A large site has many access points sharing one SSID. A client decides when to <b>roam</b> to a stronger AP, so overlap cells by roughly 15 to 20 percent and keep the channel plan clean. A <b>wireless controller</b> (hardware or cloud) configures all APs together, picks channels and power, and helps fast roaming (802.11r/k/v) so a voice call survives a walk down the corridor.</p>`,
+  mistakes:['Using a short, guessable passphrase on WPA2.','Putting guests and staff on the same VLAN.','Setting every AP to maximum power, which causes interference and sticky clients.'],
+  cli:[['Linux','iw dev wlan0 link; nmcli dev wifi list'],['Windows','netsh wlan show interfaces'],['Controller','show wlan summary; show client summary']],
+  recap:['Open and WEP are unsafe','WPA3 SAE beats WPA2 guessing','Enterprise gives per-user credentials','Controllers manage roaming and channels']}
  ]},
 {id:3,name:'Layer 3 · Addressing',sub:'IPv4, subnetting, VLSM, IPv6, ICMP',icon:'🧮',goal:'Calculate subnets in your head, design VLSM plans and summaries, understand IPv6 basics and use ICMP tools.',
  lessons:[
@@ -297,7 +310,16 @@ const TIERS=[
   <h4>Other path and addressing ideas</h4><ul><li><b>{{ecmp}}</b> (equal-cost multipath): when two routes have the same metric the router uses both and spreads flows across them.</li><li><b>{{dual stack}}</b>: devices run IPv4 and IPv6 side by side during the transition.</li><li><b>{{hairpin nat}}</b>: an inside user reaches an inside server through its public address; the router must translate the traffic back inside.</li><li><b>{{wildcard mask}}</b>: the inverse of a subnet mask used by OSPF and some ACLs. /24 is 0.0.0.255, where 0 means "must match" and 1 means "don't care".</li></ul>`,
   mistakes:['Marking all traffic as high priority, which means nothing has priority.','Forgetting the tunnel overhead and breaking large packets.','Mixing up subnet masks and wildcard masks in an ACL.'],
   cli:[['Cisco','show policy-map interface; show crypto ipsec sa'],['Linux','tc qdisc show; wg show; ip route (look for multiple nexthop lines)']],
-  recap:['QoS decides who waits during congestion','VPN = encrypted tunnel','Wildcard mask is the inverse of the subnet mask']}
+  recap:['QoS decides who waits during congestion','VPN = encrypted tunnel','Wildcard mask is the inverse of the subnet mask']},
+ {id:'4.12',title:'Securing traffic: TLS, certificates, proxies and load balancers',obj:['Explain what TLS protects','Read a certificate chain','Describe proxies and load balancers'],
+  body:`<p>IP and TCP deliver data but do not hide it. <b>{{tls}}</b> (Transport Layer Security) sits on top of TCP and gives three things: <b>encryption</b> (eavesdroppers see noise), <b>integrity</b> (changes are detected) and <b>authentication</b> (you are talking to the real server). HTTPS is HTTP carried inside TLS, normally on port 443.</p>
+  <h4>How a secure connection starts</h4><ol><li>The TCP handshake completes.</li><li>The client says which TLS versions and ciphers it supports.</li><li>The server answers with its <b>certificate</b>.</li><li>The client checks the certificate (see below), then both sides agree on temporary session keys.</li><li>Application data flows encrypted.</li></ol>
+  <h4>Certificates</h4><p>A certificate binds a <i>name</i> to a <i>public key</i> and is signed by a <b>certificate authority (CA)</b> that your device already trusts. The client checks that the name matches, the dates are valid, and the signature chain leads to a trusted root. Typical failures: <b>expired</b>, <b>name mismatch</b>, <b>untrusted or missing intermediate</b>, and a device <b>clock</b> that is wrong.</p>
+  <h4>Proxies and load balancers</h4><ul><li>A <b>forward proxy</b> sits in front of clients: it can filter, cache and log outbound web traffic.</li><li>A <b>reverse proxy</b> sits in front of servers and hides them.</li><li>A <b>load balancer</b> spreads requests over several servers and stops sending to one that fails a health check. It is the usual way to make a service highly available.</li><li><b>TLS termination</b> means the proxy or load balancer decrypts traffic, so the certificate lives there.</li></ul>
+  <p>Whenever a site "works by IP but not by name over HTTPS", think certificate names; when "some requests fail", think a bad server behind a load balancer.</p>`,
+  mistakes:['Clicking through certificate warnings.','Letting a certificate expire because nobody tracked the date.','Forgetting that a load balancer hides which server answered when troubleshooting.'],
+  cli:[['Linux','openssl s_client -connect host:443 -servername host; curl -vI https://host'],['Linux','openssl x509 -noout -dates -subject']],
+  recap:['TLS gives encryption, integrity, authentication','A certificate binds a name to a key, signed by a CA','Load balancers need health checks']}
  ]},
 {id:5,name:'Design & Troubleshooting',sub:'Method, design, live scenarios',icon:'🛠️',goal:'Apply everything: troubleshoot with a method, design resilient networks, and predict the effect of failures using real analysis.',
  lessons:[
