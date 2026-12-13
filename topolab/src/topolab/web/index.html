@@ -73,7 +73,7 @@ function render(){
 }
 function drawTabs(){
   const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
-   ['blast','Blast radius'],['scen','Scenarios'],['stp','STP']];
+   ['blast','Blast radius'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
   $('tabs').innerHTML=t.map(([k,l])=>`<button data-t="${k}" class="${k==tab?'on':''}">${esc(l)}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;drawTabs();drawBody()});
 }
@@ -96,9 +96,25 @@ function drawBody(){
   }else if(tab=='stp'){
     h+=data.stp.roots.length?`<p>Root bridge(s): <b>${data.stp.roots.map(esc).join(', ')}</b></p>`+(data.stp.blocked.length?'<table><tr><th>blocked port</th><th>cable</th></tr>'+data.stp.blocked.map(x=>`<tr><td>${esc(x.node)}:${esc(x.port)}</td><td>${esc(x.links.join(','))}</td></tr>`).join('')+'</table>':'<p class="mut">No blocked ports (no redundant L2 loops).</p>'):'<p class="mut">No STP-enabled bridges.</p>';
   }
+  if(tab=='cfg'){drawCfg();return}
   $('body').innerHTML=h;
   const si=$('si');if(si)si.onchange=()=>{showInfo=si.checked;drawBody()};
   $('body').querySelectorAll('tr.click').forEach(r=>r.onclick=()=>{fail=new Set(r.dataset.f.split(','));analyze()});
+}
+let cfgSel={node:'',vendor:''};
+async function drawCfg(){
+  const my=tab;$('body').innerHTML='<p class="mut">Generating…</p>';
+  const r=await post('/api/config',{yaml:ed.value,node:cfgSel.node,vendor:cfgSel.vendor});if(tab!=my)return;
+  if(!r.ok){$('body').innerHTML=`<p class="mut">${esc(r.error)}</p>`;return}
+  if(!r.nodes.length){$('body').innerHTML='<p class="mut">No router, firewall or BNG node in this topology.</p>';return}
+  const o=(a,v,f)=>a.map(x=>`<option value="${esc(f?x.name:x)}" ${(f?x.name:x)==v?'selected':''}>${esc(f?x.name+' ('+x.vendor+')':x)}</option>`).join('');
+  $('body').innerHTML=`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><select id="cN">${o(r.nodes,r.node,1)}</select>
+   <select id="cV"><option value="">vendor: auto</option>${o(r.vendors,cfgSel.vendor)}</select><button id="cC">Copy</button>
+   <span class="mut">Generated text. Never run on a real device: review before applying. Nothing is sent anywhere.</span></div><pre id="cT" style="white-space:pre-wrap;user-select:text"></pre>`;
+  $('cT').textContent=r.text;
+  $('cN').onchange=e=>{cfgSel.node=e.target.value;cfgSel.vendor='';drawCfg()};
+  $('cV').onchange=e=>{cfgSel.node=$('cN').value;cfgSel.vendor=e.target.value;drawCfg()};
+  $('cC').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(r.text);$('cC').textContent='Copied'};
 }
 function layout(){
   const N=data.nodes,layers={};N.forEach(n=>{const l=LAYER[n.role]??2;(layers[l]=layers[l]||[]).push(n)});

@@ -9,6 +9,8 @@ topolab config topology.yaml -o cfg/               # one file per node: cfg/<nod
 topolab config topology.yaml --node edge --vendor vyos --ifmap wan=eth3
 ```
 
+The same text is in the web UI (`topolab serve`, tab **Device config**): pick a node and a vendor, then Copy.
+
 The vendor comes from the node's `kind` / `model` (`pfsense`/`opnsense` -> pfSense, `routeros`/MikroTik -> RouterOS,
 `vyos` -> VyOS, anything else -> Linux). `--vendor` overrides it, so the same node can be previewed for another platform.
 

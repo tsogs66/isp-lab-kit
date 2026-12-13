@@ -84,6 +84,9 @@ def test_server_serves_ui_and_api(srv):
     code, body, _ = req(srv + "/api/analyze", {"yaml": EXAMPLE, "fail": ["node:pf-main"]})
     d = json.loads(body)
     assert code == 200 and d["ok"] and all(i["ok"] for i in d["intents"])        # pf-backup takes over
+    code, body, _ = req(srv + "/api/config", {"yaml": EXAMPLE, "node": "mt-bng"})
+    c = json.loads(body)
+    assert code == 200 and c["ok"] and c["vendor"] == "routeros" and "/ip address add" in c["text"]
 
 
 def test_server_rejects_bad_requests(srv):

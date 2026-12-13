@@ -115,3 +115,15 @@ def test_cli_writes_files(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "eth9" in out and "set high-availability vrrp" in out
     assert main(["config", str(EX), "--node", "ghost"]) == 2
+
+
+def test_web_api_and_route():
+    from topolab import webapi
+    txt = EX.read_text()
+    r = webapi.config(txt)
+    assert r["ok"] and [n["name"] for n in r["nodes"]] == ["pf-main", "pf-backup", "mt-bng"]
+    assert r["node"] == "pf-main" and "CARP" in r["text"]
+    r2 = webapi.config(txt, "mt-bng", "vyos")
+    assert r2["vendor"] == "vyos" and "set interfaces" in r2["text"]
+    assert webapi.config(txt, "ghost")["ok"] is False
+    assert webapi.config("not: [valid")["ok"] is False
