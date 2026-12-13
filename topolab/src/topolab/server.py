@@ -15,6 +15,9 @@ MAX_BODY = 2 * 1024 * 1024
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 
 
+_ACADEMY_JS = {f"/academy-{n}.js" for n in ("viz", "gloss", "lessons", "bank", "core")}
+
+
 def _asset(name: str) -> bytes:
     return resources.files("topolab").joinpath(name).read_bytes()
 
@@ -49,6 +52,10 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 return self._send(403, b'{"error":"bad host"}')
             if self.path in ("/", "/index.html"):
                 return self._send(200, _asset("web/index.html"), "text/html; charset=utf-8")
+            if self.path in ("/academy", "/academy/"):
+                return self._send(200, _asset("web/academy.html"), "text/html; charset=utf-8")
+            if self.path in _ACADEMY_JS:
+                return self._send(200, _asset("web" + self.path), "application/javascript; charset=utf-8")
             if self.path == "/api/initial":
                 return self._send(200, json.dumps({"yaml": initial}).encode())
             self._send(404, b'{"error":"not found"}')
