@@ -1,0 +1,488 @@
+"""Generate a complete NATIVE configuration for each router / firewall node of a topology.
+
+    topolab config topology.yaml --node pf-main            # one node, vendor from the node's kind/model
+    topolab config topology.yaml -o out/                   # every router/firewall/bng, one file each
+
+Targets (what the text is written for):
+  * VyOS 1.4 (sagitta)  `set ...` commands, paste in configure mode, then commit/save
+  * RouterOS 7          terminal commands (`/ip address add ...`)
+  * pfSense / OPNsense  a numbered GUI checklist with the exact values (their config is an XML export, which we do NOT forge)
+  * Linux               iproute2 + nftables script, a keepalived snippet for VIPs and an FRR snippet for OSPF
+
+Everything is derived from the topology (addresses, VLAN sub-interfaces, LAGs, VIPs, static/default routes, OSPF, NAT, ACL).
+It is **text generation only**: nothing here logs in to a device, and the output has never been loaded onto real
+hardware or a real VM; read it before you paste it. Interface names in a topology are logical, so physical ports are
+mapped to the vendor's names (eth0.., ether1..) and the mapping is printed at the top; override it with `ifmap`.
+"""
+from __future__ import annotations
+
+import ipaddress
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+from .model import Node, Topology
+
+CONFIG_ROLES = ("router", "firewall", "bng")
+VENDORS = ("vyos", "routeros", "pfsense", "linux")
+
+
+def vendor_of(node: Node) -> str:
+    k, m = (node.kind or ""), (node.model or "").lower()
+    if k in ("pfsense", "opnsense") or "netgate" in m or "opnsense" in m or "pfsense" in m:
+        return "pfsense"
+    if k == "routeros" or "mikrotik" in m:
+        return "routeros"
+    if k == "vyos":
+        return "vyos"
+    return "linux"          # linux, frr, ovs, generic: the most portable text
+
+
+@dataclass
+class Config:
+    node: str
+    vendor: str
+    sections: list = field(default_factory=list)     # (title, [lines])
+    notes: list = field(default_factory=list)
+    mapping: dict = field(default_factory=dict)      # topology name -> device name
+
+    def text(self) -> str:
+        c = "" if self.vendor == "pfsense" else "# "
+        out = [f"{c}topolab native config for {self.node} ({self.vendor}). Generated, NOT tested on a real device: review before applying."]
+        if self.mapping:
+            diff = ", ".join(f"{a}->{b}" for a, b in self.mapping.items() if a != b)
+            if diff:
+                out.append(f"{c}interface mapping (topology -> device): {diff}")
+        for n in self.notes:
+            out.append(f"{c}NOTE: {n}")
+        k = 0
+        for title, lines in self.sections:
+            if not lines:
+                continue
+            k += 1
+            out.append("")
+            out.append(f"{c}--- {title}" if c else f"== Part {k}: {title}")
+            out.extend(lines)
+        return "\n".join(out) + "\n"
+
+
+@dataclass
+class L3:
+    name: str                      # topology name, e.g. "lagg0.21"
+    parent: str
+    vlan: Optional[int]
+    addrs: list
+    vips: list
+    mtu: int = 1500
+    desc: Optional[str] = None
+    shutdown: bool = False
+
+
+def _vrid(vip: str) -> int:
+    """Same on every member of the pair (derived from the shared address), 1..255."""
+    return int(ipaddress.ip_address(vip)) % 255 or 1
+
+
+def _plen(vip: str, addrs: list, notes: list) -> int:
+    for a in addrs:
+        n = ipaddress.ip_interface(a).network
+        if ipaddress.ip_address(vip) in n:
+            return n.prefixlen
+    notes.append(f"VIP {vip} is not inside any address of its interface; /32 assumed")
+    return 32
+
+
+def _safe(s: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_-]", "_", s)
+
+
+class _Ctx:
+    def __init__(self, topo: Topology, node: Node, vendor: str, ifmap: Optional[dict]):
+        self.topo, self.node, self.vendor = topo, node, vendor
+        self.notes: list = []
+        self.l3: list[L3] = []
+        self.lags = {i.name: i for i in node.interfaces if i.type == "lag"}
+        self.members: dict = {}
+        for i in node.interfaces:
+            if i.type == "physical" and i.lag:
+                self.members.setdefault(i.lag, []).append(i.name)
+        self.map = self._build_map(ifmap or {})
+        for i in node.interfaces:
+            if i.lag:
+                continue
+            if i.mode != "routed":
+                self.notes.append(f"{i.name} is a bridged ({i.mode}) port: bridge/VLAN setup is not generated here (this tool covers L3 devices)")
+                continue
+            if i.addresses or i.vips or i.type == "lag":
+                self.l3.append(L3(i.name, i.name, None, i.addresses, i.vips, i.mtu, i.description, i.shutdown))
+            for s in i.subinterfaces:
+                self.l3.append(L3(f"{i.name}.{s.vlan}", i.name, s.vlan, s.addresses, s.vips, i.mtu, s.description, i.shutdown))
+        hg = next((g for g in topo.ha_groups if node.name in g.members), None)
+        self.ha = hg
+        self.idx = hg.members.index(node.name) if hg else 0
+        self.prio = max(50, 200 - 50 * self.idx) if hg else 100
+        if hg and hg.protocol == "carp" and vendor in ("vyos", "routeros", "linux"):
+            self.notes.append(f"HA group {hg.name} is CARP in the topology; {vendor} has no CARP, so VRRP is generated (both members of a pair must use the same protocol)")
+
+    # -- naming ----------------------------------------------------------------
+    def _build_map(self, user: dict) -> dict:
+        m = dict(user)
+        if self.vendor in ("vyos", "routeros"):
+            used = set(m.values())
+            pat, tmpl = (r"^eth\d+$", "eth{}") if self.vendor == "vyos" else (r"^(ether|sfp|sfp-sfpplus|qsfp|qsfpplus|combo)\d*$", "ether{}")
+            k = 0
+            for i in self.node.interfaces:
+                if i.type != "physical" or i.name in m:
+                    continue
+                if re.match(pat, i.name):
+                    m[i.name] = i.name
+                    used.add(i.name)
+            for i in self.node.interfaces:
+                if i.type != "physical" or i.name in m:
+                    continue
+                while tmpl.format(k + (1 if self.vendor == "routeros" else 0)) in used:
+                    k += 1
+                m[i.name] = tmpl.format(k + (1 if self.vendor == "routeros" else 0))
+                used.add(m[i.name])
+            if self.vendor == "vyos":
+                used = {v for v in m.values()}
+                n = 0
+                for name, i in self.lags.items():
+                    if name in m:
+                        continue
+                    if re.match(r"^bond\d+$", name):
+                        m[name] = name
+                        continue
+                    while f"bond{n}" in used:
+                        n += 1
+                    m[name] = f"bond{n}"
+                    used.add(m[name])
+        return m
+
+    def rn(self, name: str) -> str:
+        """device name of a topology interface name (sub-interfaces: parent.vid)."""
+        if "." in name and name.rsplit(".", 1)[1].isdigit() and name not in self.map:
+            p, v = name.rsplit(".", 1)
+            return f"{self.map.get(p, p)}.{v}"
+        return self.map.get(name, name)
+
+    def is_lag(self, name: str) -> bool:
+        return name in self.lags
+
+    def networks(self) -> list:
+        out = []
+        for x in self.l3:
+            for a in x.addrs:
+                n = str(ipaddress.ip_interface(a).network)
+                if n not in out:
+                    out.append(n)
+        return out
+
+
+# ---------------------------------------------------------------------------- helpers shared by the generators
+def _acl_fields(r):
+    """(action, src, dst, proto, port) with None for 'any'."""
+    return r.action, None if r.src == "any" else r.src, None if r.dst == "any" else r.dst, r.proto, (r.port if r.proto in ("tcp", "udp") else None)
+
+
+def _router_id(cx: _Ctx) -> Optional[str]:
+    for x in cx.l3:
+        if x.addrs:
+            return str(ipaddress.ip_interface(x.addrs[0]).ip)
+    return None
+
+
+# ---------------------------------------------------------------------------- VyOS 1.4
+def _vyos(cx: _Ctx) -> Config:
+    n = cx.node
+    cfg = Config(n.name, "vyos", mapping=dict(cx.map))
+    cfg.notes = cx.notes
+    S = lambda title, lines: cfg.sections.append((title, lines))
+    S("system", [f"set system host-name {_safe(n.name)}"])
+    ln = []
+    for name, lag in cx.lags.items():
+        b = cx.map[name]
+        mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "xor-hash"}[lag.lag_mode]
+        ln.append(f"set interfaces bonding {b} mode {mode}")
+        if lag.lag_mode == "lacp":
+            ln.append(f"set interfaces bonding {b} hash-policy layer2+3")
+        for m in cx.members.get(name, []):
+            ln.append(f"set interfaces ethernet {cx.map[m]} bond-group {b}")
+    S("link aggregation", ln)
+    ln = []
+    for x in cx.l3:
+        par = cx.map.get(x.parent, x.parent)
+        kind = "bonding" if cx.is_lag(x.parent) else "ethernet"
+        base = f"set interfaces {kind} {par}" + (f" vif {x.vlan}" if x.vlan else "")
+        if x.desc:
+            ln.append(f"{base} description '{x.desc}'")
+        for a in x.addrs:
+            ln.append(f"{base} address {a}")
+        if x.mtu != 1500 and not x.vlan:
+            ln.append(f"{base} mtu {x.mtu}")
+        if x.shutdown:
+            ln.append(f"{base} disable")
+        if not x.addrs and not x.vips:
+            ln.append(base)
+    S("interfaces and VLAN sub-interfaces", ln)
+    ln = []
+    for x in cx.l3:
+        for v in x.vips:
+            vr = _vrid(v)
+            g = f"set high-availability vrrp group {_safe(cx.rn(x.name))}_{vr}"
+            ln += [f"{g} vrid {vr}", f"{g} interface {cx.rn(x.name)}", f"{g} address {v}/{_plen(v, x.addrs, cx.notes)}", f"{g} priority {cx.prio}"]
+    S("shared (virtual) addresses via VRRP", ln)
+    ln = []
+    for r in n.routes:
+        ln.append(f"set protocols static route {r.prefix} next-hop {r.via}" + (f" distance {r.metric}" if r.metric else ""))
+        if r.monitor:
+            cx.notes.append(f"route {r.prefix} via {r.via}: monitor {r.monitor} (gateway failover) has no plain static-route equivalent in VyOS; use `set load-balancing wan` health checks")
+    if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
+        ln.append(f"set protocols static route 0.0.0.0/0 next-hop {n.gateway}")
+    S("static and default routes", ln)
+    if n.ospf and n.ospf.enabled:
+        ln = [f"set protocols ospf area 0 network {p}" for p in (n.ospf.networks or cx.networks())]
+        rid = _router_id(cx)
+        if rid:
+            ln.append(f"set protocols ospf parameters router-id {rid}")
+        if n.ospf.default_originate:
+            ln.append("set protocols ospf default-information originate")
+    S("OSPF", ln)
+    S("NAT (masquerade out of these interfaces)",
+      [f"set nat source rule {100 + 10 * i} outbound-interface name {cx.rn(nm)}\nset nat source rule {100 + 10 * i} translation address masquerade" for i, nm in enumerate(n.nat)])
+    if n.acl or n.acl_default == "deny":
+        ln = [f"set firewall ipv4 forward filter default-action {'drop' if n.acl_default == 'deny' else 'accept'}",
+              "set firewall ipv4 forward filter rule 5 action accept", "set firewall ipv4 forward filter rule 5 state established",
+              "set firewall ipv4 forward filter rule 5 state related"]
+        for i, r in enumerate(n.acl):
+            act, src, dst, proto, port = _acl_fields(r)
+            b = f"set firewall ipv4 forward filter rule {10 + 10 * i}"
+            ln.append(f"{b} action {'accept' if act == 'permit' else 'drop'}")
+            if src:
+                ln.append(f"{b} source address {src}")
+            if dst:
+                ln.append(f"{b} destination address {dst}")
+            if proto:
+                ln.append(f"{b} protocol {proto}")
+            if port:
+                ln.append(f"{b} destination port {port}")
+            if r.comment:
+                ln.append(f"{b} description '{r.comment}'")
+    S("firewall (transit traffic, first match wins, replies of allowed flows pass)", ln)
+    S("apply", ["commit", "save"])
+    return cfg
+
+
+# ---------------------------------------------------------------------------- RouterOS 7
+def _ros(cx: _Ctx) -> Config:
+    n = cx.node
+    cfg = Config(n.name, "routeros", mapping=dict(cx.map))
+    cfg.notes = cx.notes
+    S = lambda title, lines: cfg.sections.append((title, lines))
+    S("system", [f'/system identity set name={_safe(n.name)}'])
+    ln = []
+    for name, lag in cx.lags.items():
+        mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
+        ln.append(f"/interface bonding add name={name} slaves={','.join(cx.map[m] for m in cx.members.get(name, []))} mode={mode}"
+                  + (" transmit-hash-policy=layer-2-and-3" if lag.lag_mode == "lacp" else "") + (f" mtu={lag.mtu}" if lag.mtu != 1500 else ""))
+    for i in n.interfaces:
+        if i.type == "physical" and i.mtu != 1500:
+            ln.append(f"/interface ethernet set [find default-name={cx.map[i.name]}] mtu={i.mtu}")
+    for x in cx.l3:
+        if x.vlan:
+            ln.append(f"/interface vlan add name={cx.rn(x.name)} vlan-id={x.vlan} interface={cx.map.get(x.parent, x.parent)}")
+        if x.shutdown:
+            ln.append(f"/interface disable {cx.rn(x.name)}")
+    S("link aggregation and VLAN interfaces", ln)
+    ln = []
+    for x in cx.l3:
+        for a in x.addrs:
+            ln.append(f"/ip address add address={a} interface={cx.rn(x.name)}" + (f' comment="{x.desc}"' if x.desc else ""))
+    S("addresses", ln)
+    ln = []
+    for x in cx.l3:
+        for v in x.vips:
+            vr = _vrid(v)
+            ln += [f"/interface vrrp add name=vrrp{vr}-{_safe(cx.rn(x.name))} interface={cx.rn(x.name)} vrid={vr} priority={cx.prio} preemption-mode=yes",
+                   f"/ip address add address={v}/{_plen(v, x.addrs, cx.notes)} interface=vrrp{vr}-{_safe(cx.rn(x.name))}"]
+    S("shared (virtual) addresses via VRRP", ln)
+    ln = []
+    for r in n.routes:
+        ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}" + (f" distance={r.metric}" if r.metric else "") + (" check-gateway=ping" if r.monitor else ""))
+        if r.monitor:
+            cx.notes.append(f"route {r.prefix} via {r.via}: check-gateway=ping tests the next hop only; the monitor address {r.monitor} is not pinged (use a recursive route or Netwatch for that)")
+    if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
+        ln.append(f"/ip route add dst-address=0.0.0.0/0 gateway={n.gateway}")
+    S("static and default routes", ln)
+    if n.ospf and n.ospf.enabled:
+        rid = _router_id(cx)
+        ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else ""),
+              "/routing ospf area add name=backbone area-id=0.0.0.0 instance=ospf1"]
+        ln += [f"/routing ospf interface-template add area=backbone networks={p}" for p in (n.ospf.networks or cx.networks())]
+    S("OSPF (RouterOS 7 syntax)", ln)
+    S("NAT (masquerade out of these interfaces)", [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)} action=masquerade" for nm in n.nat])
+    if n.acl or n.acl_default == "deny":
+        ln = ['/ip firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
+              "/ip firewall filter add chain=forward connection-state=invalid action=drop"]
+        for r in n.acl:
+            act, src, dst, proto, port = _acl_fields(r)
+            ln.append(f"/ip firewall filter add chain=forward action={'accept' if act == 'permit' else 'drop'}"
+                      + (f" src-address={src}" if src else "") + (f" dst-address={dst}" if dst else "") + (f" protocol={proto}" if proto else "")
+                      + (f" dst-port={port}" if port else "") + (f' comment="{r.comment}"' if r.comment else ""))
+        if n.acl_default == "deny":
+            ln.append('/ip firewall filter add chain=forward action=drop comment="default deny"')
+    S("firewall (transit traffic, rules are evaluated top to bottom)", ln)
+    return cfg
+
+
+# ---------------------------------------------------------------------------- pfSense / OPNsense checklist
+def _pf(cx: _Ctx) -> Config:
+    n = cx.node
+    cfg = Config(n.name, "pfsense", mapping={})
+    cfg.notes = cx.notes
+    cfg.notes.append("pfSense/OPNsense keep their configuration in an XML file that this tool does not write; follow the checklist in the GUI")
+    S = lambda title, lines: cfg.sections.append((title, lines))
+    k = 1
+    ln = []
+    for i in n.interfaces:
+        if i.type == "physical" and not i.lag and i.mode == "routed":
+            ln.append(f"{k}. Interfaces > Assignments: assign the physical port you cabled as '{i.name}' (e.g. igb{k - 1}) and enable it"
+                      + (f"; set MTU {i.mtu}" if i.mtu != 1500 else ""))
+            k += 1
+    S("port assignment", ln)
+    ln = []
+    for name, lag in cx.lags.items():
+        proto = {"lacp": "LACP", "active-backup": "FAILOVER", "static": "LOADBALANCE"}[lag.lag_mode]
+        ln.append(f"Interfaces > Assignments > LAGGs > Add: members {', '.join(cx.members.get(name, []))}, protocol {proto}, description {name}")
+    for x in cx.l3:
+        if x.vlan:
+            ln.append(f"Interfaces > Assignments > VLANs > Add: parent {x.parent}, VLAN tag {x.vlan}, description {x.desc or x.name}")
+    S("LAGG and VLANs", ln)
+    ln = []
+    for x in cx.l3:
+        for a in x.addrs:
+            ln.append(f"Interfaces > {x.name}: IPv4 type Static, address {a}" + (" (interface disabled)" if x.shutdown else ""))
+    S("interface addresses", ln)
+    ln = []
+    for x in cx.l3:
+        for v in x.vips:
+            vr = _vrid(v)
+            ln.append(f"Firewall > Virtual IPs > Add: type CARP, interface {x.name}, address {v}/{_plen(v, x.addrs, cx.notes)}, VHID group {vr}, "
+                      f"advertising frequency base 1 skew {min(240, 100 * cx.idx)}, set a shared password")
+    if ln:
+        ln.append("System > High Avail Sync: enable pfsync on the sync interface and XMLRPC config sync from the primary")
+    S("shared (virtual) addresses via CARP", ln)
+    ln = []
+    gws = {}
+    for r in n.routes:
+        gws.setdefault(r.via, r)
+    for via, r in gws.items():
+        ln.append(f"System > Routing > Gateways > Add: gateway {via}" + (f", monitor IP {r.monitor}" if r.monitor else "") + f", name GW_{via.replace('.', '_')}")
+    for r in n.routes:
+        if r.prefix in ("0.0.0.0/0", "::/0"):
+            continue
+        ln.append(f"System > Routing > Static Routes > Add: network {r.prefix}, gateway GW_{r.via.replace('.', '_')}")
+    defaults = sorted([r for r in n.routes if r.prefix == "0.0.0.0/0"], key=lambda r: r.metric)
+    if len(defaults) > 1:
+        ln.append("System > Routing > Gateway Groups > Add: " + ", ".join(f"GW_{r.via.replace('.', '_')} = tier {i + 1}" for i, r in enumerate(defaults))
+                  + "; trigger level 'Member Down'. Use this group as the gateway in the LAN firewall rules (policy routing) for failover")
+    elif defaults:
+        ln.append(f"System > Routing > Gateways: make GW_{defaults[0].via.replace('.', '_')} the default gateway")
+    S("gateways and routes", ln)
+    if n.ospf and n.ospf.enabled:
+        S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
+                      f"{_router_id(cx)}, area 0.0.0.0 on " + ", ".join(n.ospf.networks or cx.networks())
+                      + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")])
+    S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
+                          + " (source: your internal networks, translation: Interface address)"] if n.nat else [])
+    ln = []
+    if n.acl or n.acl_default == "deny":
+        ln.append("Firewall > Rules > Floating (or on each internal interface, direction 'in'), rules from top to bottom, state tracking 'keep state':")
+        for i, r in enumerate(n.acl, 1):
+            act, src, dst, proto, port = _acl_fields(r)
+            ln.append(f"  {i}. {'Pass' if act == 'permit' else 'Block'} {proto or 'any'} from {src or 'any'} to {dst or 'any'}" + (f" port {port}" if port else "")
+                      + (f"   ({r.comment})" if r.comment else ""))
+        ln.append("  last: " + ("Block any (default deny)" if n.acl_default == "deny" else "Pass any (default permit)"))
+    S("firewall rules", ln)
+    return cfg
+
+
+# ---------------------------------------------------------------------------- Linux
+def _linux(cx: _Ctx) -> Config:
+    n = cx.node
+    cfg = Config(n.name, "linux", mapping={})
+    cfg.notes = cx.notes
+    S = lambda title, lines: cfg.sections.append((title, lines))
+    S("forwarding", ["sysctl -w net.ipv4.ip_forward=1       # persist in /etc/sysctl.d/"])
+    ln = []
+    for name, lag in cx.lags.items():
+        mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
+        ln.append(f"ip link add {name} type bond mode {mode}")
+        for m in cx.members.get(name, []):
+            ln += [f"ip link set {m} down", f"ip link set {m} master {name}"]
+        ln.append(f"ip link set {name} up")
+    for x in cx.l3:
+        if x.vlan:
+            ln.append(f"ip link add link {x.parent} name {x.name} type vlan id {x.vlan}")
+        ln.append(f"ip link set {x.name} {'down' if x.shutdown else 'up'}" + (f" mtu {x.mtu}" if x.mtu != 1500 and not x.vlan else ""))
+    S("bonds and VLAN interfaces", ln)
+    S("addresses", [f"ip addr add {a} dev {x.name}" for x in cx.l3 for a in x.addrs])
+    ln = []
+    for r in n.routes:
+        ln.append(f"ip route replace {r.prefix} via {r.via}" + (f" metric {r.metric}" if r.metric else ""))
+    if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
+        ln.append(f"ip route replace default via {n.gateway}")
+    S("static and default routes (persist them in your network config)", ln)
+    ln = []
+    for x in cx.l3:
+        if not x.vips:
+            continue
+        for v in x.vips:
+            vr = _vrid(v)
+            ln += [f"vrrp_instance VI_{_safe(x.name)}_{vr} {{", f"    state {'MASTER' if cx.prio >= 200 else 'BACKUP'}", f"    interface {x.name}",
+                   f"    virtual_router_id {vr}", f"    priority {cx.prio}", "    advert_int 1",
+                   "    virtual_ipaddress {", f"        {v}/{_plen(v, x.addrs, cx.notes)}", "    }", "}"]
+    S("shared (virtual) addresses: /etc/keepalived/keepalived.conf", ln)
+    if n.ospf and n.ospf.enabled:
+        ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
+        ln += [f" network {p} area 0" for p in (n.ospf.networks or cx.networks())]
+        if n.ospf.default_originate:
+            ln.append(" default-information originate")
+    S("OSPF: vtysh (FRR)", ln)
+    ln = []
+    if n.acl or n.acl_default == "deny" or n.nat:
+        ln += ["nft -f - <<'EOF'", "table ip topolab {", "  chain forward {", f"    type filter hook forward priority 0; policy {'drop' if n.acl_default == 'deny' else 'accept'};",
+               "    ct state established,related accept"]
+        for r in n.acl:
+            act, src, dst, proto, port = _acl_fields(r)
+            m = (f" ip saddr {src}" if src else "") + (f" ip daddr {dst}" if dst else "")
+            if proto == "icmp":
+                m += " meta l4proto icmp"
+            elif proto:
+                m += f" {proto}" + (f" dport {port}" if port else " dport 1-65535")
+            ln.append(f"   {m} {'accept' if act == 'permit' else 'drop'}" + (f"   # {r.comment}" if r.comment else ""))
+        ln += ["  }", "}"]
+        if n.nat:
+            ln += ["table ip topolab_nat {", "  chain post {", "    type nat hook postrouting priority 100;"]
+            ln += [f'    oifname "{nm}" masquerade' for nm in n.nat]
+            ln += ["  }", "}"]
+        ln.append("EOF")
+    S("firewall and NAT (nftables)", ln)
+    return cfg
+
+
+_GEN = {"vyos": _vyos, "routeros": _ros, "pfsense": _pf, "linux": _linux}
+
+
+def generate(topo: Topology, node: str, vendor: Optional[str] = None, ifmap: Optional[dict] = None) -> Config:
+    n = next((x for x in topo.nodes if x.name == node), None)
+    if n is None:
+        raise KeyError(f"no node named {node!r}")
+    v = vendor or vendor_of(n)
+    if v not in VENDORS:
+        raise ValueError(f"vendor must be one of {', '.join(VENDORS)}")
+    return _GEN[v](_Ctx(topo, n, v, ifmap))
+
+
+def generate_all(topo: Topology, vendor: Optional[str] = None) -> list:
+    return [generate(topo, n.name, vendor) for n in topo.nodes if n.role in CONFIG_ROLES]
