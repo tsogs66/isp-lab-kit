@@ -281,9 +281,39 @@ def check_routes(net: Net) -> list[D]:
                 out.append(D("error", "NAT-IFACE", f"{n.name}: nat interface {x!r} does not exist", n.name))
         if n.ospf and n.ospf.enabled and not any(rt.rib.get(n.name, [])):
             out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
+        if n.bgp and n.bgp.enabled and n.name in rt.rib:
+            out.extend(_check_bgp(net, rt, n))
         if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
             if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
                 out.append(D("info", "ROUTE-NO-DEFAULT", f"{n.name} has no default route (only its connected/static/OSPF prefixes are reachable)", n.name))
+    return out
+
+
+def _check_bgp(net: Net, rt: Router, n) -> list[D]:
+    out = []
+    b = n.bgp
+    have = {r.net for r in rt.rib[n.name] if r.src != "bgp"}
+    for p in b.networks:
+        if ipaddress.ip_network(p) not in have:
+            out.append(D("warning", "BGP-NET-NOT-IN-RIB", f"{n.name}: bgp network {p} is not in the routing table (connected or static), so it is not originated", n.name))
+    sessions = rt.bgp_sessions.get(n.name, [])
+    for nb in b.neighbors:
+        _, who = rt.resolve(n.name, nb.peer)
+        if who is None or who == n.name:
+            out.append(D("error", "BGP-PEER-DOWN", f"{n.name}: neighbor {nb.peer} (AS{nb.remote_as}): nobody alive on an attached segment owns that address", n.name))
+            continue
+        pb = net.nodes[who].bgp
+        if not pb or not pb.enabled:
+            out.append(D("error", "BGP-PEER-NO-BGP", f"{n.name}: neighbor {nb.peer} is {who}, which does not run BGP", n.name))
+        elif pb.asn != nb.remote_as:
+            out.append(D("error", "BGP-ASN-MISMATCH", f"{n.name}: neighbor {nb.peer} is configured as AS{nb.remote_as} but {who} is AS{pb.asn}", n.name))
+        elif (who, nb.peer) not in sessions:
+            out.append(D("error", "BGP-ONE-SIDED", f"{n.name}: {who} has no matching neighbor back to AS{b.asn}, so the session never comes up", n.name))
+    if len(sessions) >= 2:
+        loose = [nb.peer for nb in b.neighbors if nb.relationship is None and not nb.export_deny]
+        if loose:
+            out.append(D("warning", "BGP-LEAK-RISK", f"{n.name} has {len(sessions)} BGP sessions and no relationship or export filter on {', '.join(loose)}: "
+                         "it may re-advertise one neighbour's routes to another and become an unintended transit", n.name))
     return out
 
 

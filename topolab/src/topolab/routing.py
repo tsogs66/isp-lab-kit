@@ -1,7 +1,7 @@
 """Hop-by-hop forwarding over the failure-adjusted segments.
 
 Per node RIB, best first: longest prefix, then administrative distance, then metric.
-  connected 0 | static / default `gateway` 1 | OSPF-lite 110
+  connected 0 | static / default `gateway` 1 | eBGP-lite 20 | OSPF-lite 110
 
 Semantics worth knowing (also in docs/SCHEMA.md):
   * A static route whose next hop is currently unresolvable (nobody alive owns it on an attached segment) is skipped
@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 TTL = 32
-DIST = {"connected": 0, "static": 1, "ospf": 110}
+DIST = {"connected": 0, "static": 1, "bgp": 20, "ospf": 110}
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,8 @@ class Router:
                 self.ips.setdefault(o.node, set()).add(o.ip)
         self.rib = {n: self._base_rib(n) for n in self.alive}
         self._ospf()
+        self.bgp_sessions, self.bgp_best = {}, {}
+        self._bgp()
         for n in self.rib:
             self.rib[n].sort(key=lambda r: (-r.net.prefixlen, r.distance, r.metric))
 
@@ -172,6 +174,71 @@ class Router:
                         best[pfx] = (dist[o], first[o])
             for pfx, (cost, via) in best.items():
                 self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
+
+    def _bgp(self):
+        """BGP-lite. Sessions need both ends configured, the right remote AS, a live shared segment and living nodes.
+        Then path-vector propagation to a fixed point."""
+        nodes = [n for n in self.alive if self.net.nodes[n].bgp and self.net.nodes[n].bgp.enabled]
+        if not nodes:
+            return
+        cfg = {n: self.net.nodes[n].bgp for n in nodes}
+        sessions = {n: [] for n in nodes}      # n -> [(neighbour node, neighbour address, my config for it, its config for me)]
+        for a in nodes:
+            for nb in cfg[a].neighbors:
+                _, b = self.resolve(a, nb.peer)
+                if b is None or b == a or b not in cfg or cfg[b].asn != nb.remote_as:
+                    continue
+                back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.resolve(b, x.peer)[1] == a), None)
+                if back is not None:
+                    sessions[a].append((b, nb.peer, nb, back))
+        self.bgp_sessions = {a: [(b, ip) for b, ip, _, _ in s] for a, s in sessions.items()}
+
+        def covered(pfx, deny):
+            return any(pfx.version == d.version and pfx.subnet_of(d) for d in (ipaddress.ip_network(x, strict=False) for x in deny))
+
+        local = {}                              # node -> prefixes originated here (must already be in its RIB)
+        for n in nodes:
+            have = {r.net for r in self.rib[n]}
+            local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
+        best = {n: {p: ((), None, None, None) for p in local[n]} for n in nodes}   # node -> {prefix: (as_path, via, relationship learned from, node)}
+        for _ in range(32):
+            changed = False
+            cand = {n: {} for n in nodes}
+            for a in nodes:
+                for b, ip_b, nb_a, nb_b in sessions[a]:
+                    # a exports to b
+                    out = dict(best[a])
+                    if nb_a.default_originate:
+                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None)
+                    for pfx, (path, _via, rel_from, _frm) in out.items():
+                        if covered(pfx, nb_a.export_deny):
+                            continue
+                        if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
+                            continue
+                        newpath = (cfg[a].asn,) + path
+                        if cfg[b].asn in newpath or covered(pfx, nb_b.import_deny):
+                            continue
+                        via = nb_b.peer                  # b reaches a at the address b configured for it
+                        k = (len(newpath), ipaddress.ip_address(via))
+                        cur = cand[b].get(pfx)
+                        if cur is None or k < cur[0]:
+                            cand[b][pfx] = (k, newpath, via, nb_b.relationship, a)
+            new = {}
+            for n in nodes:
+                cur = {p: ((), None, None, None) for p in local[n]}
+                for pfx, (_k, path, via, rel, frm) in cand[n].items():
+                    if pfx not in cur:
+                        cur[pfx] = (path, via, rel, frm)
+                new[n] = cur
+            if new != best:
+                best, changed = new, True
+            if not changed:
+                break
+        self.bgp_best = best
+        for n in nodes:
+            for pfx, (path, via, _rel, _frm) in best[n].items():
+                if via is not None:
+                    self.rib[n].append(Rt(pfx, via, None, DIST["bgp"], len(path), "bgp"))
 
     def lookup(self, node, dst_ip):
         """First usable route for dst: ((Rt, segment, next-hop owner node), "", "") or (None, reason, kind)."""

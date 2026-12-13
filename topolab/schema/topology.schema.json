@@ -71,6 +71,106 @@
       "title": "AclRule",
       "type": "object"
     },
+    "Bgp": {
+      "additionalProperties": false,
+      "description": "BGP-lite: eBGP only. Shortest AS path wins (lowest neighbour address breaks ties); AS-path loop prevention;\nno MED, local-pref, communities, iBGP, multihop, aggregation or route reflectors.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "asn": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "title": "Asn",
+          "type": "integer"
+        },
+        "networks": {
+          "description": "prefixes to originate; each must already be in the node's RIB (connected or static)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Networks",
+          "type": "array"
+        },
+        "neighbors": {
+          "items": {
+            "$ref": "#/$defs/BgpNeighbor"
+          },
+          "title": "Neighbors",
+          "type": "array"
+        }
+      },
+      "required": [
+        "asn"
+      ],
+      "title": "Bgp",
+      "type": "object"
+    },
+    "BgpNeighbor": {
+      "additionalProperties": false,
+      "description": "One eBGP session. It only comes up when the other node configures the matching session back.",
+      "properties": {
+        "peer": {
+          "description": "the neighbour's address on a shared segment (not a loopback: multihop is not modelled)",
+          "title": "Peer",
+          "type": "string"
+        },
+        "remote_as": {
+          "maximum": 4294967295,
+          "minimum": 1,
+          "title": "Remote As",
+          "type": "integer"
+        },
+        "relationship": {
+          "anyOf": [
+            {
+              "enum": [
+                "customer",
+                "provider",
+                "peer"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "what the neighbour is to us. When set, standard policy applies: routes learned from a provider or peer are never exported to another provider or peer (no transit leak)",
+          "title": "Relationship"
+        },
+        "import_deny": {
+          "description": "prefixes (and their more-specifics) refused from this neighbour",
+          "items": {
+            "type": "string"
+          },
+          "title": "Import Deny",
+          "type": "array"
+        },
+        "export_deny": {
+          "description": "prefixes (and their more-specifics) never sent to this neighbour",
+          "items": {
+            "type": "string"
+          },
+          "title": "Export Deny",
+          "type": "array"
+        },
+        "default_originate": {
+          "default": false,
+          "description": "send a default route to this neighbour",
+          "title": "Default Originate",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "peer",
+        "remote_as"
+      ],
+      "title": "BgpNeighbor",
+      "type": "object"
+    },
     "HaGroup": {
       "additionalProperties": false,
       "properties": {
@@ -600,6 +700,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Ospf"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "bgp": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Bgp"
             },
             {
               "type": "null"
