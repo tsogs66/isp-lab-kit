@@ -73,7 +73,7 @@ function render(){
 }
 function drawTabs(){
   const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
-   ['blast','Blast radius'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
+   ['blast','Blast radius'],['routes','Routes'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
   $('tabs').innerHTML=t.map(([k,l])=>`<button data-t="${k}" class="${k==tab?'on':''}">${esc(l)}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;drawTabs();drawBody()});
 }
@@ -91,6 +91,20 @@ function drawBody(){
       h+=`<p>Single points of failure: ${b.spofs.length?b.spofs.map(esc).join(', '):'<span class="pill ok">none</span>'}</p>`;
       h+='<table><tr><th>if this fails…</th><th>…these intents break</th></tr>'+b.impacts.map(i=>`<tr class="click" data-f="${esc(i.failed.join(','))}"><td>${esc(i.failed.join(' + '))}</td><td>${esc(i.lost.join(', '))}</td></tr>`).join('')+'</table><p class="mut">click a row to simulate it</p>';
     }
+  }else if(tab=='routes'){
+    const R=data.routes||{},names=Object.keys(R);
+    if(!names.length)h+='<p class="mut">No router has a live routing table.</p>';
+    else{
+      if(!routeSel||!R[routeSel])routeSel=names[0];
+      h+=`<div style="display:flex;gap:8px;align-items:center;margin-bottom:6px"><select id="rN">${names.map(x=>`<option ${x==routeSel?'selected':''}>${esc(x)}</option>`).join('')}</select><span class="mut">as it is now, with the failures you have clicked</span></div>`;
+      const d=R[routeSel];
+      h+='<table><tr><th></th><th>prefix</th><th>[dist/metric]</th><th>via</th></tr>'+d.routes.map(r=>`<tr><td><b>${esc(r.code)}</b></td><td>${esc(r.prefix)}</td><td>${r.protocol=='connected'?'':'['+r.distance+'/'+r.metric+']'}</td><td>${r.protocol=='connected'?'directly connected, '+esc(r.interface):esc(r.via)+(r.usable?'':' <span class="pill error">next hop unreachable</span>')}</td></tr>`).join('')+'</table>';
+      if(d.bgp&&d.bgp.asn){
+        h+=`<p><b>BGP AS ${d.bgp.asn}</b></p><table><tr><th>neighbor</th><th>remote AS</th><th>state</th></tr>`+d.bgp.peers.map(p=>`<tr><td>${esc(p.peer)}</td><td>${p.remote_as}</td><td><span class="pill ${p.state=='Established'?'ok':'error'}">${esc(p.state)}</span></td></tr>`).join('')+'</table>';
+        const px=Object.entries(d.bgp.prefixes);
+        if(px.length)h+='<table><tr><th>BGP prefix</th><th>AS path</th></tr>'+px.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v.as_path.join(' ')||'local')}</td></tr>`).join('')+'</table>';
+      }
+    }
   }else if(tab=='scen'){
     h+=data.scenarios.length?data.scenarios.map(s=>`<p><span class="pill ${s.passed?'ok':'error'}">${s.passed?'PASS':'FAIL'}</span> <b>${esc(s.name)}</b></p>`+s.checks.map(c=>`<div class="mut" style="margin-left:24px">${c.ok?'✓':'✗'} ${esc(c.text)}</div>`).join('')).join(''):'<p class="mut">No scenarios in this file.</p>';
   }else if(tab=='stp'){
@@ -99,9 +113,10 @@ function drawBody(){
   if(tab=='cfg'){drawCfg();return}
   $('body').innerHTML=h;
   const si=$('si');if(si)si.onchange=()=>{showInfo=si.checked;drawBody()};
+  const rn=$('rN');if(rn)rn.onchange=()=>{routeSel=rn.value;drawBody()};
   $('body').querySelectorAll('tr.click').forEach(r=>r.onclick=()=>{fail=new Set(r.dataset.f.split(','));analyze()});
 }
-let cfgSel={node:'',vendor:''};
+let cfgSel={node:'',vendor:''};let routeSel='';
 async function drawCfg(){
   const my=tab;$('body').innerHTML='<p class="mut">Generating…</p>';
   const r=await post('/api/config',{yaml:ed.value,node:cfgSel.node,vendor:cfgSel.vendor});if(tab!=my)return;

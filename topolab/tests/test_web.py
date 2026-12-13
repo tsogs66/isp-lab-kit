@@ -134,3 +134,16 @@ def test_analyze_intents_carry_proto_and_port():
     t = (Path(__file__).parent.parent / "examples" / "isp-lab.topology.yaml").read_text()
     r = webapi.analyze(t)
     assert r["intents"] and all("proto" in i and "port" in i for i in r["intents"])
+
+
+def test_analyze_returns_routing_tables_and_bgp_sessions():
+    from pathlib import Path
+    f = Path(__file__).parent.parent / "examples" / "bgp-multihome.topology.yaml"
+    d = webapi.analyze(f.read_text())
+    r = d["routes"]["site-gw"]
+    assert any(x["code"] == "B" and x["prefix"] == "10.200.0.0/24" and x["via"] == "10.0.1.1" for x in r["routes"])
+    assert {p["state"] for p in r["bgp"]["peers"]} == {"Established"}
+    assert "pc" not in d["routes"]                                     # only forwarding nodes
+    down = webapi.analyze(f.read_text(), ["node:isp-a"])["routes"]["site-gw"]
+    assert [p["state"] for p in down["bgp"]["peers"]] == ["Idle", "Established"]
+    assert any(x["code"] == "B" and x["via"] == "10.0.2.1" for x in down["routes"])
