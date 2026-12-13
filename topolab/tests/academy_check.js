@@ -6,7 +6,7 @@ const ctx = { console, window: { addEventListener() {} }, document: {}, performa
 vm.createContext(ctx);
 const out = vm.runInContext(src + `
 ;(async () => {
-  const rep = { bank: bankStats(), tiers: TIERS.length, lessons: TIERS.map(t => t.lessons.length), missing: [], badq: 0, exProblems: [], vizMissing: [] };
+  const rep = { bank: bankStats(), tiers: TIERS.length, lessons: TIERS.map(t => t.lessons.length), missing: [], badq: 0, conflicts: 0, nowhy: 0, exProblems: [], vizMissing: [] };
   TIERS.forEach(t => t.lessons.forEach(l => {
     (l.body.match(/\\{\\{([^}]+)\\}\\}/g) || []).forEach(x => { if (!GLOSS[x.slice(2, -2).toLowerCase()]) rep.missing.push(x) });
     (l.body.match(/data-v="([^"]+)"/g) || []).forEach(x => { const n = x.slice(8, -1); if (n.startsWith('scene:') ? !SCENES[n.slice(6)] : !VIZ[n]) rep.vizMissing.push(l.id + ':' + n) });
@@ -14,6 +14,7 @@ const out = vm.runInContext(src + `
   }));
   for (let t = 0; t < 6; t++) BANK[t].forEach(q => { const b = qBuild(q); if (b.opts.length < 2 || b.a < 0 || new Set(b.opts).size != b.opts.length || !q.q) rep.badq++ });
   for (let t = 0; t < 6; t++) for (let k = 0; k < 40; k++) { const [e] = await drawExercises(t, 1); if (!e.f.length || !e.why) rep.exProblems.push(t + ':' + e.title); e.f.forEach(f => { if (f.o && !f.o.map(String).includes(String(f.a))) rep.exProblems.push(t + ':' + e.title + ':' + f.l) }) }
+  const seen = {}; for (let t = 0; t < 6; t++) BANK[t].forEach(q => { if (seen[q.q] !== undefined && seen[q.q] !== q.c) rep.conflicts++; seen[q.q] = q.c; if (!q.why) rep.nowhy++ });
   rep.exProblems = [...new Set(rep.exProblems)];
   return JSON.stringify(rep);
 })()`, ctx);

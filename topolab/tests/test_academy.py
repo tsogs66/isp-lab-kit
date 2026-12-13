@@ -64,4 +64,6 @@ def test_curriculum_content_is_complete_and_consistent():
     assert all(rep["bank"][str(t)] >= 100 for t in range(6)), rep["bank"]
     assert rep["missing"] == [] and rep["vizMissing"] == [], rep
     assert rep["badq"] == 0
+    assert rep["conflicts"] == 0, "same question text with different answers"
+    assert rep["nowhy"] == 0, "every question needs an explanation"
     assert rep["exProblems"] == [], rep["exProblems"]
