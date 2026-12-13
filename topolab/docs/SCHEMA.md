@@ -17,7 +17,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr
 vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (default: true for router/firewall/bng/isp/internet),
-`gateway` (= default route), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `nat`, `acl`/`acl_default`, `services[]`, `tags`.
+`gateway` (= default route), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `acl`/`acl_default`, `services[]`, `tags`.
 
 ## Interface
 | field | meaning |
@@ -51,17 +51,18 @@ protected redundancy info, root, blocked ports, VLAN partitioned by STP, default
 |---|---|
 | `routes[]` | `prefix`, `via` (next-hop IP, must be owned on an attached segment), `metric` (lower wins), `monitor` (address beyond the next hop that must answer, like dpinger/check-gateway) |
 | `gateway` | default route via that IP (the only routing config a host needs) |
+| `bgp` | `enabled`, `asn`, `networks` (originated only if already in the RIB), `neighbors[] {peer, remote_as, relationship (customer/provider/peer), import_deny[], export_deny[], default_originate}`. eBGP only (a neighbour in the same AS is rejected). A session is up only if **both** ends configure each other with the right AS and the peer address is reachable. Shortest AS path wins, AS-path loops are dropped, and `relationship` applies the usual rule: routes learned from a provider or peer are not re-exported to another provider or peer |
 | `ospf` | `enabled`, `networks` (empty = all connected), `default_originate`. Neighbours = OSPF nodes sharing a segment *and* subnet; cost 10 per hop |
 | `nat` | interface names whose egress traffic is masqueraded to the interface address; replies are traced back through the NAT |
 | `acl[]` + `acl_default` | `action`, `src`, `dst`, `proto`, `port`; first match wins on transit traffic; replies of permitted flows pass; a rule with a port never matches a plain ping |
 | `ha_groups[].track_links` | demote a member that has any dead cable so the VIP moves to a healthy member (off = plain CARP: a master with a dead uplink black-holes) |
 
-Route selection: longest prefix, then distance (connected 0, static 1, OSPF 110), then metric. A static route whose next hop
+Route selection: longest prefix, then distance (connected 0, static 1, eBGP 20, OSPF 110), then metric. A static route whose next hop
 is unresolvable (or whose `monitor` is silent) is skipped; a *connected* route never falls back. A VIP is served by the first
 living member of its HA group (members order).
 
 New codes: `INT-NO-ROUTE` (connected but not routable, with the failing hop), `ROUTE-NEXTHOP`, `ROUTE-SELF`, `NAT-IFACE`,
-`ROUTE-NO-DEFAULT` (info), `OSPF-NOIF`.
+`ROUTE-NO-DEFAULT` (info), `OSPF-NOIF`, `BGP-PEER-DOWN`, `BGP-PEER-NO-BGP`, `BGP-ASN-MISMATCH`, `BGP-ONE-SIDED`, `BGP-NET-NOT-IN-RIB`, `BGP-LEAK-RISK` (a multi-homed node whose neighbours have no `relationship` and no `export_deny`: it may become a transit between its providers).
 
 ## Live lab diff
 `topolab run FILE [SCENARIO] [--deploy] [--destroy] [--dry-run]` applies each scenario's `fail:` to a running Containerlab lab

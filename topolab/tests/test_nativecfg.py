@@ -183,3 +183,28 @@ def test_vendor_rules_for_switch_and_router():
         nativecfg.generate(from_dict(SW), "sw", "pfsense")
     with pytest.raises(ValueError):
         nativecfg.generate(topo(), "edge", "ovs")       # ovs/cisco are switch-only
+
+
+BGP_EDGE = {
+    "nodes": [{"name": "e", "role": "router", "kind": "vyos",
+               "interfaces": [{"name": "wan", "addresses": ["198.51.100.2/30"]}, {"name": "lan", "addresses": ["10.0.0.1/24"]}],
+               "bgp": {"asn": 65001, "networks": ["10.0.0.0/24"],
+                       "neighbors": [{"peer": "198.51.100.1", "remote_as": 65002, "import_deny": ["10.9.0.0/16"],
+                                      "export_deny": ["192.168.0.0/16"], "default_originate": True}]}}],
+}
+
+
+def test_bgp_in_every_vendor():
+    net = from_dict(BGP_EDGE)
+    v = nativecfg.generate(net, "e").text()
+    assert "set protocols bgp system-as 65001" in v
+    assert "set protocols bgp neighbor 198.51.100.1 remote-as 65002" in v
+    assert "set protocols bgp address-family ipv4-unicast network 10.0.0.0/24" in v
+    assert "prefix-list import IN-198_51_100_1" in v and "default-originate" in v
+    f = nativecfg.generate(net, "e", "linux").text()
+    assert "router bgp 65001" in f and "neighbor 198.51.100.1 remote-as 65002" in f and "network 10.0.0.0/24" in f
+    assert "ip prefix-list IN-198_51_100_1 seq 5 deny 10.9.0.0/16 le 32" in f and "prefix-list OUT-198_51_100_1 out" in f
+    r = nativecfg.generate(net, "e", "routeros").text()
+    assert "/routing bgp connection add" in r and "remote.as=65002" in r and "output.default-originate=always" in r
+    p = nativecfg.generate(net, "e", "pfsense").text()
+    assert "local AS 65001" in p and "Neighbor 198.51.100.1" in p

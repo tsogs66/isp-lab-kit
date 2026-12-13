@@ -192,6 +192,53 @@ class Ospf(Base):
         return v
 
 
+class BgpNeighbor(Base):
+    """One eBGP session. It only comes up when the other node configures the matching session back."""
+    peer: str = Field(description="the neighbour's address on a shared segment (not a loopback: multihop is not modelled)")
+    remote_as: int = Field(ge=1, le=4294967295)
+    relationship: Optional[Literal["customer", "provider", "peer"]] = Field(
+        None, description="what the neighbour is to us. When set, standard policy applies: routes learned from a provider or peer are "
+        "never exported to another provider or peer (no transit leak)")
+    import_deny: list[str] = Field(default_factory=list, description="prefixes (and their more-specifics) refused from this neighbour")
+    export_deny: list[str] = Field(default_factory=list, description="prefixes (and their more-specifics) never sent to this neighbour")
+    default_originate: bool = Field(False, description="send a default route to this neighbour")
+
+    @field_validator("peer")
+    @classmethod
+    def _peer(cls, v):
+        return _ip_addr(v)
+
+    @field_validator("import_deny", "export_deny")
+    @classmethod
+    def _deny(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=False)
+        return v
+
+
+class Bgp(Base):
+    """BGP-lite: eBGP only. Shortest AS path wins (lowest neighbour address breaks ties); AS-path loop prevention;
+    no MED, local-pref, communities, iBGP, multihop, aggregation or route reflectors."""
+    enabled: bool = True
+    asn: int = Field(ge=1, le=4294967295)
+    networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
+    neighbors: list[BgpNeighbor] = Field(default_factory=list)
+
+    @field_validator("networks")
+    @classmethod
+    def _n(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=True)
+        return v
+
+    @model_validator(mode="after")
+    def _ebgp_only(self):
+        for nb in self.neighbors:
+            if nb.remote_as == self.asn:
+                raise ValueError(f"neighbor {nb.peer} has the same AS ({self.asn}): iBGP is not modelled, use OSPF inside an AS")
+        return self
+
+
 class AclRule(Base):
     """Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful)."""
     action: Literal["permit", "deny"]
@@ -229,6 +276,7 @@ class Node(Base):
     svis: list[Svi] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
     ospf: Optional[Ospf] = None
+    bgp: Optional[Bgp] = None
     nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"

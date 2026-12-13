@@ -185,6 +185,23 @@ def _acl_fields(r):
     return r.action, None if r.src == "any" else r.src, None if r.dst == "any" else r.dst, r.proto, (r.port if r.proto in ("tcp", "udp") else None)
 
 
+def _bgp_plists(b):
+    """(name, prefixes, direction) for every neighbour filter: 'IN-<peer>' / 'OUT-<peer>'."""
+    out = []
+    for nb in b.neighbors:
+        tag = nb.peer.replace(".", "_")
+        if nb.import_deny:
+            out.append((f"IN-{tag}", nb.import_deny, nb, "in"))
+        if nb.export_deny:
+            out.append((f"OUT-{tag}", nb.export_deny, nb, "out"))
+    return out
+
+
+def _bgp_notes(cx, b):
+    cx.notes.append("BGP: only eBGP is modelled. 'relationship' (customer/provider/peer) has no one-line native equivalent: "
+                    "implement it with communities or as-path filters on your platform")
+
+
 def _router_id(cx: _Ctx) -> Optional[str]:
     for x in cx.l3:
         if x.addrs:
@@ -248,6 +265,31 @@ def _vyos(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
     S("OSPF", ln)
+    ln = []
+    if n.bgp and n.bgp.enabled:
+        b = n.bgp
+        ln.append(f"set protocols bgp system-as {b.asn}")
+        rid = _router_id(cx)
+        if rid:
+            ln.append(f"set protocols bgp parameters router-id {rid}")
+        for p in b.networks:
+            ln.append(f"set protocols bgp address-family ipv4-unicast network {p}")
+        for pl, pfx, nb, d in _bgp_plists(b):
+            for i, x in enumerate(pfx):
+                ln.append(f"set policy prefix-list {pl} rule {10 * (i + 1)} action deny\nset policy prefix-list {pl} rule {10 * (i + 1)} prefix {x}\nset policy prefix-list {pl} rule {10 * (i + 1)} le 32")
+            ln.append(f"set policy prefix-list {pl} rule 999 action permit\nset policy prefix-list {pl} rule 999 prefix 0.0.0.0/0\nset policy prefix-list {pl} rule 999 le 32")
+        for nb in b.neighbors:
+            t = f"set protocols bgp neighbor {nb.peer}"
+            tag = nb.peer.replace(".", "_")
+            ln += [f"{t} remote-as {nb.remote_as}", f"{t} address-family ipv4-unicast"]
+            if nb.import_deny:
+                ln.append(f"{t} address-family ipv4-unicast prefix-list import IN-{tag}")
+            if nb.export_deny:
+                ln.append(f"{t} address-family ipv4-unicast prefix-list export OUT-{tag}")
+            if nb.default_originate:
+                ln.append(f"{t} address-family ipv4-unicast default-originate")
+        _bgp_notes(cx, b)
+    S("BGP (VyOS 1.4)", ln)
     S("NAT (masquerade out of these interfaces)",
       [f"set nat source rule {100 + 10 * i} outbound-interface name {cx.rn(nm)}\nset nat source rule {100 + 10 * i} translation address masquerade" for i, nm in enumerate(n.nat)])
     if n.acl or n.acl_default == "deny":
@@ -320,6 +362,26 @@ def _ros(cx: _Ctx) -> Config:
               "/routing ospf area add name=backbone area-id=0.0.0.0 instance=ospf1"]
         ln += [f"/routing ospf interface-template add area=backbone networks={p}" for p in (n.ospf.networks or cx.networks())]
     S("OSPF (RouterOS 7 syntax)", ln)
+    ln = []
+    if n.bgp and n.bgp.enabled:
+        b = n.bgp
+        rid = _router_id(cx)
+        ln.append(f"/routing bgp template add name=ebgp as={b.asn}" + (f" router-id={rid}" if rid else "") + " output.network=bgp-nets")
+        if b.networks:
+            ln.append("/ip firewall address-list add list=bgp-nets address=" + "\n/ip firewall address-list add list=bgp-nets address=".join(b.networks))
+        for nb in b.neighbors:
+            tag = nb.peer.replace(".", "_")
+            ln.append(f"/routing bgp connection add name=peer-{tag} remote.address={nb.peer} remote.as={nb.remote_as} templates=ebgp local.role=ebgp"
+                      + (" output.default-originate=always" if nb.default_originate else ""))
+            for kind, pfx in (("in", nb.import_deny), ("out", nb.export_deny)):
+                for x in pfx:
+                    ln.append(f"/routing filter rule add chain=bgp-{kind}-{tag} rule=\"if (dst in {x}) {{ reject }}\"")
+            if nb.import_deny:
+                ln.append(f"# then set input.filter=bgp-in-{tag} on connection peer-{tag}, ending the chain with an accept rule")
+            if nb.export_deny:
+                ln.append(f"# then set output.filter-chain=bgp-out-{tag} on connection peer-{tag}, ending the chain with an accept rule")
+        _bgp_notes(cx, b)
+    S("BGP (RouterOS 7 syntax)", ln)
     S("NAT (masquerade out of these interfaces)", [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)} action=masquerade" for nm in n.nat])
     if n.acl or n.acl_default == "deny":
         ln = ['/ip firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
@@ -393,6 +455,17 @@ def _pf(cx: _Ctx) -> Config:
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
                       f"{_router_id(cx)}, area 0.0.0.0 on " + ", ".join(n.ospf.networks or cx.networks())
                       + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")])
+    if n.bgp and n.bgp.enabled:
+        b = n.bgp
+        lines = [f"Services > FRR > BGP: enable, local AS {b.asn}, router ID {_router_id(cx)}"]
+        lines += [f"Networks to advertise: {', '.join(b.networks)}"] if b.networks else []
+        for nb in b.neighbors:
+            lines.append(f"Neighbor {nb.peer}: remote AS {nb.remote_as}"
+                         + (f"; prefix-list deny (inbound) {', '.join(nb.import_deny)}" if nb.import_deny else "")
+                         + (f"; prefix-list deny (outbound) {', '.join(nb.export_deny)}" if nb.export_deny else "")
+                         + ("; enable 'Default originate'" if nb.default_originate else ""))
+        _bgp_notes(cx, b)
+        S("BGP", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); " + "; ".join(lines)])
     S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
                           + " (source: your internal networks, translation: Interface address)"] if n.nat else [])
     ln = []
@@ -449,6 +522,30 @@ def _linux(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append(" default-information originate")
     S("OSPF: vtysh (FRR)", ln)
+    ln = []
+    if n.bgp and n.bgp.enabled:
+        b = n.bgp
+        for pl, pfx, nb, d in _bgp_plists(b):
+            ln += [f"ip prefix-list {pl} seq {5 * (i + 1)} deny {x} le 32" for i, x in enumerate(pfx)]
+            ln.append(f"ip prefix-list {pl} seq 999 permit 0.0.0.0/0 le 32")
+        ln += [f"router bgp {b.asn}", " no bgp ebgp-requires-policy"]
+        rid = _router_id(cx)
+        if rid:
+            ln.append(f" bgp router-id {rid}")
+        ln += [f" neighbor {nb.peer} remote-as {nb.remote_as}" for nb in b.neighbors]
+        ln.append(" address-family ipv4 unicast")
+        ln += [f"  network {p}" for p in b.networks]
+        for nb in b.neighbors:
+            tag = nb.peer.replace(".", "_")
+            if nb.import_deny:
+                ln.append(f"  neighbor {nb.peer} prefix-list IN-{tag} in")
+            if nb.export_deny:
+                ln.append(f"  neighbor {nb.peer} prefix-list OUT-{tag} out")
+            if nb.default_originate:
+                ln.append(f"  neighbor {nb.peer} default-originate")
+        ln.append(" exit-address-family")
+        _bgp_notes(cx, b)
+    S("BGP: vtysh (FRR)", ln)
     ln = []
     if n.acl or n.acl_default == "deny" or n.nat:
         ln += ["nft -f - <<'EOF'", "table ip topolab {", "  chain forward {", f"    type filter hook forward priority 0; policy {'drop' if n.acl_default == 'deny' else 'accept'};",
