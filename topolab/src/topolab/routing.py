@@ -128,7 +128,7 @@ class Router:
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
         return rib
 
-    def _redistributed(self, n, protos):
+    def _redistributed(self, n, protos, deny=()):
         """Prefixes this node injects into another protocol: connected/static from its own config, ospf/bgp as learned last round."""
         out = set()
         for p in protos:
@@ -136,7 +136,8 @@ class Router:
                 out |= {r.net for r in self.rib[n] if r.src == p}
             else:
                 out |= set(self._learned.get((n, p), ()))
-        return out
+        blocked = [ipaddress.ip_network(x, strict=False) for x in deny]
+        return {p for p in out if not any(p.version == d.version and p.subnet_of(d) for d in blocked)}
 
     def _ospf(self):
         nodes = [n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled]
@@ -162,7 +163,7 @@ class Router:
             nets = {ipaddress.ip_network(x) for x in nets}
             if cfg.default_originate:
                 nets.add(ipaddress.ip_network("0.0.0.0/0"))
-            nets |= self._redistributed(n, cfg.redistribute)
+            nets |= self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
             advertise[n] = nets
         for src in nodes:
             dist, first = {src: 0}, {}
@@ -218,7 +219,7 @@ class Router:
         for n in nodes:
             have = {r.net for r in self.rib[n]}
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
-            local[n] |= self._redistributed(n, cfg[n].redistribute)
+            local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny)
         best = {n: {p: ((), None, None, None) for p in local[n]} for n in nodes}   # node -> {prefix: (as_path, via, relationship learned from, node)}
         for _ in range(32):
             changed = False

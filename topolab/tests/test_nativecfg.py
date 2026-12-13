@@ -239,3 +239,18 @@ def test_local_pref_and_prepend_in_native_configs():
     r = nativecfg.generate(net, "e", "routeros").text()
     assert "set bgp-local-pref 200" in r and "set bgp-path-prepend 2" in r
     assert "local-preference 200" in nativecfg.generate(net, "e", "pfsense").text()
+
+
+def test_redistribute_deny_becomes_a_route_map():
+    d = {"nodes": [{"name": "e", "role": "router", "kind": "vyos",
+                    "interfaces": [{"name": "wan", "addresses": ["198.51.100.2/30"]}],
+                    "ospf": {"networks": ["198.51.100.0/30"], "redistribute": ["bgp"], "redistribute_deny": ["10.9.0.0/16"]},
+                    "bgp": {"asn": 65001, "redistribute": ["ospf"], "redistribute_deny": ["10.1.0.0/16"],
+                            "neighbors": [{"peer": "198.51.100.1", "remote_as": 65002}]}}]}
+    net = from_dict(d)
+    v = nativecfg.generate(net, "e").text()
+    assert "set protocols ospf redistribute bgp route-map REDIS-OSPF" in v
+    assert "set policy prefix-list REDIS-BGP rule 10 prefix 10.1.0.0/16" in v
+    f = nativecfg.generate(net, "e", "linux").text()
+    assert " redistribute bgp route-map REDIS-OSPF" in f and "ip prefix-list REDIS-OSPF seq 5 deny 10.9.0.0/16 le 32" in f
+    assert "route-map REDIS-BGP permit 10" in f

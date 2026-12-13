@@ -113,6 +113,14 @@
           },
           "title": "Redistribute",
           "type": "array"
+        },
+        "redistribute_deny": {
+          "description": "prefixes (and their more-specifics) never redistributed into BGP: the loop-prevention filter",
+          "items": {
+            "type": "string"
+          },
+          "title": "Redistribute Deny",
+          "type": "array"
         }
       },
       "required": [
@@ -838,6 +846,14 @@
             "type": "string"
           },
           "title": "Redistribute",
+          "type": "array"
+        },
+        "redistribute_deny": {
+          "description": "prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter",
+          "items": {
+            "type": "string"
+          },
+          "title": "Redistribute Deny",
           "type": "array"
         }
       },
