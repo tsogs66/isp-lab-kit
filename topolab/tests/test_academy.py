@@ -12,7 +12,7 @@ import pytest
 from topolab.server import make_server
 
 WEB = Path(__file__).parent.parent / "src" / "topolab" / "web"
-NAMES = ["viz", "gloss", "lessons", "bank", "bank2", "bank3", "bank4", "bank5", "checks", "core"]
+NAMES = ["viz", "gloss", "lessons", "bank", "bank2", "bank3", "bank4", "bank5", "cases", "checks", "core"]
 
 
 @pytest.fixture(scope="module")
@@ -75,3 +75,4 @@ def test_curriculum_content_is_complete_and_consistent():
     assert rep["nowhy"] == 0, "every question needs an explanation"
     assert rep["exProblems"] == [], rep["exProblems"]
     assert rep["tools"] == [], rep["tools"]
+    assert rep["cases"] == [], rep["cases"]
