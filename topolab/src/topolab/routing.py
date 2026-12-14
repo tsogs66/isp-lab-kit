@@ -139,21 +139,29 @@ class Router:
         blocked = [ipaddress.ip_network(x, strict=False) for x in deny]
         return {p for p in out if not any(p.version == d.version and p.subnet_of(d) for d in blocked)}
 
+    def _ospf_cost(self, node, iface):
+        n = self.net.nodes[node]
+        if iface.startswith("svi") and iface[3:].isdigit():
+            s = next((x for x in n.svis if x.vlan == int(iface[3:])), None)
+            return s.ospf_cost if s else 10
+        i = next((x for x in n.interfaces if x.name == iface), None)
+        return i.ospf_cost if i else 10
+
     def _ospf(self):
         nodes = [n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled]
         if not nodes:
             return
-        adj = {n: [] for n in nodes}   # n -> (neighbour, neighbour ip on shared segment)
+        adj = {n: [] for n in nodes}   # n -> (neighbour, neighbour ip on shared segment, cost out of n's interface)
         for seg, members in self.st.members.items():
             ms = [m for m in members if m in adj]
             for a in ms:
                 for b in ms:
                     if a == b:
                         continue
-                    nets_a = {o.net for o in self.st.owned.get(seg, ()) if o.node == a and o.net}
+                    nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net}
                     for o in self.st.owned.get(seg, ()):
                         if o.node == b and not o.vip and o.net in nets_a:
-                            adj[a].append((b, o.ip))
+                            adj[a].append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         advertise = {}
         for n in nodes:
@@ -174,14 +182,14 @@ class Router:
                 if n in done:
                     continue
                 done.add(n)
-                for m, _ip in adj[n]:
-                    if m not in done and (m not in dist or d + 10 < dist[m]):
-                        dist[m] = d + 10
-                        heapq.heappush(pq, (d + 10, m))
+                for m, _ip, c in adj[n]:
+                    if m not in done and (m not in dist or d + c < dist[m]):
+                        dist[m] = d + c
+                        heapq.heappush(pq, (d + c, m))
             first = {}                                  # node -> every first-hop address that lies on some shortest path (ECMP)
             for n in sorted(dist, key=dist.get):
-                for m, ip in adj[n]:
-                    if dist.get(m) == dist[n] + 10:
+                for m, ip, c in adj[n]:
+                    if dist.get(m) == dist[n] + c:
                         first.setdefault(m, set()).update({ip} if n == src else first.get(n, set()))
             have = {r.net for r in self.rib[src] if r.src == "connected"}
             best = {}                                   # prefix -> (cost, set of first hops)

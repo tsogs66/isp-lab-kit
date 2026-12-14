@@ -405,6 +405,14 @@
           "title": "Vips",
           "type": "array"
         },
+        "ospf_cost": {
+          "default": 10,
+          "description": "OSPF cost of sending out of this interface (subinterfaces use their parent's)",
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Ospf Cost",
+          "type": "integer"
+        },
         "subinterfaces": {
           "items": {
             "$ref": "#/$defs/SubInterface"
@@ -1112,6 +1120,14 @@
           },
           "title": "Vips",
           "type": "array"
+        },
+        "ospf_cost": {
+          "default": 10,
+          "description": "OSPF cost of sending out of this interface (subinterfaces use their parent's)",
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Ospf Cost",
+          "type": "integer"
         }
       },
       "required": [
