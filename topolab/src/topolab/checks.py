@@ -326,10 +326,32 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
         elif (who, nb.peer) not in sessions:
             out.append(D("error", "BGP-ONE-SIDED", f"{n.name}: {who} has no matching neighbor back to AS{b.asn}, so the session never comes up", n.name))
     if len(sessions) >= 2:
-        loose = [nb.peer for nb in b.neighbors if nb.relationship is None and not nb.export_deny]
+        loose = [nb.peer for nb in b.neighbors if nb.relationship is None and not nb.export_deny and nb.remote_as != b.asn]
         if loose:
             out.append(D("warning", "BGP-LEAK-RISK", f"{n.name} has {len(sessions)} BGP sessions and no relationship or export filter on {', '.join(loose)}: "
                          "it may re-advertise one neighbour's routes to another and become an unintended transit", n.name))
+    out.extend(_check_ibgp_mesh(net, rt, n))
+    return out
+
+
+def _check_ibgp_mesh(net: Net, rt: Router, n) -> list[D]:
+    """iBGP does not re-advertise what it learned from an iBGP peer, so every router of an AS that shares routes over iBGP
+    needs a session to every other one (or route reflectors, which are not modelled)."""
+    asn = n.bgp.asn
+    up = {a: {b for b, _ in rt.bgp_sessions.get(a, []) if net.nodes[b].bgp.asn == asn}
+          for a in rt.bgp_sessions if net.nodes[a].bgp.asn == asn}
+    seen, stack = {n.name}, [n.name]
+    while stack:                                   # the iBGP component n belongs to
+        for m in up.get(stack.pop(), ()):
+            if m not in seen:
+                seen.add(m)
+                stack.append(m)
+    out = []
+    for m in sorted(seen):
+        if m > n.name and m not in up.get(n.name, ()):
+            out.append(D("warning", "BGP-IBGP-NOT-FULL-MESH",
+                         f"{n.name} and {m} are in the same iBGP group (AS{asn}) but have no session between them: routes one learns over iBGP "
+                         "are not passed to the other. Peer them directly (full mesh); route reflectors are not modelled", n.name))
     return out
 
 
