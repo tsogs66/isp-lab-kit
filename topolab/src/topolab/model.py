@@ -232,8 +232,9 @@ class BgpNeighbor(Base):
 
 
 class Bgp(Base):
-    """BGP-lite: eBGP only. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
-    AS-path loop prevention and prepending. No MED, communities, iBGP, multihop, aggregation or route reflectors."""
+    """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
+    AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: full mesh only, next-hop-self, no route
+    reflectors. No MED, communities, multihop or aggregation."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
@@ -256,13 +257,6 @@ class Bgp(Base):
         for x in v:
             ipaddress.ip_network(x, strict=True)
         return v
-
-    @model_validator(mode="after")
-    def _ebgp_only(self):
-        for nb in self.neighbors:
-            if nb.remote_as == self.asn:
-                raise ValueError(f"neighbor {nb.peer} has the same AS ({self.asn}): iBGP is not modelled, use OSPF inside an AS")
-        return self
 
 
 class AclRule(Base):

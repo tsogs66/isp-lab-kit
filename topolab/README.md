@@ -84,9 +84,9 @@ docs/ROADMAP.md        what is deliberately not done yet
 ## Honest limitations (v0.2)
 
 * **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (hop-count SPF, connected-prefix
-  advertisement, optional `default_originate`) and **BGP-lite** (eBGP only: both ends must be configured, local-pref, shortest AS path
-  (with prepending), AS-path loop prevention, prefix deny lists, `default_originate`, customer/provider/peer export policy; no iBGP, MED,
-  communities, route reflectors, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. No ECMP, policy routing, IPv6 routing or
+  advertisement, optional `default_originate`) and **BGP-lite** (eBGP and iBGP in a full mesh with next-hop-self: both ends must be configured, local-pref, shortest AS path
+  (with prepending), AS-path loop prevention, prefix deny lists, `default_originate`, customer/provider/peer export policy; no MED,
+  communities, route reflectors, loopback peering, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. No ECMP, policy routing, IPv6 routing or
   convergence timing. A static route with a dead next hop is skipped (assumes gateway tracking); `monitor:` models checking
   an address beyond the next hop.
 * **ACLs are simple:** first-match on src/dst/proto/dst-port at forwarding nodes, replies of permitted flows pass. No zones,

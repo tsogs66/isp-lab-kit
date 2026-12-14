@@ -254,3 +254,17 @@ def test_redistribute_deny_becomes_a_route_map():
     f = nativecfg.generate(net, "e", "linux").text()
     assert " redistribute bgp route-map REDIS-OSPF" in f and "ip prefix-list REDIS-OSPF seq 5 deny 10.9.0.0/16 le 32" in f
     assert "route-map REDIS-BGP permit 10" in f
+
+
+def test_ibgp_neighbor_gets_next_hop_self():
+    d = {"nodes": [{"name": "e", "role": "router", "kind": "vyos",
+                    "interfaces": [{"name": "a", "addresses": ["10.0.0.1/30"]}, {"name": "b", "addresses": ["10.0.1.1/30"]}],
+                    "bgp": {"asn": 65001, "neighbors": [{"peer": "10.0.0.2", "remote_as": 65001}, {"peer": "10.0.1.2", "remote_as": 65002}]}}]}
+    net = from_dict(d)
+    v = nativecfg.generate(net, "e").text()
+    assert "neighbor 10.0.0.2 address-family ipv4-unicast nexthop-self" in v and "neighbor 10.0.1.2 address-family ipv4-unicast nexthop-self" not in v
+    f = nativecfg.generate(net, "e", "linux").text()
+    assert "neighbor 10.0.0.2 next-hop-self" in f and "neighbor 10.0.1.2 next-hop-self" not in f
+    r = nativecfg.generate(net, "e", "routeros").text()
+    assert "remote.address=10.0.0.2 remote.as=65001 templates=ebgp local.role=ibgp" in r
+    assert "loopbacks" in v

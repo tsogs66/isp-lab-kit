@@ -1,5 +1,4 @@
 """BGP-lite: eBGP sessions, path-vector propagation, filters, relationships and the design diagnostics."""
-import pytest
 
 from conftest import build
 from topolab.checks import validate
@@ -89,12 +88,6 @@ def test_default_originate_gives_a_default_route():
     nodes, links = two_as(r2={"networks": [], "neighbors": [{"peer": "10.2.0.1", "remote_as": 65001, "default_originate": True}]})
     rib = Router(build(nodes, links).state()).rib["r1"]
     assert any(r.net.prefixlen == 0 and r.src == "bgp" for r in rib)
-
-
-def test_same_asn_neighbor_is_rejected_because_ibgp_is_not_modelled():
-    nodes, links = two_as(r1={"neighbors": [{"peer": "10.2.0.2", "remote_as": 65001}]})
-    with pytest.raises(Exception, match="iBGP"):
-        from_dict({"nodes": nodes, "links": links})
 
 
 def transit_triangle(rel):
@@ -222,3 +215,54 @@ def test_bgp_multihome_example():
     assert net.state().probe("web", "pc").path == ["web", "transit", "isp-a", "site-gw", "pc"]       # prepending: the return path agrees
     assert net.state(failed_nodes=["isp-a"]).probe("pc", "web").path == ["pc", "site-gw", "isp-b", "transit", "web"]
     assert all(r.passed for r in run_scenarios(net))
+
+
+def ibgp_chain(mesh=False):
+    """h1 - a - b - c - ext - hx.  a, b, c are AS65001 (iBGP); c has the eBGP session to ext (AS65002) and ext owns 10.9.0.0/24."""
+    def nb(peer, asn):
+        return {"peer": peer, "remote_as": asn}
+    a = router("a", [("lan", "10.1.0.1/24"), ("ab", "10.0.1.1/30")] + ([("ac", "10.0.9.1/30")] if mesh else []),
+               {"asn": 65001, "networks": ["10.1.0.0/24"],
+                "neighbors": [nb("10.0.1.2", 65001)] + ([nb("10.0.9.2", 65001)] if mesh else [])})
+    b = router("b", [("ba", "10.0.1.2/30"), ("bc", "10.0.2.1/30")], {"asn": 65001, "neighbors": [nb("10.0.1.1", 65001), nb("10.0.2.2", 65001)]})
+    c = router("c", [("cb", "10.0.2.2/30"), ("ce", "10.0.3.1/30")] + ([("ca", "10.0.9.2/30")] if mesh else []),
+               {"asn": 65001, "neighbors": [nb("10.0.2.1", 65001), nb("10.0.3.2", 65002)] + ([nb("10.0.9.1", 65001)] if mesh else [])})
+    ext = router("ext", [("ec", "10.0.3.2/30"), ("lan", "10.9.0.1/24")],
+                 {"asn": 65002, "networks": ["10.9.0.0/24"], "neighbors": [nb("10.0.3.1", 65001)]})
+    nodes = [a, b, c, ext, host("h1", "10.1.0.2/24", "10.1.0.1"), host("hx", "10.9.0.2/24", "10.9.0.1")]
+    links = [{"a": "h1:e", "b": "a:lan"}, {"a": "a:ab", "b": "b:ba"}, {"a": "b:bc", "b": "c:cb"}, {"a": "c:ce", "b": "ext:ec"}, {"a": "ext:lan", "b": "hx:e"}]
+    if mesh:
+        links.append({"a": "a:ac", "b": "c:ca"})
+    return nodes, links
+
+
+def test_ibgp_carries_an_external_route_to_the_border_router_next_door():
+    nodes, links = ibgp_chain()
+    rib = Router(build(nodes, links).state()).rib["b"]
+    r = next(x for x in rib if str(x.net) == "10.9.0.0/24")
+    assert r.src == "bgp" and r.distance == 200 and r.via == "10.0.2.2"
+    rib_c = Router(build(nodes, links).state()).rib["c"]
+    assert next(x for x in rib_c if str(x.net) == "10.9.0.0/24").distance == 20          # eBGP stays at 20
+
+
+def test_ibgp_does_not_readvertise_so_a_partial_mesh_leaves_a_router_blind():
+    nodes, links = ibgp_chain(mesh=False)
+    net = build(nodes, links)
+    assert not any(str(x.net) == "10.9.0.0/24" for x in Router(net.state()).rib["a"])
+    assert not net.state().probe("h1", "hx").ok
+    assert "BGP-IBGP-NOT-FULL-MESH" in codes(nodes, links)
+
+
+def test_full_mesh_fixes_it():
+    nodes, links = ibgp_chain(mesh=True)
+    net = build(nodes, links)
+    v = net.state().probe("h1", "hx")
+    assert v.ok and v.path[:3] == ["h1", "a", "c"]
+    assert "BGP-IBGP-NOT-FULL-MESH" not in codes(nodes, links)
+
+
+def test_as_path_is_not_extended_inside_the_as():
+    nodes, links = ibgp_chain(mesh=True)
+    best = Router(build(nodes, links).state()).bgp_best["a"]
+    path = next(v[0] for p, v in best.items() if str(p) == "10.9.0.0/24")
+    assert path == (65002,)

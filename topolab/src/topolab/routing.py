@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 TTL = 32
-DIST = {"connected": 0, "static": 1, "bgp": 20, "ospf": 110}
+DIST = {"connected": 0, "static": 1, "bgp": 20, "ibgp": 200, "ospf": 110}
 
 
 @dataclass(frozen=True)
@@ -220,7 +220,8 @@ class Router:
             have = {r.net for r in self.rib[n]}
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
             local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny)
-        best = {n: {p: ((), None, None, None) for p in local[n]} for n in nodes}   # node -> {prefix: (as_path, via, relationship learned from, node)}
+        # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP)}
+        best = {n: {p: ((), None, None, None, False) for p in local[n]} for n in nodes}
         for _ in range(32):
             changed = False
             cand = {n: {} for n in nodes}
@@ -229,26 +230,30 @@ class Router:
                     # a exports to b
                     out = dict(best[a])
                     if nb_a.default_originate:
-                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None)
-                    for pfx, (path, _via, rel_from, _frm) in out.items():
+                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None, False)
+                    internal = cfg[a].asn == cfg[b].asn
+                    for pfx, (path, _via, rel_from, _frm, from_ibgp) in out.items():
+                        if internal and from_ibgp:
+                            continue                     # iBGP rule: never pass an iBGP-learned route to another iBGP peer
                         if covered(pfx, nb_a.export_deny):
                             continue
                         if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
                             continue
-                        newpath = (cfg[a].asn,) * (1 + nb_a.prepend) + path
-                        if cfg[b].asn in newpath or covered(pfx, nb_b.import_deny):
+                        newpath = path if internal else (cfg[a].asn,) * (1 + nb_a.prepend) + path
+                        if (not internal and cfg[b].asn in newpath) or covered(pfx, nb_b.import_deny):
                             continue
-                        via = nb_b.peer                  # b reaches a at the address b configured for it
-                        k = (-nb_b.local_pref, len(newpath), ipaddress.ip_address(via))
+                        via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
+                        k = (-nb_b.local_pref, len(newpath), int(internal), ipaddress.ip_address(via))
                         cur = cand[b].get(pfx)
                         if cur is None or k < cur[0]:
-                            cand[b][pfx] = (k, newpath, via, nb_b.relationship, a)
+                            rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
+                            cand[b][pfx] = (k, newpath, via, rel, a, internal)
             new = {}
             for n in nodes:
-                cur = {p: ((), None, None, None) for p in local[n]}
-                for pfx, (_k, path, via, rel, frm) in cand[n].items():
+                cur = {p: ((), None, None, None, False) for p in local[n]}
+                for pfx, (_k, path, via, rel, frm, ib) in cand[n].items():
                     if pfx not in cur:
-                        cur[pfx] = (path, via, rel, frm)
+                        cur[pfx] = (path, via, rel, frm, ib)
                 new[n] = cur
             if new != best:
                 best, changed = new, True
@@ -256,9 +261,9 @@ class Router:
                 break
         self.bgp_best = best
         for n in nodes:
-            for pfx, (path, via, _rel, _frm) in best[n].items():
+            for pfx, (path, via, _rel, _frm, ib) in best[n].items():
                 if via is not None:
-                    self.rib[n].append(Rt(pfx, via, None, DIST["bgp"], len(path), "bgp"))
+                    self.rib[n].append(Rt(pfx, via, None, DIST["ibgp" if ib else "bgp"], len(path), "bgp"))
 
     def lookup(self, node, dst_ip):
         """First usable route for dst: ((Rt, segment, next-hop owner node), "", "") or (None, reason, kind)."""
