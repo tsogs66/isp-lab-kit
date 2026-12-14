@@ -189,6 +189,8 @@ class Ospf(Base):
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
+    redistribute_metric: int = Field(
+        20, ge=0, le=16777214, description="external metric added to redistributed routes (default 20, as on most routers); also set on default_originate")
 
     @field_validator("redistribute_deny")
     @classmethod

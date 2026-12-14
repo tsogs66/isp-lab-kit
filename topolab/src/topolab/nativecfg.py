@@ -299,7 +299,8 @@ def _vyos(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
-        ln += [f"set protocols ospf redistribute {x}{rm}" for x in n.ospf.redistribute]
+        mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
+        ln += [f"set protocols ospf redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
         if n.ospf.redistribute_deny:
             ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny)
@@ -420,6 +421,8 @@ def _ros(cx: _Ctx) -> Config:
                for p in (n.ospf.networks or cx.networks())]
     if n.ospf and n.ospf.enabled and n.ospf.redistribute_deny:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
+    if n.ospf and n.ospf.enabled and n.ospf.redistribute and n.ospf.redistribute_metric != 20:
+        cx.notes.append(f"OSPF redistribute_metric {n.ospf.redistribute_metric}: set it on the redistribute entries of the OSPF instance (RouterOS default is 20)")
     S("OSPF (RouterOS 7 syntax)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -597,7 +600,8 @@ def _linux(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
-        ln += [f" redistribute {x}{rm}" for x in n.ospf.redistribute]
+        mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
+        ln += [f" redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         for d, _net, c in _ospf_costs(cx):
             ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
         if n.ospf.redistribute_deny:
