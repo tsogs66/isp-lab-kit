@@ -347,8 +347,10 @@ def _vyos(cx: _Ctx) -> Config:
             if nb.local_pref != 100:
                 ln += [f"set policy route-map LP-{tag} rule 10 action permit", f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}",
                        f"{t} address-family ipv4-unicast route-map import LP-{tag}"]
-            if nb.prepend or nb.med:
+            if nb.prepend or nb.med or nb.community:
                 ln.append(f"set policy route-map PP-{tag} rule 10 action permit")
+                if nb.community:
+                    ln.append(f"set policy route-map PP-{tag} rule 10 set community '{' '.join(nb.community)}'")
                 if nb.prepend:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set as-path prepend '{' '.join([str(b.asn)] * nb.prepend)}'")
                 if nb.med:
@@ -457,12 +459,13 @@ def _ros(cx: _Ctx) -> Config:
                     ln.append(f"/routing filter rule add chain=bgp-{kind}-{tag} rule=\"if (dst in {x}) {{ reject }}\"")
             if nb.local_pref != 100:
                 ln.append(f'/routing filter rule add chain=bgp-in-{tag} rule="set bgp-local-pref {nb.local_pref}; accept"')
-            if nb.prepend or nb.med:
-                acts = ([f"set bgp-path-prepend {nb.prepend}"] if nb.prepend else []) + ([f"set bgp-med {nb.med}"] if nb.med else [])
+            if nb.prepend or nb.med or nb.community:
+                acts = ([f"set bgp-path-prepend {nb.prepend}"] if nb.prepend else []) + ([f"set bgp-med {nb.med}"] if nb.med else []) \
+                    + ([f"set bgp-communities {','.join(nb.community)}"] if nb.community else [])
                 ln.append(f'/routing filter rule add chain=bgp-out-{tag} rule="{"; ".join(acts)}; accept"')
             if nb.import_deny or nb.local_pref != 100:
                 ln.append(f"# then set input.filter=bgp-in-{tag} on connection peer-{tag}, ending the chain with an accept rule")
-            if nb.export_deny or nb.prepend or nb.med:
+            if nb.export_deny or nb.prepend or nb.med or nb.community:
                 ln.append(f"# then set output.filter-chain=bgp-out-{tag} on connection peer-{tag}, ending the chain with an accept rule")
         _bgp_notes(cx, b)
     S("BGP (RouterOS 7 syntax)", ln)
@@ -556,7 +559,8 @@ def _pf(cx: _Ctx) -> Config:
                          + ("; route reflector client" if nb.route_reflector_client else "")
                          + (f"; route-map in: set local-preference {nb.local_pref}" if nb.local_pref != 100 else "")
                          + (f"; route-map out: prepend AS {b.asn} x{nb.prepend}" if nb.prepend else "")
-                         + (f"; route-map out: set metric (MED) {nb.med}" if nb.med else ""))
+                         + (f"; route-map out: set metric (MED) {nb.med}" if nb.med else "")
+                         + (f"; route-map out: set community {' '.join(nb.community)} (send community)" if nb.community else ""))
         _bgp_notes(cx, b)
         S("BGP", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); " + "; ".join(lines)])
     S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
@@ -637,8 +641,10 @@ def _linux(cx: _Ctx) -> Config:
             tag = nb.peer.replace(".", "_")
             if nb.local_pref != 100:
                 ln += [f"route-map LP-{tag} permit 10", f" set local-preference {nb.local_pref}"]
-            if nb.prepend or nb.med:
+            if nb.prepend or nb.med or nb.community:
                 ln.append(f"route-map PP-{tag} permit 10")
+                if nb.community:
+                    ln.append(f" set community {' '.join(nb.community)}")
                 if nb.prepend:
                     ln.append(f" set as-path prepend {' '.join([str(b.asn)] * nb.prepend)}")
                 if nb.med:
@@ -670,7 +676,9 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} route-reflector-client")
             if nb.local_pref != 100:
                 ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
-            if nb.prepend or nb.med:
+            if nb.prepend or nb.med or nb.community:
+                if nb.community:
+                    ln.append(f"  neighbor {nb.peer} send-community")
                 ln.append(f"  neighbor {nb.peer} route-map PP-{tag} out")
         ln.append(" exit-address-family")
         _bgp_notes(cx, b)
