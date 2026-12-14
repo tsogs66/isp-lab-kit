@@ -264,6 +264,7 @@ class Router:
         for _ in range(32):
             changed = False
             cand = {n: {} for n in nodes}
+            allc = {n: {} for n in nodes}      # every offered path per prefix, for multipath
             for a in nodes:
                 for b, ip_b, nb_a, nb_b in sessions[a]:
                     # a exports to b
@@ -286,6 +287,7 @@ class Router:
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
                         k = (-nb_b.local_pref, len(newpath), int(internal), ipaddress.ip_address(via),
                              0 if internal else nb_a.med, None if internal else newpath[0])
+                        allc[b].setdefault(pfx, []).append((k, via))
                         cur = cand[b].get(pfx)
                         if cur is None or self._bgp_better(k, cur[0]):
                             rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
@@ -304,8 +306,19 @@ class Router:
         self.bgp_best = best
         for n in nodes:
             for pfx, (path, via, _rel, _frm, ib, _fc) in best[n].items():
-                if via is not None:
-                    self.rib[n].append(Rt(pfx, via, None, DIST["ibgp" if ib else "bgp"], len(path), "bgp"))
+                if via is None:
+                    continue
+                dist = DIST["ibgp" if ib else "bgp"]
+                self.rib[n].append(Rt(pfx, via, None, dist, len(path), "bgp"))
+                extra = self.net.nodes[n].bgp.maximum_paths - 1
+                if extra > 0:
+                    offers = allc[n].get(pfx, [])
+                    bk = next((k for k, v in offers if v == via), None)
+                    if bk is not None:
+                        ties = sorted({v for k, v in offers if v != via and k[:3] == bk[:3] and (k[5] != bk[5] or k[4] == bk[4])},
+                                      key=ipaddress.ip_address)
+                        for v in ties[:extra]:
+                            self.rib[n].append(Rt(pfx, v, None, dist, len(path), "bgp"))
 
     def lookup(self, node, dst_ip):
         """First usable route for dst: ((Rt, segment, next-hop owner node), "", "") or (None, reason, kind)."""
