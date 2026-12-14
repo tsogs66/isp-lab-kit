@@ -202,6 +202,19 @@ def _redis_filter_vyos(name, deny):
     return ln
 
 
+def _area_of(n, prefix):
+    """OSPF area of a network on node n: the first `areas` entry containing it, else the node's default area."""
+    p = ipaddress.ip_network(prefix, strict=False)
+    for a in n.ospf.areas:
+        if any(p.version == q.version and p.subnet_of(q) for q in (ipaddress.ip_network(x, strict=False) for x in a.networks)):
+            return a.id
+    return n.ospf.area
+
+
+def _dotted(area):
+    return str(ipaddress.IPv4Address(int(area)))
+
+
 def _ospf_costs(cx):
     """(device interface name, network, cost) for every L3 interface whose OSPF cost is not the default 10."""
     out = []
@@ -297,7 +310,7 @@ def _vyos(cx: _Ctx) -> Config:
         ln.append(f"set protocols static route6 ::/0 next-hop {n.gateway6}")
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
-        ln = [f"set protocols ospf area 0 network {p}" for p in (n.ospf.networks or cx.networks())]
+        ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
         rid = _router_id(cx)
         if rid:
             ln.append(f"set protocols ospf parameters router-id {rid}")
@@ -430,10 +443,13 @@ def _ros(cx: _Ctx) -> Config:
         rid = _router_id(cx)
         ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else "")
               + (f" redistribute={','.join(n.ospf.redistribute)}" if n.ospf.redistribute else ""),
-              "/routing ospf area add name=backbone area-id=0.0.0.0 instance=ospf1"]
+              ]
+        nets = n.ospf.networks or cx.networks()
+        for a in sorted({_area_of(n, p) for p in nets}):
+            ln.append(f"/routing ospf area add name={'backbone' if a == '0' else 'area' + a} area-id={_dotted(a)} instance=ospf1")
         costs = {net: c for _d, net, c in _ospf_costs(cx)}
-        ln += [f"/routing ospf interface-template add area=backbone networks={p}" + (f" cost={costs[p]}" if p in costs else "")
-               for p in (n.ospf.networks or cx.networks())]
+        ln += [f"/routing ospf interface-template add area={'backbone' if _area_of(n, p) == '0' else 'area' + _area_of(n, p)} networks={p}"
+               + (f" cost={costs[p]}" if p in costs else "") for p in nets]
     if n.ospf and n.ospf.enabled and n.ospf.redistribute_deny:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
     if n.ospf and n.ospf.enabled and n.ospf.redistribute and n.ospf.redistribute_metric != 20:
@@ -540,7 +556,7 @@ def _pf(cx: _Ctx) -> Config:
     S("gateways and routes", ln)
     if n.ospf and n.ospf.enabled:
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
-                      f"{_router_id(cx)}, area 0.0.0.0 on " + ", ".join(n.ospf.networks or cx.networks())
+                      f"{_router_id(cx)}, " + ", ".join(f"{p} in area {_dotted(_area_of(n, p))}" for p in (n.ospf.networks or cx.networks()))
                       + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")
                       + (f"; redistribute {', '.join(n.ospf.redistribute)}" if n.ospf.redistribute else "")
                       + (f" (deny {', '.join(n.ospf.redistribute_deny)} with a route map)" if n.ospf.redistribute_deny else "")
@@ -620,7 +636,7 @@ def _linux(cx: _Ctx) -> Config:
     S("shared (virtual) addresses: /etc/keepalived/keepalived.conf", ln)
     if n.ospf and n.ospf.enabled:
         ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
-        ln += [f" network {p} area 0" for p in (n.ospf.networks or cx.networks())]
+        ln += [f" network {p} area {_area_of(n, p)}" for p in (n.ospf.networks or cx.networks())]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
