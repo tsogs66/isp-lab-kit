@@ -1,0 +1,45 @@
+# Changelog
+
+The package version in `pyproject.toml` has not been bumped for any of this; pick a version when you cut a release.
+Everything below is verified by the test suite only. The generated native device configs, and the Containerlab, Proxmox,
+adopt and provision backends, have never been run against real devices or infrastructure.
+
+## Unreleased: routing and tooling (PRs #39 to #50)
+
+### Routing engine
+- **BGP-lite (eBGP)**: sessions need both ends configured with matching AS numbers; shortest AS path, AS-path loop
+  prevention, `import_deny` / `export_deny` prefix lists, `default_originate`, customer / provider / peer export policy
+  (no transit leak between providers). Admin distance 20. (#39)
+- **BGP policy**: `local_pref` (higher wins, checked first) and `prepend` on export. (#41)
+- **iBGP**: a same-AS neighbour is iBGP, with the full-mesh rule, next-hop-self, eBGP preferred over iBGP, distance 200,
+  and the `BGP-IBGP-NOT-FULL-MESH` check. (#47) **Route reflectors**: `route_reflector_client`, one level, no clusters. (#48)
+- **Redistribution** between connected, static, OSPF and BGP (`redistribute`), with `redistribute_deny` prefix filters and
+  the `REDIST-NO-PROTOCOL` and `REDIST-LOOP` checks. (#40, #43)
+- **OSPF**: every equal-cost next hop is installed (ECMP), and `ospf_cost` per interface (default 10). (#49, #50)
+
+### Checks
+`BGP-PEER-DOWN`, `BGP-PEER-NO-BGP`, `BGP-ASN-MISMATCH`, `BGP-ONE-SIDED`, `BGP-NET-NOT-IN-RIB`, `BGP-LEAK-RISK`,
+`BGP-IBGP-NOT-FULL-MESH`, `REDIST-NO-PROTOCOL`, `REDIST-LOOP`.
+
+### Commands and UI
+- `topolab routes`: routing table per router plus BGP sessions, with `--fail-node` / `--fail-link` / `--json`. (#42)
+- `topolab trace`: hop-by-hop path, exit 1 if unreachable; `--all` lists every equal-cost path. (#42, #49)
+- `topolab diff OLD NEW`: links, routes, intents, diagnostics and single points of failure; exit 1 on a regression. (#46)
+- Web UI **Routes** tab: the routing tables and BGP sessions under the failures you click. (#45)
+
+### Native config
+BGP (neighbours, networks, filters, local-pref, prepend, next-hop-self, route-reflector-client), redistribution and OSPF
+interface costs for VyOS, FRR (the `linux` kind), RouterOS 7 and the pfSense / OPNsense checklist. RouterOS 7 route
+reflection and a few filter hooks are notes to apply by hand, not generated commands.
+
+### Examples
+`examples/bgp-multihome.topology.yaml`: primary / backup ISPs with local-pref, prepending and relationships. (#44)
+
+### Still not modelled
+OSPF areas, BGP MED / communities / multipath / aggregation / loopback peering / reflector clusters, route tags and
+metrics on redistribution, per-flow load sharing, IPv6 routing, convergence timing.
+
+## Earlier work
+The static analysis engine, Containerlab / Proxmox / adopt / provision backends, web UI (lab, office and city views),
+add-device planner, native router / firewall / switch config generation, and the Academy (a tiered networking course
+with exams, flashcards, cheat sheet, tools and troubleshooting cases) predate this log. See `docs/ROADMAP.md`.
