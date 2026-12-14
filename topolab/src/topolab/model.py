@@ -182,17 +182,51 @@ class Route(Base):
     _v_mon = field_validator("monitor")(lambda v: _ip_addr(v) if v is not None else v)
 
 
+def _area_id(v: str) -> str:
+    """'0', '0.0.0.0' and 0 are the backbone; other areas are kept as given (a number or a dotted id)."""
+    v = str(v).strip()
+    if re.fullmatch(r"\d+\.\d+\.\d+\.\d+", v):
+        return str(int(ipaddress.IPv4Address(v)))
+    if not re.fullmatch(r"\d{1,10}", v) or int(v) > 4294967295:
+        raise ValueError(f"bad OSPF area {v!r}: use a number or a dotted id")
+    return str(int(v))
+
+
+class OspfArea(Base):
+    id: str = Field(description="area number or dotted id; 0 (or 0.0.0.0) is the backbone")
+    networks: list[str] = Field(default_factory=list, description="interfaces whose subnet lies inside one of these prefixes belong to this area")
+
+    @field_validator("id", mode="before")
+    @classmethod
+    def _id(cls, v):
+        return _area_id(v)
+
+    @field_validator("networks")
+    @classmethod
+    def _nets(cls, v):
+        for x in v:
+            ipaddress.ip_network(x, strict=False)
+        return v
+
+
 class Ospf(Base):
     """OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF."""
     enabled: bool = True
     networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
     default_originate: bool = False
+    area: str = Field("0", description="area of every interface not matched by `areas` (0 = backbone)")
+    areas: list[OspfArea] = Field(default_factory=list, description="per-prefix area assignment; a router with interfaces in two areas is an ABR")
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
     redistribute_metric: int = Field(
         20, ge=0, le=16777214, description="external metric added to redistributed routes (default 20, as on most routers); also set on default_originate")
+
+    @field_validator("area", mode="before")
+    @classmethod
+    def _area(cls, v):
+        return _area_id(v)
 
     @field_validator("redistribute_deny")
     @classmethod

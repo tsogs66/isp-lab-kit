@@ -890,6 +890,20 @@
           "title": "Default Originate",
           "type": "boolean"
         },
+        "area": {
+          "default": "0",
+          "description": "area of every interface not matched by `areas` (0 = backbone)",
+          "title": "Area",
+          "type": "string"
+        },
+        "areas": {
+          "description": "per-prefix area assignment; a router with interfaces in two areas is an ABR",
+          "items": {
+            "$ref": "#/$defs/OspfArea"
+          },
+          "title": "Areas",
+          "type": "array"
+        },
         "redistribute": {
           "description": "also advertise these routes of this node into OSPF",
           "items": {
@@ -921,6 +935,29 @@
         }
       },
       "title": "Ospf",
+      "type": "object"
+    },
+    "OspfArea": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "area number or dotted id; 0 (or 0.0.0.0) is the backbone",
+          "title": "Id",
+          "type": "string"
+        },
+        "networks": {
+          "description": "interfaces whose subnet lies inside one of these prefixes belong to this area",
+          "items": {
+            "type": "string"
+          },
+          "title": "Networks",
+          "type": "array"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "title": "OspfArea",
       "type": "object"
     },
     "Route": {

@@ -292,6 +292,29 @@ def check_routes(net: Net) -> list[D]:
         if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
             if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
                 out.append(D("info", "ROUTE-NO-DEFAULT", f"{n.name} has no default route (only its connected/static/OSPF prefixes are reachable)", n.name))
+    out.extend(_check_ospf_areas(net, rt, st))
+    return out
+
+
+def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
+    out = []
+    ospf = [n for n in net.nodes if net.nodes[n].ospf and net.nodes[n].ospf.enabled and n in rt.rib]
+    areas = {n: {rt._ospf_area(n, str(r.net)) for r in rt.rib[n] if r.src == "connected"} for n in ospf}
+    for seg, members in st.members.items():          # two OSPF routers on one subnet but in different areas never become neighbours
+        for a in members:
+            for b in members:
+                if a < b and a in areas and b in areas:
+                    na = {o.net for o in st.owned.get(seg, ()) if o.node == a and o.net}
+                    for o in st.owned.get(seg, ()):
+                        if o.node == b and o.net in na and rt._ospf_area(a, o.net) != rt._ospf_area(b, o.net):
+                            out.append(D("warning", "OSPF-AREA-MISMATCH", f"{a} and {b} share {o.net} but it is area {rt._ospf_area(a, o.net)} on {a} and area "
+                                         f"{rt._ospf_area(b, o.net)} on {b}: they will not form an OSPF adjacency", f"{a},{b}"))
+    used = set().union(*areas.values()) if areas else set()
+    for area in sorted(used - {"0"}):
+        abrs = [n for n, s in areas.items() if area in s and "0" in s]
+        if not abrs:
+            out.append(D("warning", "OSPF-AREA-NO-ABR", f"OSPF area {area} has no router that is also in area 0 (no ABR): its networks cannot be "
+                         "reached from other areas, and other areas' networks cannot be reached from it", ",".join(sorted(n for n, s in areas.items() if area in s))))
     return out
 
 

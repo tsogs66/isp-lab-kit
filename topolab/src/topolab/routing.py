@@ -156,71 +156,109 @@ class Router:
         for ver in (4, 6):
             self._ospf_family(nodes, ver)
 
+    def _ospf_area(self, node, net):
+        """Area (a string, '0' = backbone) of the interface holding `net` on `node`: the first matching `areas` entry, else the node's default."""
+        cfg = self.net.nodes[node].ospf
+        p = ipaddress.ip_network(net, strict=False)
+        for a in cfg.areas:
+            if any(p.version == q.version and p.subnet_of(q) for q in (ipaddress.ip_network(x, strict=False) for x in a.networks)):
+                return a.id
+        return cfg.area
+
     def _ospf_family(self, nodes, ver):
-        """OSPFv2 (ver 4) and OSPFv3-style (ver 6) run as separate instances: adjacency, cost and next hops are per family."""
-        adj = {n: [] for n in nodes}   # n -> (neighbour, neighbour ip on shared segment, cost out of n's interface)
+        """OSPFv2 (ver 4) and OSPFv3-style (ver 6) run as separate instances: adjacency, cost and next hops are per family.
+        Areas: neighbours need the same area on the shared subnet. A router in two areas is an ABR; inter-area traffic must cross area 0.
+        Preference is intra-area, then inter-area, then external, whatever the cost."""
+        adj = {}                       # area -> node -> [(neighbour, neighbour ip on shared segment, cost out of node's interface)]
+        areas_of = {n: set() for n in nodes}
+        for n in nodes:
+            for r in self.rib[n]:
+                if r.src == "connected" and r.net.version == ver:
+                    areas_of[n].add(self._ospf_area(n, str(r.net)))
         for seg, members in self.st.members.items():
-            ms = [m for m in members if m in adj]
+            ms = [m for m in members if m in areas_of]
             for a in ms:
                 for b in ms:
                     if a == b:
                         continue
                     nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net and ipaddress.ip_network(o.net).version == ver}
                     for o in self.st.owned.get(seg, ()):
-                        if o.node == b and not o.vip and o.net in nets_a:
-                            adj[a].append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
+                        if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net):
+                            adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
-        if not any(adj.values()):
+        if not adj:
             return
-        advertise = {}
-        extra = {}                      # (node, prefix) -> external metric added on top of the SPF distance
+        origins = []                   # (node, prefix, area or None for external, external metric)
         for n in nodes:
             cfg = self.net.nodes[n].ospf
             conn = {str(r.net) for r in self.rib[n] if r.src == "connected"}
             nets = {x for x in cfg.networks if x in conn} if cfg.networks else conn
             nets = {ipaddress.ip_network(x) for x in nets}
+            ext = set(self._redistributed(n, cfg.redistribute, cfg.redistribute_deny))
             if cfg.default_originate:
-                nets.add(ipaddress.ip_network("0.0.0.0/0"))
-                nets.add(ipaddress.ip_network("::/0"))
-            red = self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
-            nets |= red
-            advertise[n] = {p for p in nets if p.version == ver}
-            for p in advertise[n]:
-                if p in red or p.prefixlen == 0:
-                    extra[(n, p)] = cfg.redistribute_metric
-        for src in nodes:
-            dist = {src: 0}
-            pq = [(0, src)]
+                ext |= {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
+            for p in nets - ext:
+                if p.version == ver:
+                    origins.append((n, p, self._ospf_area(n, str(p)), 0))
+            for p in ext:
+                if p.version == ver:
+                    origins.append((n, p, None, cfg.redistribute_metric))
+
+        def spf(src, starts, switch):
+            """Dijkstra over (node, area) states. Area switches happen only at an ABR and only into or out of area 0."""
+            dist, fh = {}, {}
+            pq = []
+            for a in starts:
+                dist[(src, a)] = 0
+                fh[(src, a)] = set()
+                heapq.heappush(pq, (0, src, a))
             done = set()
-            while pq:                                  # shortest distances (every hop costs 10)
-                d, n = heapq.heappop(pq)
-                if n in done:
+            while pq:
+                d, n, a = heapq.heappop(pq)
+                if (n, a) in done:
                     continue
-                done.add(n)
-                for m, _ip, c in adj[n]:
-                    if m not in done and (m not in dist or d + c < dist[m]):
-                        dist[m] = d + c
-                        heapq.heappush(pq, (d + c, m))
-            first = {}                                  # node -> every first-hop address that lies on some shortest path (ECMP)
-            for n in sorted(dist, key=dist.get):
-                for m, ip, c in adj[n]:
-                    if dist.get(m) == dist[n] + c:
-                        first.setdefault(m, set()).update({ip} if n == src else first.get(n, set()))
+                done.add((n, a))
+                moves = [((m, a), c, {ip} if n == src else fh[(n, a)]) for m, ip, c in adj.get(a, {}).get(n, ())]
+                if switch and len(areas_of[n]) > 1:
+                    moves += [((n, b), 0, fh[(n, a)]) for b in areas_of[n] if b != a and ("0" in (a, b))]
+                for st, c, hops in moves:
+                    nd = d + c
+                    if st not in dist or nd < dist[st]:
+                        dist[st], fh[st] = nd, set(hops)
+                        heapq.heappush(pq, (nd, st[0], st[1]))
+                    elif nd == dist[st]:
+                        fh[st] |= hops
+            return dist, fh
+
+        for src in nodes:
+            if not areas_of[src]:
+                continue
+            full = spf(src, areas_of[src], True)
+            intra = {a: spf(src, [a], False) for a in areas_of[src]}
             have = {r.net for r in self.rib[src] if r.src == "connected"}
-            best = {}                                   # prefix -> (cost, set of first hops)
-            for o, nets in advertise.items():
-                if o == src or o not in first:
+            best = {}                                   # prefix -> (class, cost, set of first hops); class 0 intra, 1 inter, 2 external
+            for o, pfx, area, metric in origins:
+                if o == src or pfx in have:
                     continue
-                for pfx in nets:
-                    if pfx in have:
+                if area is not None:
+                    if area in intra and (o, area) in intra[area][0]:
+                        cand = (0, intra[area][0][(o, area)], intra[area][1][(o, area)])
+                    elif (o, area) in full[0]:
+                        cand = (1, full[0][(o, area)], full[1][(o, area)])
+                    else:
                         continue
-                    d_o = dist[o] + extra.get((o, pfx), 0)
-                    cur = best.get(pfx)
-                    if cur is None or d_o < cur[0]:
-                        best[pfx] = (d_o, set(first[o]))
-                    elif d_o == cur[0]:
-                        cur[1].update(first[o])
-            for pfx, (cost, vias) in best.items():
+                else:
+                    sts = [(o, a) for a in areas_of[o] if (o, a) in full[0]]
+                    if not sts:
+                        continue
+                    m = min(full[0][s] for s in sts)
+                    cand = (2, m + metric, set().union(*(full[1][s] for s in sts if full[0][s] == m)))
+                cur = best.get(pfx)
+                if cur is None or cand[:2] < cur[:2]:
+                    best[pfx] = (cand[0], cand[1], set(cand[2]))
+                elif cand[:2] == cur[:2]:
+                    cur[2].update(cand[2])
+            for pfx, (_cls, cost, vias) in best.items():
                 for via in sorted(vias, key=ipaddress.ip_address):
                     self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
 
