@@ -79,9 +79,10 @@ src/topolab/webapi.py   one-call analysis for the UI;  server.py = stdlib HTTP s
 docs/SCHEMA.md         field reference and modelling rules
 docs/PROXMOX.md        Proxmox backend: steps, mapping, safety, known differences
 docs/ROADMAP.md        what is deliberately not done yet
+CHANGELOG.md           what changed recently (routing, commands, UI)
 ```
 
-## Honest limitations (v0.2)
+## Honest limitations
 
 * **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (shortest path by per-interface `ospf_cost`, default 10, connected-prefix
   advertisement, optional `default_originate`) and **BGP-lite** (eBGP, plus iBGP as a full mesh or with a route reflector, next-hop-self: both ends must be configured, local-pref, shortest AS path
