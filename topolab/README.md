@@ -27,6 +27,7 @@ topolab blast     examples/isp-lab.topology.yaml          # single points of fai
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
+topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
 topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags)
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml
@@ -69,6 +70,7 @@ src/topolab/net.py      links -> port profiles -> VLAN carriage -> L2 segments -
 src/topolab/checks.py   design checks with stable codes (L2-*, L3-*, HA-*, STP-*, REF-*, INT-*)
 src/topolab/stp.py      loop detection + single-instance RSTP model
 src/topolab/reach.py    intents, blast radius, scenarios
+src/topolab/diffing.py  compare two topologies (the `diff` command)
 src/topolab/export.py   containerlab, mermaid
 src/topolab/runtime.py  Lab abstraction + scenario runner (model vs lab diff)
 src/topolab/proxmox.py  Proxmox VE backend: plan, prepare, up, down, failure injection, probes
