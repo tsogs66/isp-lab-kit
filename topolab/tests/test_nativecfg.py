@@ -268,3 +268,16 @@ def test_ibgp_neighbor_gets_next_hop_self():
     r = nativecfg.generate(net, "e", "routeros").text()
     assert "remote.address=10.0.0.2 remote.as=65001 templates=ebgp local.role=ibgp" in r
     assert "loopbacks" in v
+
+
+def test_route_reflector_client_in_native_configs():
+    d = {"nodes": [{"name": "rr", "role": "router", "kind": "vyos",
+                    "interfaces": [{"name": "a", "addresses": ["10.0.0.1/30"]}, {"name": "b", "addresses": ["10.0.1.1/30"]}],
+                    "bgp": {"asn": 65001, "neighbors": [{"peer": "10.0.0.2", "remote_as": 65001, "route_reflector_client": True},
+                                                        {"peer": "10.0.1.2", "remote_as": 65001}]}}]}
+    net = from_dict(d)
+    v = nativecfg.generate(net, "rr").text()
+    assert "neighbor 10.0.0.2 address-family ipv4-unicast route-reflector-client" in v and "neighbor 10.0.1.2 address-family ipv4-unicast route-reflector-client" not in v
+    f = nativecfg.generate(net, "rr", "linux").text()
+    assert "neighbor 10.0.0.2 route-reflector-client" in f and "neighbor 10.0.1.2 route-reflector-client" not in f
+    assert "route reflector client" in nativecfg.generate(net, "rr", "pfsense").text()

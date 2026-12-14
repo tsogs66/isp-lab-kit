@@ -73,7 +73,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: full mesh only, next-hop-self, no route\nreflectors. No MED, communities, multihop or aggregation.",
+      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. No MED, communities, multihop or aggregation.",
       "properties": {
         "enabled": {
           "default": true,
@@ -199,6 +199,12 @@
           "minimum": 0,
           "title": "Prepend",
           "type": "integer"
+        },
+        "route_reflector_client": {
+          "default": false,
+          "description": "iBGP only: this neighbour is our route-reflector client, so we reflect iBGP routes to and from it (the full-mesh rule is relaxed for it)",
+          "title": "Route Reflector Client",
+          "type": "boolean"
         }
       },
       "required": [

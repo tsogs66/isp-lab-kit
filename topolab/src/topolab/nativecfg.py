@@ -217,6 +217,9 @@ def _bgp_plists(b):
 def _bgp_notes(cx, b):
     cx.notes.append("BGP: only eBGP is modelled. 'relationship' (customer/provider/peer) has no one-line native equivalent: "
                     "implement it with communities or as-path filters on your platform")
+    if any(nb.route_reflector_client for nb in b.neighbors):
+        cx.notes.append("BGP: route_reflector_client is set on " + ", ".join(nb.peer for nb in b.neighbors if nb.route_reflector_client)
+                        + ". RouterOS 7: set the connection's route reflection option for these peers by hand (not generated)")
     if any(nb.remote_as == b.asn for nb in b.neighbors):
         cx.notes.append("BGP: iBGP sessions use next-hop-self and direct addresses, as modelled. Real networks usually peer iBGP between loopbacks "
                         "(update-source) over an IGP; adapt the neighbor addresses if you do")
@@ -318,6 +321,8 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast default-originate")
             if nb.remote_as == b.asn:
                 ln.append(f"{t} address-family ipv4-unicast nexthop-self")
+            if nb.route_reflector_client:
+                ln.append(f"{t} address-family ipv4-unicast route-reflector-client")
             if nb.local_pref != 100:
                 ln += [f"set policy route-map LP-{tag} rule 10 action permit", f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}",
                        f"{t} address-family ipv4-unicast route-map import LP-{tag}"]
@@ -516,6 +521,7 @@ def _pf(cx: _Ctx) -> Config:
                          + (f"; prefix-list deny (outbound) {', '.join(nb.export_deny)}" if nb.export_deny else "")
                          + ("; enable 'Default originate'" if nb.default_originate else "")
                          + ("; iBGP: enable 'Next hop self'" if nb.remote_as == b.asn else "")
+                         + ("; route reflector client" if nb.route_reflector_client else "")
                          + (f"; route-map in: set local-preference {nb.local_pref}" if nb.local_pref != 100 else "")
                          + (f"; route-map out: prepend AS {b.asn} x{nb.prepend}" if nb.prepend else ""))
         _bgp_notes(cx, b)
@@ -613,6 +619,8 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} default-originate")
             if nb.remote_as == b.asn:
                 ln.append(f"  neighbor {nb.peer} next-hop-self")
+            if nb.route_reflector_client:
+                ln.append(f"  neighbor {nb.peer} route-reflector-client")
             if nb.local_pref != 100:
                 ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
             if nb.prepend:
