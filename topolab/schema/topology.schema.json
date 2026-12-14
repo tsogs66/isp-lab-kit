@@ -869,6 +869,14 @@
           },
           "title": "Redistribute Deny",
           "type": "array"
+        },
+        "redistribute_metric": {
+          "default": 20,
+          "description": "external metric added to redistributed routes (default 20, as on most routers); also set on default_originate",
+          "maximum": 16777214,
+          "minimum": 0,
+          "title": "Redistribute Metric",
+          "type": "integer"
         }
       },
       "title": "Ospf",

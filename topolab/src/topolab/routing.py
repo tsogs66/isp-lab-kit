@@ -171,6 +171,7 @@ class Router:
         if not any(adj.values()):
             return
         advertise = {}
+        extra = {}                      # (node, prefix) -> external metric added on top of the SPF distance
         for n in nodes:
             cfg = self.net.nodes[n].ospf
             conn = {str(r.net) for r in self.rib[n] if r.src == "connected"}
@@ -179,8 +180,12 @@ class Router:
             if cfg.default_originate:
                 nets.add(ipaddress.ip_network("0.0.0.0/0"))
                 nets.add(ipaddress.ip_network("::/0"))
-            nets |= self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
+            red = self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
+            nets |= red
             advertise[n] = {p for p in nets if p.version == ver}
+            for p in advertise[n]:
+                if p in red or p.prefixlen == 0:
+                    extra[(n, p)] = cfg.redistribute_metric
         for src in nodes:
             dist = {src: 0}
             pq = [(0, src)]
@@ -207,10 +212,11 @@ class Router:
                 for pfx in nets:
                     if pfx in have:
                         continue
+                    d_o = dist[o] + extra.get((o, pfx), 0)
                     cur = best.get(pfx)
-                    if cur is None or dist[o] < cur[0]:
-                        best[pfx] = (dist[o], set(first[o]))
-                    elif dist[o] == cur[0]:
+                    if cur is None or d_o < cur[0]:
+                        best[pfx] = (d_o, set(first[o]))
+                    elif d_o == cur[0]:
                         cur[1].update(first[o])
             for pfx, (cost, vias) in best.items():
                 for via in sorted(vias, key=ipaddress.ip_address):
