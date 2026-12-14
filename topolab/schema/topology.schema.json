@@ -928,6 +928,14 @@
           "title": "Metric",
           "type": "integer"
         },
+        "distance": {
+          "default": 1,
+          "description": "administrative distance (default 1). A floating static route uses a value above the dynamic protocol it backs up, e.g. 200 behind OSPF (110) or eBGP (20)",
+          "maximum": 255,
+          "minimum": 1,
+          "title": "Distance",
+          "type": "integer"
+        },
         "monitor": {
           "anyOf": [
             {

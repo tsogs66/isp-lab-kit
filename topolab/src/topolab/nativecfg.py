@@ -288,7 +288,7 @@ def _vyos(cx: _Ctx) -> Config:
     S("shared (virtual) addresses via VRRP", ln)
     ln = []
     for r in n.routes:
-        ln.append(f"set protocols static route {r.prefix} next-hop {r.via}" + (f" distance {r.metric}" if r.metric else ""))
+        ln.append(f"set protocols static route {r.prefix} next-hop {r.via}" + (f" distance {r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else ""))
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: monitor {r.monitor} (gateway failover) has no plain static-route equivalent in VyOS; use `set load-balancing wan` health checks")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
@@ -416,7 +416,7 @@ def _ros(cx: _Ctx) -> Config:
     S("shared (virtual) addresses via VRRP", ln)
     ln = []
     for r in n.routes:
-        ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}" + (f" distance={r.metric}" if r.metric else "") + (" check-gateway=ping" if r.monitor else ""))
+        ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}" + (f" distance={r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else "") + (" check-gateway=ping" if r.monitor else ""))
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: check-gateway=ping tests the next hop only; the monitor address {r.monitor} is not pinged (use a recursive route or Netwatch for that)")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
@@ -596,6 +596,9 @@ def _linux(cx: _Ctx) -> Config:
     ln = []
     for r in n.routes:
         ln.append(f"ip route replace {r.prefix} via {r.via}" + (f" metric {r.metric}" if r.metric else ""))
+        if r.distance != 1:
+            cx.notes.append(f"route {r.prefix} via {r.via}: administrative distance {r.distance} is an FRR concept; configure it in vtysh as "
+                            f"'ip route {r.prefix} {r.via} {r.distance}' instead of the kernel route above")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
         ln.append(f"ip route replace default via {n.gateway}")
     if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):

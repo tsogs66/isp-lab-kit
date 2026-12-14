@@ -122,7 +122,7 @@ class Router:
                     rib.append(Rt(ipaddress.ip_network(o.net), None, seg, 0, 0, "connected"))
         node = self.net.nodes[n]
         for r in node.routes:
-            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, 1, r.metric, "static", r.monitor))
+            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, r.distance, r.metric, "static", r.monitor))
         if node.gateway:
             v6 = ":" in node.gateway
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
