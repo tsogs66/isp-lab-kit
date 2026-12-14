@@ -6,6 +6,9 @@ adopt and provision backends, have never been run against real devices or infras
 
 ## Unreleased: routing and tooling (PRs #39 to #50)
 
+### Examples
+- `examples/ospf-areas.topology.yaml`: backbone plus two branch areas joined by ABRs, a default route from the core, and scenarios showing each ABR as a single point of failure. Covered by a test.
+
 ### Routing engine
 - **OSPF areas**: `ospf.area` and `ospf.areas[]`. Neighbours need the same area on their shared subnet; a router with interfaces in two areas is an ABR and inter-area traffic must cross area 0. Route preference is intra-area, then inter-area, then external, whatever the cost. New checks `OSPF-AREA-MISMATCH` and `OSPF-AREA-NO-ABR`. VyOS, FRR, RouterOS and the pfSense checklist use the area. Not modelled: stub/NSSA areas, summarisation, virtual links, DR/BDR.
 - **BGP well-known communities**: `community: [no-export | no-advertise]` per neighbour. The receiver keeps the route but never re-advertises it to eBGP peers (no-export) or to anyone (no-advertise); no-export still crosses iBGP. No other communities, no matching on them. Emitted as a community route-map in VyOS, FRR and RouterOS configs.

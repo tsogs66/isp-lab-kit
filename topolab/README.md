@@ -27,6 +27,7 @@ topolab blast     examples/isp-lab.topology.yaml          # single points of fai
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
+topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
 topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path)

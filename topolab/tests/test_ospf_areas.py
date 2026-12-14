@@ -88,3 +88,25 @@ def test_native_config_uses_the_area():
     assert " network 10.0.2.0/30 area 0" in str(generate(t, "abr", "linux").__dict__)
     ros = str(generate(t, "a", "routeros").__dict__)
     assert "area-id=0.0.0.1" in ros and "area=area1" in ros
+
+
+def test_ospf_areas_example():
+    from pathlib import Path
+
+    import jsonschema
+    import yaml
+
+    from topolab.loader import load
+    from topolab.model import json_schema
+    from topolab.net import Net
+    from topolab.reach import run_scenarios
+
+    f = Path(__file__).parent.parent / "examples" / "ospf-areas.topology.yaml"
+    jsonschema.validate(yaml.safe_load(f.read_text()), json_schema())
+    t = load(f)
+    assert [str(d) for d in validate(t) if d.level != "info"] == []
+    net = Net(t)
+    assert net.state().probe("pc1", "pc2").path == ["pc1", "branch1", "abr1", "core", "abr2", "branch2", "pc2"]   # across area 0
+    got = {(str(x.net), x.via) for x in Router(net.state()).rib["branch1"] if x.src == "ospf"}
+    assert ("10.2.0.0/24", "10.1.1.1") in got and ("0.0.0.0/0", "10.1.1.1") in got       # inter-area and external
+    assert all(r.passed for r in run_scenarios(net))
