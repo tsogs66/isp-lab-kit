@@ -217,6 +217,8 @@ class BgpNeighbor(Base):
                             "and is checked before AS-path length (use it to make one provider primary and another backup)")
     prepend: int = Field(0, ge=0, le=10, description="extra copies of our AS number added when sending to this neighbour, "
                          "which makes our routes look longer to it (steers its traffic towards our other links)")
+    route_reflector_client: bool = Field(False, description="iBGP only: this neighbour is our route-reflector client, so we reflect "
+                                         "iBGP routes to and from it (the full-mesh rule is relaxed for it)")
 
     @field_validator("peer")
     @classmethod
@@ -233,8 +235,8 @@ class BgpNeighbor(Base):
 
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
-    AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: full mesh only, next-hop-self, no route
-    reflectors. No MED, communities, multihop or aggregation."""
+    AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
+    reflection (route_reflector_client), no clusters or confederations. No MED, communities, multihop or aggregation."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")

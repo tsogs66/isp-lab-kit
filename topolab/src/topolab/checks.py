@@ -346,12 +346,19 @@ def _check_ibgp_mesh(net: Net, rt: Router, n) -> list[D]:
             if m not in seen:
                 seen.add(m)
                 stack.append(m)
+    clients = {}                                   # reflector -> its clients
+    for r in seen:
+        clients[r] = {rt.resolve(r, nb.peer)[1] for nb in net.nodes[r].bgp.neighbors if nb.route_reflector_client}
+
+    def reflected(x, y):                           # a reflector peered with both, with at least one of them as its client, carries every route between them
+        return any(r not in (x, y) and {x, y} <= up.get(r, set()) and (x in c or y in c) for r, c in clients.items())
+
     out = []
     for m in sorted(seen):
-        if m > n.name and m not in up.get(n.name, ()):
+        if m > n.name and m not in up.get(n.name, ()) and not reflected(n.name, m):
             out.append(D("warning", "BGP-IBGP-NOT-FULL-MESH",
                          f"{n.name} and {m} are in the same iBGP group (AS{asn}) but have no session between them: routes one learns over iBGP "
-                         "are not passed to the other. Peer them directly (full mesh); route reflectors are not modelled", n.name))
+                         "are not passed to the other. Peer them directly (full mesh) or make a router between them a route reflector", n.name))
     return out
 
 

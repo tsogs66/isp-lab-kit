@@ -266,3 +266,38 @@ def test_as_path_is_not_extended_inside_the_as():
     best = Router(build(nodes, links).state()).bgp_best["a"]
     path = next(v[0] for p, v in best.items() if str(p) == "10.9.0.0/24")
     assert path == (65002,)
+
+
+def with_reflector(nodes, clients=("10.0.1.1", "10.0.2.2")):
+    for nb in next(n for n in nodes if n["name"] == "b")["bgp"]["neighbors"]:
+        nb["route_reflector_client"] = nb["peer"] in clients
+    return nodes
+
+
+def test_route_reflector_replaces_the_full_mesh():
+    nodes, links = ibgp_chain(mesh=False)                 # a - b - c, no a-c session
+    with_reflector(nodes)                                 # b reflects between its clients a and c
+    net = build(nodes, links)
+    v = net.state().probe("h1", "hx")
+    assert v.ok and v.path == ["h1", "a", "b", "c", "ext", "hx"]
+    assert net.state().probe("hx", "h1").ok
+    assert "BGP-IBGP-NOT-FULL-MESH" not in codes(nodes, links)
+
+
+def test_one_client_is_enough_but_no_client_is_not():
+    nodes, links = ibgp_chain(mesh=False)
+    with_reflector(nodes, clients=("10.0.1.1",))           # only a is a client; c is an ordinary iBGP peer of b
+    assert build(nodes, links).state().probe("h1", "hx").ok
+    assert "BGP-IBGP-NOT-FULL-MESH" not in codes(nodes, links)
+    nodes, links = ibgp_chain(mesh=False)
+    with_reflector(nodes, clients=())
+    assert not build(nodes, links).state().probe("h1", "hx").ok
+    assert "BGP-IBGP-NOT-FULL-MESH" in codes(nodes, links)
+
+
+def test_reflection_keeps_the_as_path_and_does_not_loop_back():
+    nodes, links = ibgp_chain(mesh=False)
+    with_reflector(nodes)
+    best = Router(build(nodes, links).state()).bgp_best
+    assert next(v[0] for p, v in best["a"].items() if str(p) == "10.9.0.0/24") == (65002,)
+    assert next(v[3] for p, v in best["c"].items() if str(p) == "10.1.0.0/24") == "b"        # learned from the reflector

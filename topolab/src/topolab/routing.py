@@ -220,8 +220,8 @@ class Router:
             have = {r.net for r in self.rib[n]}
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
             local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny)
-        # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP)}
-        best = {n: {p: ((), None, None, None, False) for p in local[n]} for n in nodes}
+        # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP, learned from a route-reflector client)}
+        best = {n: {p: ((), None, None, None, False, False) for p in local[n]} for n in nodes}
         for _ in range(32):
             changed = False
             cand = {n: {} for n in nodes}
@@ -230,11 +230,13 @@ class Router:
                     # a exports to b
                     out = dict(best[a])
                     if nb_a.default_originate:
-                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None, False)
+                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None, False, False)
                     internal = cfg[a].asn == cfg[b].asn
-                    for pfx, (path, _via, rel_from, _frm, from_ibgp) in out.items():
-                        if internal and from_ibgp:
-                            continue                     # iBGP rule: never pass an iBGP-learned route to another iBGP peer
+                    for pfx, (path, _via, rel_from, frm, from_ibgp, from_client) in out.items():
+                        if internal and from_ibgp and not (from_client or nb_a.route_reflector_client):
+                            continue                     # iBGP rule: an iBGP-learned route goes on only if we are a route reflector for it
+                        if internal and from_ibgp and frm == b:
+                            continue
                         if covered(pfx, nb_a.export_deny):
                             continue
                         if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
@@ -247,13 +249,13 @@ class Router:
                         cur = cand[b].get(pfx)
                         if cur is None or k < cur[0]:
                             rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
-                            cand[b][pfx] = (k, newpath, via, rel, a, internal)
+                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client)
             new = {}
             for n in nodes:
-                cur = {p: ((), None, None, None, False) for p in local[n]}
-                for pfx, (_k, path, via, rel, frm, ib) in cand[n].items():
+                cur = {p: ((), None, None, None, False, False) for p in local[n]}
+                for pfx, (_k, path, via, rel, frm, ib, fc) in cand[n].items():
                     if pfx not in cur:
-                        cur[pfx] = (path, via, rel, frm, ib)
+                        cur[pfx] = (path, via, rel, frm, ib, fc)
                 new[n] = cur
             if new != best:
                 best, changed = new, True
@@ -261,7 +263,7 @@ class Router:
                 break
         self.bgp_best = best
         for n in nodes:
-            for pfx, (path, via, _rel, _frm, ib) in best[n].items():
+            for pfx, (path, via, _rel, _frm, ib, _fc) in best[n].items():
                 if via is not None:
                     self.rib[n].append(Rt(pfx, via, None, DIST["ibgp" if ib else "bgp"], len(path), "bgp"))
 
