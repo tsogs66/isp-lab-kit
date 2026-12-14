@@ -252,7 +252,7 @@ class Router:
                     # a exports to b
                     out = dict(best[a])
                     if nb_a.default_originate:
-                        out[ipaddress.ip_network("0.0.0.0/0")] = ((), None, None, None, False, False)
+                        out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False)
                     internal = cfg[a].asn == cfg[b].asn
                     for pfx, (path, _via, rel_from, frm, from_ibgp, from_client) in out.items():
                         if internal and from_ibgp and not (from_client or nb_a.route_reflector_client):

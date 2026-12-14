@@ -7,6 +7,7 @@ adopt and provision backends, have never been run against real devices or infras
 ## Unreleased: routing and tooling (PRs #39 to #50)
 
 ### Routing engine
+- **BGP over IPv6**: eBGP sessions over v6 addresses and v6 prefixes were already handled; `default_originate` now originates `::/0` for a v6 peer (it always sent `0.0.0.0/0`). Native config for v6 BGP is not generated. Tests in `tests/test_bgp_v6.py`.
 - **IPv6 OSPF**: OSPF runs as separate v4 and v6 instances. v6 prefixes get v6 next hops, v6-only links form adjacencies, v4-only links carry no v6 routes, and `default_originate` also originates `::/0`.
 - **BGP-lite (eBGP)**: sessions need both ends configured with matching AS numbers; shortest AS path, AS-path loop
   prevention, `import_deny` / `export_deny` prefix lists, `default_originate`, customer / provider / peer export policy
