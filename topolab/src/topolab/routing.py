@@ -166,33 +166,39 @@ class Router:
             nets |= self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
             advertise[n] = nets
         for src in nodes:
-            dist, first = {src: 0}, {}
-            pq = [(0, src, None)]
-            seen = set()
-            while pq:
-                d, n, fh = heapq.heappop(pq)
-                if n in seen:
+            dist = {src: 0}
+            pq = [(0, src)]
+            done = set()
+            while pq:                                  # shortest distances (every hop costs 10)
+                d, n = heapq.heappop(pq)
+                if n in done:
                     continue
-                seen.add(n)
-                if fh:
-                    first[n] = fh
+                done.add(n)
+                for m, _ip in adj[n]:
+                    if m not in done and (m not in dist or d + 10 < dist[m]):
+                        dist[m] = d + 10
+                        heapq.heappush(pq, (d + 10, m))
+            first = {}                                  # node -> every first-hop address that lies on some shortest path (ECMP)
+            for n in sorted(dist, key=dist.get):
                 for m, ip in adj[n]:
-                    nd = d + 10
-                    if m not in seen and (m not in dist or nd < dist[m]):
-                        dist[m] = nd
-                        heapq.heappush(pq, (nd, m, fh or ip))
+                    if dist.get(m) == dist[n] + 10:
+                        first.setdefault(m, set()).update({ip} if n == src else first.get(n, set()))
             have = {r.net for r in self.rib[src] if r.src == "connected"}
-            best = {}
+            best = {}                                   # prefix -> (cost, set of first hops)
             for o, nets in advertise.items():
                 if o == src or o not in first:
                     continue
                 for pfx in nets:
                     if pfx in have:
                         continue
-                    if pfx not in best or dist[o] < best[pfx][0]:
-                        best[pfx] = (dist[o], first[o])
-            for pfx, (cost, via) in best.items():
-                self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
+                    cur = best.get(pfx)
+                    if cur is None or dist[o] < cur[0]:
+                        best[pfx] = (dist[o], set(first[o]))
+                    elif dist[o] == cur[0]:
+                        cur[1].update(first[o])
+            for pfx, (cost, vias) in best.items():
+                for via in sorted(vias, key=ipaddress.ip_address):
+                    self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
 
     def _bgp(self):
         """BGP-lite. Sessions need both ends configured, the right remote AS, a live shared segment and living nodes.
@@ -290,6 +296,52 @@ class Router:
         if dead_via:
             return None, f"{node}: next hop {dead_via} for {dst_ip} is down/unreachable and no other route matches", "nexthop"
         return None, f"{node}: no route to {dst_ip}", "no-route"
+
+    def lookup_all(self, node, dst_ip):
+        """Every usable route of the best tier (same prefix length, distance and metric): the equal-cost choices at this node."""
+        d = ipaddress.ip_address(dst_ip)
+        tier, found = None, []
+        for r in self.rib[node]:
+            if d.version != r.net.version or d not in r.net:
+                continue
+            key = (r.net.prefixlen, r.distance, r.metric)
+            if tier is not None and key != tier:
+                if found:
+                    break
+                continue
+            if r.src == "connected":
+                who = self.owner(r.seg, dst_ip)
+                if who is None:
+                    continue
+                found.append((r, r.seg, who))
+            else:
+                seg, who = self.resolve(node, r.via)
+                if who is None or who == node:
+                    continue
+                if r.monitor and not self.forward(who, None, r.monitor).ok:
+                    continue
+                found.append((r, seg, who))
+            tier = key
+        return found
+
+    def paths(self, src, dst, limit=16):
+        """Every equal-cost path from src to a live address of dst (topology only: ACLs and NAT are not applied)."""
+        out = []
+        for ip in sorted(self.ips.get(dst, ())):
+            def walk(cur, hops):
+                if len(out) >= limit or len(hops) > TTL:
+                    return
+                if ip in self.ips.get(cur, ()):
+                    out.append(list(hops))
+                    return
+                for _r, _seg, nxt in self.lookup_all(cur, ip):
+                    if nxt not in hops:
+                        walk(nxt, hops + [nxt])
+            if src in self.alive:
+                walk(src, [src])
+            if out:
+                break
+        return out
 
     # ------------------------------------------------------------ ACL
     def acl_permits(self, node, src, dst, proto, port) -> bool:
