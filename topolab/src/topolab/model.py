@@ -225,6 +225,9 @@ class BgpNeighbor(Base):
                          "which makes our routes look longer to it (steers its traffic towards our other links)")
     med: int = Field(0, ge=0, le=4294967295, description="MED we send to this neighbour (eBGP): lower is preferred by it, but only "
                      "between routes from the same neighbouring AS, after local-pref and AS-path length")
+    community: list[Literal["no-export", "no-advertise"]] = Field(
+        default_factory=list, description="well-known communities attached to routes we send to this neighbour: no-export keeps them inside "
+        "the receiving AS (no eBGP re-advertisement), no-advertise stops them at the receiver")
     route_reflector_client: bool = Field(False, description="iBGP only: this neighbour is our route-reflector client, so we reflect "
                                          "iBGP routes to and from it (the full-mesh rule is relaxed for it)")
 
@@ -244,7 +247,7 @@ class BgpNeighbor(Base):
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
     AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
-    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath. No communities, multihop or aggregation."""
+    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities, multihop or aggregation."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")

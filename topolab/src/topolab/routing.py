@@ -260,7 +260,7 @@ class Router:
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
             local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny)
         # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP, learned from a route-reflector client)}
-        best = {n: {p: ((), None, None, None, False, False) for p in local[n]} for n in nodes}
+        best = {n: {p: ((), None, None, None, False, False, frozenset()) for p in local[n]} for n in nodes}
         for _ in range(32):
             changed = False
             cand = {n: {} for n in nodes}
@@ -270,9 +270,11 @@ class Router:
                     # a exports to b
                     out = dict(best[a])
                     if nb_a.default_originate:
-                        out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False)
+                        out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False, frozenset())
                     internal = cfg[a].asn == cfg[b].asn
-                    for pfx, (path, _via, rel_from, frm, from_ibgp, from_client) in out.items():
+                    for pfx, (path, _via, rel_from, frm, from_ibgp, from_client, comms) in out.items():
+                        if "no-advertise" in comms or ("no-export" in comms and not internal):
+                            continue                     # well-known communities stop the route here / at the AS border
                         if internal and from_ibgp and not (from_client or nb_a.route_reflector_client):
                             continue                     # iBGP rule: an iBGP-learned route goes on only if we are a route reflector for it
                         if internal and from_ibgp and frm == b:
@@ -291,13 +293,13 @@ class Router:
                         cur = cand[b].get(pfx)
                         if cur is None or self._bgp_better(k, cur[0]):
                             rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
-                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client)
+                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, comms | frozenset(nb_a.community))
             new = {}
             for n in nodes:
-                cur = {p: ((), None, None, None, False, False) for p in local[n]}
-                for pfx, (_k, path, via, rel, frm, ib, fc) in cand[n].items():
+                cur = {p: ((), None, None, None, False, False, frozenset()) for p in local[n]}
+                for pfx, (_k, path, via, rel, frm, ib, fc, cm) in cand[n].items():
                     if pfx not in cur:
-                        cur[pfx] = (path, via, rel, frm, ib, fc)
+                        cur[pfx] = (path, via, rel, frm, ib, fc, cm)
                 new[n] = cur
             if new != best:
                 best, changed = new, True
@@ -305,7 +307,7 @@ class Router:
                 break
         self.bgp_best = best
         for n in nodes:
-            for pfx, (path, via, _rel, _frm, ib, _fc) in best[n].items():
+            for pfx, (path, via, _rel, _frm, ib, _fc, _cm) in best[n].items():
                 if via is None:
                     continue
                 dist = DIST["ibgp" if ib else "bgp"]
