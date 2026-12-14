@@ -200,6 +200,14 @@
           "title": "Prepend",
           "type": "integer"
         },
+        "med": {
+          "default": 0,
+          "description": "MED we send to this neighbour (eBGP): lower is preferred by it, but only between routes from the same neighbouring AS, after local-pref and AS-path length",
+          "maximum": 4294967295,
+          "minimum": 0,
+          "title": "Med",
+          "type": "integer"
+        },
         "route_reflector_client": {
           "default": false,
           "description": "iBGP only: this neighbour is our route-reflector client, so we reflect iBGP routes to and from it (the full-mesh rule is relaxed for it)",

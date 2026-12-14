@@ -222,6 +222,15 @@ class Router:
                 for via in sorted(vias, key=ipaddress.ip_address):
                     self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
 
+    @staticmethod
+    def _bgp_better(k, cur):
+        """Local-pref, AS-path length, then MED (only between routes from the same neighbouring AS), then eBGP over iBGP, then lowest address."""
+        if k[:2] != cur[:2]:
+            return k[:2] < cur[:2]
+        if k[5] is not None and k[5] == cur[5] and k[4] != cur[4]:
+            return k[4] < cur[4]
+        return k[2:4] < cur[2:4]
+
     def _bgp(self):
         """BGP-lite. Sessions need both ends configured, the right remote AS, a live shared segment and living nodes.
         Then path-vector propagation to a fixed point."""
@@ -273,9 +282,10 @@ class Router:
                         if (not internal and cfg[b].asn in newpath) or covered(pfx, nb_b.import_deny):
                             continue
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
-                        k = (-nb_b.local_pref, len(newpath), int(internal), ipaddress.ip_address(via))
+                        k = (-nb_b.local_pref, len(newpath), int(internal), ipaddress.ip_address(via),
+                             0 if internal else nb_a.med, None if internal else newpath[0])
                         cur = cand[b].get(pfx)
-                        if cur is None or k < cur[0]:
+                        if cur is None or self._bgp_better(k, cur[0]):
                             rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
                             cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client)
             new = {}
