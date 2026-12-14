@@ -17,7 +17,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr
 vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (default: true for router/firewall/bng/isp/internet),
-`gateway` (= default route), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `acl`/`acl_default`, `services[]`, `tags`.
+`gateway` (= default route, IPv4 or IPv6), `gateway6` (IPv6 default for a dual-stack node with an IPv4 `gateway`), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `acl`/`acl_default`, `services[]`, `tags`.
 
 ## Interface
 | field | meaning |

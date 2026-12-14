@@ -138,6 +138,8 @@ def _linux_exec(net: Net, n, ifmap, lacp: str = "802.3ad") -> list[str]:
         cmds.append("sysctl -w net.ipv4.ip_forward=1")
     if n.gateway:
         cmds.append(f"ip route replace default via {n.gateway}")
+    if n.gateway6:
+        cmds.append(f"ip -6 route replace default via {n.gateway6}")
     cmds += [f"ip route replace {r.prefix} via {r.via} metric {r.metric or 1}" for r in n.routes]
     for x in n.nat:
         eff = next((i for i in n.interfaces if i.name == x), None)

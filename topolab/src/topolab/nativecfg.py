@@ -289,7 +289,9 @@ def _vyos(cx: _Ctx) -> Config:
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: monitor {r.monitor} (gateway failover) has no plain static-route equivalent in VyOS; use `set load-balancing wan` health checks")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
-        ln.append(f"set protocols static route 0.0.0.0/0 next-hop {n.gateway}")
+        ln.append(f"set protocols static route{'6' if ':' in n.gateway else ''} {'::/0' if ':' in n.gateway else '0.0.0.0/0'} next-hop {n.gateway}")
+    if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):
+        ln.append(f"set protocols static route6 ::/0 next-hop {n.gateway6}")
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
         ln = [f"set protocols ospf area 0 network {p}" for p in (n.ospf.networks or cx.networks())]
@@ -412,7 +414,9 @@ def _ros(cx: _Ctx) -> Config:
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: check-gateway=ping tests the next hop only; the monitor address {r.monitor} is not pinged (use a recursive route or Netwatch for that)")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
-        ln.append(f"/ip route add dst-address=0.0.0.0/0 gateway={n.gateway}")
+        ln.append(f"/{'ipv6' if ':' in n.gateway else 'ip'} route add dst-address={'::/0' if ':' in n.gateway else '0.0.0.0/0'} gateway={n.gateway}")
+    if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):
+        ln.append(f"/ipv6 route add dst-address=::/0 gateway={n.gateway6}")
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
         rid = _router_id(cx)
@@ -588,6 +592,8 @@ def _linux(cx: _Ctx) -> Config:
         ln.append(f"ip route replace {r.prefix} via {r.via}" + (f" metric {r.metric}" if r.metric else ""))
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
         ln.append(f"ip route replace default via {n.gateway}")
+    if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):
+        ln.append(f"ip -6 route replace default via {n.gateway6}")
     S("static and default routes (persist them in your network config)", ln)
     ln = []
     for x in cx.l3:

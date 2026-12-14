@@ -126,6 +126,8 @@ class Router:
         if node.gateway:
             v6 = ":" in node.gateway
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
+        if node.gateway6:
+            rib.append(Rt(ipaddress.ip_network("::/0"), node.gateway6, None, 1, 0, "static"))
         return rib
 
     def _redistributed(self, n, protos, deny=()):

@@ -297,7 +297,8 @@ class Node(Base):
     model: Optional[str] = Field(None, description="hardware model, e.g. a catalog id")
     image: Optional[str] = Field(None, description="container/VM image override")
     forwards: Optional[bool] = Field(None, description="routes between its L3 interfaces; default by role")
-    gateway: Optional[str] = Field(None, description="default gateway of non-routing nodes")
+    gateway: Optional[str] = Field(None, description="default gateway of non-routing nodes (IPv4 or IPv6)")
+    gateway6: Optional[str] = Field(None, description="IPv6 default gateway for a dual-stack node whose `gateway` is IPv4")
     ha_group: Optional[str] = None
     stp: StpConfig = Field(default_factory=StpConfig)
     interfaces: list[Interface] = Field(default_factory=list)
@@ -316,6 +317,22 @@ class Node(Base):
     @classmethod
     def _gw(cls, s):
         return _ip_addr(s) if s is not None else s
+
+    @field_validator("gateway6")
+    @classmethod
+    def _gw6(cls, s):
+        if s is None:
+            return s
+        s = _ip_addr(s)
+        if ipaddress.ip_address(s).version != 6:
+            raise ValueError(f"gateway6 must be an IPv6 address, got {s}")
+        return s
+
+    @model_validator(mode="after")
+    def _one_gw_per_family(self):
+        if self.gateway6 and self.gateway and ipaddress.ip_address(self.gateway).version == 6:
+            raise ValueError("`gateway` is already IPv6; use gateway6 only next to an IPv4 gateway")
+        return self
 
 
 class Link(Base):

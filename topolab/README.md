@@ -93,7 +93,7 @@ CHANGELOG.md           what changed recently (routing, commands, UI)
 * **ACLs are simple:** first-match on src/dst/proto/dst-port at forwarding nodes, replies of permitted flows pass. No zones,
   interface direction, or NAT-before-filter ordering. The kit's `netbuilder/backend/fwmodel.py` is richer and not yet imported.
 * STP is a single-instance RSTP model (no MSTP/PVST instances, timers, convergence time).
-* IPv4 is the tested path; IPv6 has OSPF-style dynamic routing only (no v6 checks, no native OSPFv3 config).
+* IPv4 is the tested path. IPv6 has OSPF-style and BGP routing, a `gateway6` default for dual-stack hosts and an `L3-GW-FAMILY` hint, but no other v6-specific checks and no native OSPFv3 or v6 BGP config.
 * **The Containerlab and Proxmox backends have never been run against a live containerlab / Proxmox host** (the sandbox
   has neither). They are covered by structure tests and a fake command runner; the web UI was exercised in a real browser. pfSense/OPNsense are exported as Linux
   stand-ins, RouterOS/VyOS get kind + links but no config, VIPs are plain secondary addresses (no CARP/VRRP failover); on Proxmox LACP LAGs become static bonds and
