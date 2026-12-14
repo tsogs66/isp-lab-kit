@@ -147,6 +147,14 @@ def cmd_trace(a) -> int:
     return 0 if v.ok else 1
 
 
+def cmd_diff(a) -> int:
+    from .diffing import diff, render
+    old, new = _load(argparse.Namespace(file=a.old)), _load(argparse.Namespace(file=a.new))
+    d = diff(old, new)
+    print(json.dumps(d, indent=2) if a.json else render(d))
+    return 1 if d["regressions"] else 0
+
+
 def cmd_scenario(a) -> int:
     net = _load(a)
     res = run_scenarios(net, a.name)
@@ -498,6 +506,12 @@ def main(argv=None) -> int:
     s.add_argument("--fail-link", action="append")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_trace)
+
+    s = sub.add_parser("diff", help="compare two topology files: links, routes, intents, diagnostics, single points of failure (exit 1 on a regression)")
+    s.add_argument("old")
+    s.add_argument("new")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_diff)
 
     s = sub.add_parser("stp", help="root bridge and blocked ports")
     s.add_argument("file")
