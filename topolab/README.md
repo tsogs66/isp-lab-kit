@@ -29,7 +29,7 @@ topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
-topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags)
+topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path)
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # Containerlab: apply failures, probe, diff vs model
@@ -86,7 +86,7 @@ docs/ROADMAP.md        what is deliberately not done yet
 * **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (hop-count SPF, connected-prefix
   advertisement, optional `default_originate`) and **BGP-lite** (eBGP, plus iBGP as a full mesh or with a route reflector, next-hop-self: both ends must be configured, local-pref, shortest AS path
   (with prepending), AS-path loop prevention, prefix deny lists, `default_originate`, customer/provider/peer export policy; no MED,
-  communities, route-reflector clusters, loopback peering, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. No ECMP, policy routing, IPv6 routing or
+  communities, route-reflector clusters, loopback peering, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. OSPF installs every equal-cost next hop (ECMP) and `trace --all` lists the paths; there is no per-flow hashing or BGP multipath. No policy routing, IPv6 routing or
   convergence timing. A static route with a dead next hop is skipped (assumes gateway tracking); `monitor:` models checking
   an address beyond the next hop.
 * **ACLs are simple:** first-match on src/dst/proto/dst-port at forwarding nodes, replies of permitted flows pass. No zones,

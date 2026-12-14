@@ -9,7 +9,7 @@ command (live diff). Next:
 1. **Run it for real.** Execute `topolab proxmox up/run` on a Proxmox host and `topolab run --deploy` on a containerlab host, fix what breaks, then add native
    config for the node kinds that are only stand-ins today (CARP/keepalived VIPs, FRR gateway tracking, VyOS, RouterOS)
    and `tc netem` loss/latency/flap injection.
-2. **BGP** (done in v0.3 as eBGP-lite: sessions, prefix filters, relationships, route-leak check). Redistribution between connected/static/OSPF/BGP is in too, with prefix deny lists. Local-pref and AS-path prepending are in. iBGP is in as a full mesh with next-hop-self. Route reflectors (one level) are in too. Still open: reflector clusters, loopback peering, MED/communities, route tags and metrics, ECMP.
+2. **BGP** (done in v0.3 as eBGP-lite: sessions, prefix filters, relationships, route-leak check). Redistribution between connected/static/OSPF/BGP is in too, with prefix deny lists. Local-pref and AS-path prepending are in. iBGP is in as a full mesh with next-hop-self. Route reflectors (one level) are in too. OSPF ECMP is in (all equal-cost next hops, `trace --all`). Still open: BGP multipath, per-flow hashing, reflector clusters, loopback peering, MED/communities, route tags and metrics.
 3. **Richer firewall policy.** Import the kit's `netbuilder/backend/fwmodel.py` flow engine (zones, interface direction).
 4. **Vendor VMs on Proxmox.** Configure pfSense/RouterOS/VyOS guests (today they are wired only); libvirt backend.
 5. **UI editing.** The page edits YAML text; add drag-to-connect on the diagram, an interface editor and per-node config view.
