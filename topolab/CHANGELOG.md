@@ -7,6 +7,7 @@ adopt and provision backends, have never been run against real devices or infras
 ## Unreleased: routing and tooling (PRs #39 to #50)
 
 ### Routing engine
+- **Dual-stack gateways**: `gateway6` gives a host an IPv6 default next to its IPv4 `gateway`. The gateway checks run per family, `L3-GW-FAMILY` (info) flags a family with addresses but no default, and the Linux, VyOS and RouterOS configs and the `export` script emit the v6 default. A v6 `gateway` now produces a v6 default in native configs (it used to write `0.0.0.0/0`). Switch configs still only emit `gateway`.
 - **BGP MED**: `med` per neighbour (sent on eBGP export). Best path is now local-pref, AS-path length, MED (only between routes from the same neighbouring AS), eBGP over iBGP, lowest neighbour address. MED is not carried across iBGP. VyOS, FRR and RouterOS configs set it with the outbound route-map or filter.
 - **OSPF external metric**: `redistribute_metric` (default 20) is added to the SPF distance of redistributed routes and `0.0.0.0/0`/`::/0` from `default_originate`, so a lower metric wins between two redistributing routers. Emitted into the VyOS and FRR configs when not 20 (a note for RouterOS). The default changes displayed metrics of redistributed routes from the bare SPF cost to cost + 20.
 - **BGP over IPv6**: eBGP sessions over v6 addresses and v6 prefixes were already handled; `default_originate` now originates `::/0` for a v6 peer (it always sent `0.0.0.0/0`). Native config for v6 BGP is not generated. Tests in `tests/test_bgp_v6.py`.

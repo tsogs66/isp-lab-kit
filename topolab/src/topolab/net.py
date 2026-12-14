@@ -301,10 +301,10 @@ class State:
         if not net.forwards(src):
             if any(dst in self.members.get(s, ()) for s in start):
                 return True
-            gw = net.nodes[src].gateway
+            gw = {g for g in (net.nodes[src].gateway, net.nodes[src].gateway6) if g}
             if not gw:
                 return False
-            gws = {o.node for s in start for o in self.owned.get(s, ()) if o.ip == gw and o.node != src and net.forwards(o.node)}
+            gws = {o.node for s in start for o in self.owned.get(s, ()) if o.ip in gw and o.node != src and net.forwards(o.node)}
             if not gws:
                 return False
             start = set().union(*(self.attach[g] for g in gws))

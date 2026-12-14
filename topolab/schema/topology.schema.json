@@ -716,8 +716,21 @@
             }
           ],
           "default": null,
-          "description": "default gateway of non-routing nodes",
+          "description": "default gateway of non-routing nodes (IPv4 or IPv6)",
           "title": "Gateway"
+        },
+        "gateway6": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "IPv6 default gateway for a dual-stack node whose `gateway` is IPv4",
+          "title": "Gateway6"
         },
         "ha_group": {
           "anyOf": [

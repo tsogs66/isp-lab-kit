@@ -186,19 +186,24 @@ def check_l3(net: Net) -> list[D]:
             for v in s.vips:
                 if not any(ipaddress.ip_address(v) in x for x in nets_):
                     out.append(D("error", "L3-VIP-SUBNET", f"{n.name} svi {s.vlan}: VIP {v} is not in any address subnet", n.name))
-        # gateway
-        if n.gateway and n.name in net.nodes:
+        # gateway (one per address family)
+        for gw in [g for g in (n.gateway, n.gateway6) if g]:
             segs = st.attach.get(n.name, set())
-            own_nets = [ipaddress.ip_interface(o.ip + "/32").ip for s in segs for o in st.owned.get(s, ()) if o.node == n.name]
-            on_link = [o for s in segs for o in st.owned.get(s, ()) if o.ip == n.gateway and o.node != n.name]
+            on_link = [o for s in segs for o in st.owned.get(s, ()) if o.ip == gw and o.node != n.name]
             if not segs:
                 out.append(D("warning", "L3-GW-NOLINK", f"{n.name} has a gateway but no cabled L3 interface", n.name))
             elif not on_link:
-                out.append(D("error", "L3-GW-UNOWNED", f"{n.name}: gateway {n.gateway} is not configured on any node in the same L2 segment", n.name))
+                out.append(D("error", "L3-GW-UNOWNED", f"{n.name}: gateway {gw} is not configured on any node in the same L2 segment", n.name))
             elif not any(net.forwards(o.node) for o in on_link):
-                out.append(D("error", "L3-GW-NOFORWARD", f"{n.name}: gateway {n.gateway} is on a node that does not forward", n.name))
-        if net.forwards(n.name) is False and n.role in ("server", "host", "client", "cpe") and not n.gateway:
+                out.append(D("error", "L3-GW-NOFORWARD", f"{n.name}: gateway {gw} is on a node that does not forward", n.name))
+        if net.forwards(n.name) is False and n.role in ("server", "host", "client", "cpe") and not (n.gateway or n.gateway6):
             out.append(D("warning", "L3-NO-GATEWAY", f"{n.name} ({n.role}) has no default gateway: it can only talk inside its own segment", n.name))
+        if net.forwards(n.name) is False and n.role in ("server", "host", "client", "cpe") and (n.gateway or n.gateway6):
+            have = {ipaddress.ip_address(g).version for g in (n.gateway, n.gateway6) if g}
+            addr = {ipaddress.ip_interface(a).version for i in n.interfaces for a in i.addresses}
+            for ver in sorted(addr - have):
+                out.append(D("info", "L3-GW-FAMILY", f"{n.name} has IPv{ver} addresses but no IPv{ver} default gateway ({'gateway6' if ver == 6 else 'gateway'}): "
+                                                    f"it can only talk to IPv{ver} hosts in its own segment", n.name))
         if not n.interfaces and n.name not in {x for li in net.links for x in (li.a_node, li.b_node)}:
             out.append(D("info", "REF-ISOLATED", f"{n.name} has no interfaces or links", n.name))
     return out
