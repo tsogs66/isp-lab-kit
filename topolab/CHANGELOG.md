@@ -7,6 +7,7 @@ adopt and provision backends, have never been run against real devices or infras
 ## Unreleased: routing and tooling (PRs #39 to #50)
 
 ### Routing engine
+- **Floating static routes**: `routes[].distance` (1-255, default 1) sets the administrative distance, so a static route can back up OSPF (110) or BGP (20/200) and takes over when they withdraw. VyOS and RouterOS configs write it as `distance` (before, they wrote `metric` there; that is kept when `distance` is left at 1). The Linux config adds a note, since the kernel route has no distance.
 - **BGP multipath**: `maximum_paths` (default 1) installs up to N equal paths (same local-pref, AS-path length and type; MED-equal inside one neighbouring AS), so `trace --all` shows both. Emitted as `maximum-paths` in the VyOS and FRR configs, with a note for RouterOS and pfSense.
 - **Dual-stack gateways**: `gateway6` gives a host an IPv6 default next to its IPv4 `gateway`. The gateway checks run per family, `L3-GW-FAMILY` (info) flags a family with addresses but no default, and the Linux, VyOS and RouterOS configs and the `export` script emit the v6 default. A v6 `gateway` now produces a v6 default in native configs (it used to write `0.0.0.0/0`). Switch configs still only emit `gateway`.
 - **BGP MED**: `med` per neighbour (sent on eBGP export). Best path is now local-pref, AS-path length, MED (only between routes from the same neighbouring AS), eBGP over iBGP, lowest neighbour address. MED is not carried across iBGP. VyOS, FRR and RouterOS configs set it with the outbound route-map or filter.

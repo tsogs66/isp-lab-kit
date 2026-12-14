@@ -167,6 +167,8 @@ class Route(Base):
     prefix: str
     via: str
     metric: int = Field(0, description="lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)")
+    distance: int = Field(1, ge=1, le=255, description="administrative distance (default 1). A floating static route uses a value above the "
+                          "dynamic protocol it backs up, e.g. 200 behind OSPF (110) or eBGP (20)")
     monitor: Optional[str] = Field(None, description="address beyond the next hop that must answer for this route to be used "
                                    "(gateway monitoring: pfSense dpinger, RouterOS check-gateway)")
 
