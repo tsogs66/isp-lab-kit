@@ -87,13 +87,13 @@ CHANGELOG.md           what changed recently (routing, commands, UI)
 * **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (shortest path by per-interface `ospf_cost`, default 10, connected-prefix
   advertisement, optional `default_originate`) and **BGP-lite** (eBGP, plus iBGP as a full mesh or with a route reflector, next-hop-self: both ends must be configured, local-pref, shortest AS path
   (with prepending), AS-path loop prevention, prefix deny lists, `default_originate`, customer/provider/peer export policy; no MED,
-  communities, route-reflector clusters, loopback peering, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. OSPF installs every equal-cost next hop (ECMP) and `trace --all` lists the paths; there is no per-flow hashing or BGP multipath. No policy routing, IPv6 routing or
+  communities, route-reflector clusters, loopback peering, multipath or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); no route tags or metrics and mutual redistribution is iterated up to 4 rounds. OSPF installs every equal-cost next hop (ECMP) and `trace --all` lists the paths; there is no per-flow hashing or BGP multipath. OSPF runs as separate IPv4 and IPv6 instances (v6 next hops, v6-only links, `::/0` default), but BGP, static v6 checks and native v6 OSPF config are IPv4-centric. No policy routing or
   convergence timing. A static route with a dead next hop is skipped (assumes gateway tracking); `monitor:` models checking
   an address beyond the next hop.
 * **ACLs are simple:** first-match on src/dst/proto/dst-port at forwarding nodes, replies of permitted flows pass. No zones,
   interface direction, or NAT-before-filter ordering. The kit's `netbuilder/backend/fwmodel.py` is richer and not yet imported.
 * STP is a single-instance RSTP model (no MSTP/PVST instances, timers, convergence time).
-* IPv4 is the tested path; IPv6 addresses parse but IPv6-specific checks and routing do not exist.
+* IPv4 is the tested path; IPv6 has OSPF-style dynamic routing only (no v6 checks, no native OSPFv3 config).
 * **The Containerlab and Proxmox backends have never been run against a live containerlab / Proxmox host** (the sandbox
   has neither). They are covered by structure tests and a fake command runner; the web UI was exercised in a real browser. pfSense/OPNsense are exported as Linux
   stand-ins, RouterOS/VyOS get kind + links but no config, VIPs are plain secondary addresses (no CARP/VRRP failover); on Proxmox LACP LAGs become static bonds and

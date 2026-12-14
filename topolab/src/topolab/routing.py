@@ -151,6 +151,11 @@ class Router:
         nodes = [n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled]
         if not nodes:
             return
+        for ver in (4, 6):
+            self._ospf_family(nodes, ver)
+
+    def _ospf_family(self, nodes, ver):
+        """OSPFv2 (ver 4) and OSPFv3-style (ver 6) run as separate instances: adjacency, cost and next hops are per family."""
         adj = {n: [] for n in nodes}   # n -> (neighbour, neighbour ip on shared segment, cost out of n's interface)
         for seg, members in self.st.members.items():
             ms = [m for m in members if m in adj]
@@ -158,11 +163,13 @@ class Router:
                 for b in ms:
                     if a == b:
                         continue
-                    nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net}
+                    nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net and ipaddress.ip_network(o.net).version == ver}
                     for o in self.st.owned.get(seg, ()):
                         if o.node == b and not o.vip and o.net in nets_a:
                             adj[a].append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
+        if not any(adj.values()):
+            return
         advertise = {}
         for n in nodes:
             cfg = self.net.nodes[n].ospf
@@ -171,8 +178,9 @@ class Router:
             nets = {ipaddress.ip_network(x) for x in nets}
             if cfg.default_originate:
                 nets.add(ipaddress.ip_network("0.0.0.0/0"))
+                nets.add(ipaddress.ip_network("::/0"))
             nets |= self._redistributed(n, cfg.redistribute, cfg.redistribute_deny)
-            advertise[n] = nets
+            advertise[n] = {p for p in nets if p.version == ver}
         for src in nodes:
             dist = {src: 0}
             pq = [(0, src)]
