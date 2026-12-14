@@ -10,6 +10,7 @@ from .export import dump_containerlab, to_mermaid
 from .loader import TopologyError, from_dict
 from .net import Net
 from .reach import blast, resolve_intents, run_scenarios
+from .routing import Router
 from .stp import run_stp
 
 MAX_BLAST_ELEMENTS = 400
@@ -69,6 +70,9 @@ def analyze(text: str, fail=()) -> dict:
         "scenarios": [{"name": r.name, "passed": r.passed, "checks": [{"text": t, "ok": ok} for t, ok in r.checks]} for r in run_scenarios(net)],
         "failed": {"nodes": fn, "links": fl},
     }
+    rt = Router(st)
+    out["routes"] = {n: {"routes": rt.table(n), "bgp": rt.bgp_summary(n)}
+                     for n in sorted(rt.rib) if rt.rib[n] and net.forwards(n)}
     if len(net.nodes) + len(net.links) <= MAX_BLAST_ELEMENTS:
         rep = blast(net)
         out["blast"] = {"impacts": [{"failed": i.failed, "lost": i.lost} for i in rep.impacts if i.lost],
