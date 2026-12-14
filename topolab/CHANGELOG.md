@@ -7,6 +7,7 @@ adopt and provision backends, have never been run against real devices or infras
 ## Unreleased: routing and tooling (PRs #39 to #50)
 
 ### Routing engine
+- **IPv6 OSPF**: OSPF runs as separate v4 and v6 instances. v6 prefixes get v6 next hops, v6-only links form adjacencies, v4-only links carry no v6 routes, and `default_originate` also originates `::/0`.
 - **BGP-lite (eBGP)**: sessions need both ends configured with matching AS numbers; shortest AS path, AS-path loop
   prevention, `import_deny` / `export_deny` prefix lists, `default_originate`, customer / provider / peer export policy
   (no transit leak between providers). Admin distance 20. (#39)
@@ -37,7 +38,7 @@ reflection and a few filter hooks are notes to apply by hand, not generated comm
 
 ### Still not modelled
 OSPF areas, BGP MED / communities / multipath / aggregation / loopback peering / reflector clusters, route tags and
-metrics on redistribution, per-flow load sharing, IPv6 routing, convergence timing.
+metrics on redistribution, per-flow load sharing, IPv6 BGP and native OSPFv3 config, convergence timing.
 
 ## Earlier work
 The static analysis engine, Containerlab / Proxmox / adopt / provision backends, web UI (lab, office and city views),
