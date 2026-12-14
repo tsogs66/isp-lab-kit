@@ -73,7 +73,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. No MED, communities, multihop or aggregation.",
+      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath. No communities, multihop or aggregation.",
       "properties": {
         "enabled": {
           "default": true,
@@ -100,6 +100,14 @@
           },
           "title": "Neighbors",
           "type": "array"
+        },
+        "maximum_paths": {
+          "default": 1,
+          "description": "install up to this many equal-cost BGP paths (same local-pref, AS-path length and type, MED-equal within one neighbouring AS): ECMP over BGP",
+          "maximum": 16,
+          "minimum": 1,
+          "title": "Maximum Paths",
+          "type": "integer"
         },
         "redistribute": {
           "description": "also originate these routes of this node into BGP",

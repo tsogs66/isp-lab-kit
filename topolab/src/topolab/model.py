@@ -242,11 +242,13 @@ class BgpNeighbor(Base):
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
     AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
-    reflection (route_reflector_client), no clusters or confederations. No MED, communities, multihop or aggregation."""
+    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath. No communities, multihop or aggregation."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
+    maximum_paths: int = Field(1, ge=1, le=16, description="install up to this many equal-cost BGP paths (same local-pref, AS-path length "
+                               "and type, MED-equal within one neighbouring AS): ECMP over BGP")
     redistribute: list[Literal["connected", "static", "ospf"]] = Field(
         default_factory=list, description="also originate these routes of this node into BGP")
     redistribute_deny: list[str] = Field(

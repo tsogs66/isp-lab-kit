@@ -228,6 +228,9 @@ def _bgp_plists(b):
 def _bgp_notes(cx, b):
     cx.notes.append("BGP: only eBGP is modelled. 'relationship' (customer/provider/peer) has no one-line native equivalent: "
                     "implement it with communities or as-path filters on your platform")
+    if b.maximum_paths > 1:
+        cx.notes.append(f"BGP: maximum_paths {b.maximum_paths}: VyOS and FRR get maximum-paths; on RouterOS 7 enable ECMP for BGP routes by hand; "
+                        "pfSense/OPNsense FRR: set 'Maximum paths' in the BGP settings")
     if any(nb.route_reflector_client for nb in b.neighbors):
         cx.notes.append("BGP: route_reflector_client is set on " + ", ".join(nb.peer for nb in b.neighbors if nb.route_reflector_client)
                         + ". RouterOS 7: set the connection's route reflection option for these peers by hand (not generated)")
@@ -311,6 +314,9 @@ def _vyos(cx: _Ctx) -> Config:
     if n.bgp and n.bgp.enabled:
         b = n.bgp
         ln.append(f"set protocols bgp system-as {b.asn}")
+        if b.maximum_paths > 1:
+            ln += [f"set protocols bgp address-family ipv4-unicast maximum-paths ebgp {b.maximum_paths}",
+                   f"set protocols bgp address-family ipv4-unicast maximum-paths ibgp {b.maximum_paths}"]
         rid = _router_id(cx)
         if rid:
             ln.append(f"set protocols bgp parameters router-id {rid}")
@@ -641,6 +647,8 @@ def _linux(cx: _Ctx) -> Config:
         ln += [f" neighbor {nb.peer} remote-as {nb.remote_as}" for nb in b.neighbors]
         ln.append(" address-family ipv4 unicast")
         ln += [f"  network {p}" for p in b.networks]
+        if b.maximum_paths > 1:
+            ln += [f"  maximum-paths {b.maximum_paths}", f"  maximum-paths ibgp {b.maximum_paths}"]
         rm = " route-map REDIS-BGP" if b.redistribute_deny else ""
         ln += [f"  redistribute {x}{rm}" for x in b.redistribute]
         if b.redistribute_deny:
