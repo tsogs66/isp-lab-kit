@@ -221,6 +221,8 @@ class BgpNeighbor(Base):
                             "and is checked before AS-path length (use it to make one provider primary and another backup)")
     prepend: int = Field(0, ge=0, le=10, description="extra copies of our AS number added when sending to this neighbour, "
                          "which makes our routes look longer to it (steers its traffic towards our other links)")
+    med: int = Field(0, ge=0, le=4294967295, description="MED we send to this neighbour (eBGP): lower is preferred by it, but only "
+                     "between routes from the same neighbouring AS, after local-pref and AS-path length")
     route_reflector_client: bool = Field(False, description="iBGP only: this neighbour is our route-reflector client, so we reflect "
                                          "iBGP routes to and from it (the full-mesh rule is relaxed for it)")
 
