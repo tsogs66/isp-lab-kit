@@ -91,6 +91,7 @@ class Svi(Base):
     vlan: int
     addresses: list[str] = Field(default_factory=list)
     vips: list[str] = Field(default_factory=list)
+    ospf_cost: int = Field(10, ge=1, le=65535, description="OSPF cost of sending out of this interface (subinterfaces use their parent's)")
 
     _v_vlan = field_validator("vlan")(_vid)
     _v_addr = field_validator("addresses")(lambda v: [_ip_iface(x) for x in v])
@@ -109,6 +110,7 @@ class Interface(Base):
     # L3
     addresses: list[str] = Field(default_factory=list)
     vips: list[str] = Field(default_factory=list)
+    ospf_cost: int = Field(10, ge=1, le=65535, description="OSPF cost of sending out of this interface (subinterfaces use their parent's)")
     subinterfaces: list[SubInterface] = Field(default_factory=list)
     # LAG
     lag: Optional[str] = Field(None, description="physical port: name of the LAG interface it belongs to")

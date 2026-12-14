@@ -202,6 +202,17 @@ def _redis_filter_vyos(name, deny):
     return ln
 
 
+def _ospf_costs(cx):
+    """(device interface name, network, cost) for every L3 interface whose OSPF cost is not the default 10."""
+    out = []
+    by = {i.name: i for i in cx.node.interfaces}
+    for x in cx.l3:
+        c = by[x.parent].ospf_cost if x.parent in by else 10
+        if c != 10 and x.addrs:
+            out.append((cx.rn(x.name), str(ipaddress.ip_interface(x.addrs[0]).network), c))
+    return out
+
+
 def _bgp_plists(b):
     """(name, prefixes, direction) for every neighbour filter: 'IN-<peer>' / 'OUT-<peer>'."""
     out = []
@@ -289,6 +300,7 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append("set protocols ospf default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
         ln += [f"set protocols ospf redistribute {x}{rm}" for x in n.ospf.redistribute]
+        ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
         if n.ospf.redistribute_deny:
             ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny)
     S("OSPF", ln)
@@ -403,7 +415,9 @@ def _ros(cx: _Ctx) -> Config:
         ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else "")
               + (f" redistribute={','.join(n.ospf.redistribute)}" if n.ospf.redistribute else ""),
               "/routing ospf area add name=backbone area-id=0.0.0.0 instance=ospf1"]
-        ln += [f"/routing ospf interface-template add area=backbone networks={p}" for p in (n.ospf.networks or cx.networks())]
+        costs = {net: c for _d, net, c in _ospf_costs(cx)}
+        ln += [f"/routing ospf interface-template add area=backbone networks={p}" + (f" cost={costs[p]}" if p in costs else "")
+               for p in (n.ospf.networks or cx.networks())]
     if n.ospf and n.ospf.enabled and n.ospf.redistribute_deny:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
     S("OSPF (RouterOS 7 syntax)", ln)
@@ -509,7 +523,8 @@ def _pf(cx: _Ctx) -> Config:
                       f"{_router_id(cx)}, area 0.0.0.0 on " + ", ".join(n.ospf.networks or cx.networks())
                       + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")
                       + (f"; redistribute {', '.join(n.ospf.redistribute)}" if n.ospf.redistribute else "")
-                      + (f" (deny {', '.join(n.ospf.redistribute_deny)} with a route map)" if n.ospf.redistribute_deny else "")])
+                      + (f" (deny {', '.join(n.ospf.redistribute_deny)} with a route map)" if n.ospf.redistribute_deny else "")
+                      + ("; interface costs: " + ", ".join(f"{d}={c}" for d, _net, c in _ospf_costs(cx)) if _ospf_costs(cx) else "")])
     if n.bgp and n.bgp.enabled:
         b = n.bgp
         lines = [f"Services > FRR > BGP: enable, local AS {b.asn}, router ID {_router_id(cx)}"]
@@ -583,6 +598,8 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
         ln += [f" redistribute {x}{rm}" for x in n.ospf.redistribute]
+        for d, _net, c in _ospf_costs(cx):
+            ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
         if n.ospf.redistribute_deny:
             ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny)
     S("OSPF: vtysh (FRR)", ln)

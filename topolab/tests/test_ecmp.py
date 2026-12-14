@@ -68,3 +68,53 @@ def test_trace_all_cli(tmp_path, capsys):
     assert out.startswith("2 paths h1 -> h2") and "h1 > a > b > d > h2" in out and "h1 > a > c > d > h2" in out
     assert main(["trace", str(f), "h1", "h2", "--all", "--fail-node", "b", "--fail-node", "c"]) == 1
     assert capsys.readouterr().out.startswith("FAIL")
+
+
+def set_cost(nodes, node, iface, cost):
+    next(i for i in next(n for n in nodes if n["name"] == node)["interfaces"] if i["name"] == iface)["ospf_cost"] = cost
+
+
+def ospf_routes(nodes, links, node="a", pfx="10.9.0.0/24", **fail):
+    rib = Router(build(nodes, links).state(**fail) if fail else build(nodes, links).state()).rib[node]
+    return [(r.via, r.metric) for r in rib if str(r.net) == pfx and r.src == "ospf"]
+
+
+def test_interface_cost_steers_traffic_to_the_cheaper_side():
+    nodes, links = diamond()
+    set_cost(nodes, "a", "b", 50)                         # a's interface towards b is expensive
+    assert ospf_routes(nodes, links) == [("10.0.2.2", 20)]
+    assert Router(build(nodes, links).state()).paths("h1", "h2") == [["h1", "a", "c", "d", "h2"]]
+
+
+def test_costs_add_up_along_the_path_and_equal_totals_are_ecmp_again():
+    nodes, links = diamond()
+    set_cost(nodes, "a", "b", 50)
+    set_cost(nodes, "a", "c", 50)
+    assert sorted(ospf_routes(nodes, links)) == [("10.0.1.2", 60), ("10.0.2.2", 60)]
+    set_cost(nodes, "b", "d", 30)                         # now the b side costs 50+30 = 80 and the c side 50+10 = 60
+    assert ospf_routes(nodes, links) == [("10.0.2.2", 60)]
+
+
+def test_the_expensive_path_is_still_the_backup():
+    nodes, links = diamond()
+    set_cost(nodes, "a", "b", 50)
+    net = build(nodes, links)
+    assert Router(net.state(failed_nodes=["c"])).paths("h1", "h2") == [["h1", "a", "b", "d", "h2"]]
+    assert net.state(failed_nodes=["c"]).probe("h1", "h2").ok
+
+
+def test_interface_cost_in_native_configs():
+    from topolab import nativecfg
+    from topolab.loader import from_dict
+    nodes, links = diamond()
+    set_cost(nodes, "a", "b", 50)
+    for n in nodes:
+        n["kind"] = "vyos"
+    t = from_dict({"nodes": nodes, "links": links})
+    v = nativecfg.generate(t, "a").text()
+    assert "set protocols ospf interface eth1 cost 50" in v
+    f = nativecfg.generate(t, "a", "linux").text()
+    assert "interface b\n ip ospf cost 50" in f
+    r = nativecfg.generate(t, "a", "routeros").text()
+    assert "networks=10.0.1.0/30 cost=50" in r
+    assert "ospf interface" not in nativecfg.generate(t, "b").text()                 # default costs generate nothing
