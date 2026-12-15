@@ -290,9 +290,18 @@ class BgpNeighbor(Base):
                          "which makes our routes look longer to it (steers its traffic towards our other links)")
     med: int = Field(0, ge=0, le=4294967295, description="MED we send to this neighbour (eBGP): lower is preferred by it, but only "
                      "between routes from the same neighbouring AS, after local-pref and AS-path length")
-    community: list[Literal["no-export", "no-advertise"]] = Field(
-        default_factory=list, description="well-known communities attached to routes we send to this neighbour: no-export keeps them inside "
-        "the receiving AS (no eBGP re-advertisement), no-advertise stops them at the receiver")
+    community: list[str] = Field(
+        default_factory=list, description="communities attached to routes we send to this neighbour: the well-known no-export (keeps them inside "
+        "the receiving AS) and no-advertise (stops them at the receiver), or custom ASN:value tags (e.g. 65001:80) that the receiver can act on "
+        "with `community_local_pref`")
+
+    @field_validator("community")
+    @classmethod
+    def _comm(cls, v):
+        for c in v:
+            if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
+                raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
+        return list(dict.fromkeys(v))
     route_reflector_client: bool = Field(False, description="iBGP only: this neighbour is our route-reflector client, so we reflect "
                                          "iBGP routes to and from it (the full-mesh rule is relaxed for it)")
 
@@ -329,11 +338,24 @@ class Bgp(Base):
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
     maximum_paths: int = Field(1, ge=1, le=16, description="install up to this many equal-cost BGP paths (same local-pref, AS-path length "
                                "and type, MED-equal within one neighbouring AS): ECMP over BGP")
+    community_local_pref: dict[str, int] = Field(
+        default_factory=dict, description="set local-pref on routes that carry a community, e.g. {\"65001:80\": 80}: a customer tags its backup link "
+        "and the provider ranks it lower. Overrides the neighbour's local_pref; on iBGP each router applies its own table")
     aggregates: list[BgpAggregate] = Field(default_factory=list, description="route aggregation: originate a summary prefix while a more-specific exists")
     redistribute: list[Literal["connected", "static", "ospf"]] = Field(
         default_factory=list, description="also originate these routes of this node into BGP")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into BGP: the loop-prevention filter")
+
+    @field_validator("community_local_pref")
+    @classmethod
+    def _clp(cls, v):
+        for k, lp in v.items():
+            if not re.fullmatch(r"\d{1,10}:\d{1,5}", k):
+                raise ValueError(f"community_local_pref key {k!r}: use ASN:value like 65001:80")
+            if not 0 <= lp <= 4294967295:
+                raise ValueError("local-pref must be 0..4294967295")
+        return v
 
     @field_validator("redistribute_deny")
     @classmethod

@@ -244,6 +244,8 @@ def _bgp_plists(b):
 
 
 def _bgp_notes(cx, b):
+    if b.community_local_pref:
+        cx.notes.append("BGP community_local_pref: generated for VyOS only; elsewhere match the community in an inbound route map and set local-preference")
     if b.aggregates:
         cx.notes.append("BGP aggregates " + ", ".join(a.prefix + (" (summary-only)" if a.summary_only else "") for a in b.aggregates)
                         + ": generated for VyOS only; configure aggregate-address on the other platforms (RouterOS 7: a /routing bgp network entry with synchronize=no plus a blackhole route)")
@@ -382,6 +384,17 @@ def _vyos(cx: _Ctx) -> Config:
                 if nb.med:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set metric {nb.med}")
                 ln.append(f"{t} address-family ipv4-unicast route-map export PP-{tag}")
+        if b.community_local_pref:
+            for i, (c, lp) in enumerate(sorted(b.community_local_pref.items()), 1):
+                ln += [f"set policy community-list CL{i} rule 10 action permit", f"set policy community-list CL{i} rule 10 regex '{c}'",
+                       f"set policy route-map CLP-IN rule {10 * i} action permit", f"set policy route-map CLP-IN rule {10 * i} match community community-list CL{i}",
+                       f"set policy route-map CLP-IN rule {10 * i} set local-preference {lp}"]
+            ln.append(f"set policy route-map CLP-IN rule {10 * (len(b.community_local_pref) + 1)} action permit")
+            plain = [nb for nb in b.neighbors if nb.local_pref == 100]
+            ln += [f"set protocols bgp neighbor {nb.peer} address-family ipv4-unicast route-map import CLP-IN" for nb in plain]
+            if len(plain) != len(b.neighbors):
+                cx.notes.append("BGP community_local_pref: route-map CLP-IN is attached only to neighbours without their own local_pref route-map; "
+                                "merge its rules into LP-<peer> for the others")
         _bgp_notes(cx, b)
     S("BGP (VyOS 1.4)", ln)
     S("Port forwarding (destination NAT)", [

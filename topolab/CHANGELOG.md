@@ -30,6 +30,8 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- BGP custom communities: a neighbour's `community` accepts `ASN:value` tags next to no-export / no-advertise, and `bgp.community_local_pref` maps a tag to a local-pref on the receiving router (a customer tags its backup link, the provider ranks it lower). VyOS community-list and route-map are generated, other platforms get a note.
+- Fix: two routers with parallel BGP sessions (two links between the same pair) now pair each session with its own reverse neighbour. Before, both used the first one, so per-link settings such as local-pref were ignored and the next hop was the same for both.
 - BGP aggregation: `bgp.aggregates` (`prefix`, `summary_only`). A summary is originated while a more-specific route is in the router's BGP table and withdrawn when the last one goes; `summary_only` keeps the specifics inside. Check `BGP-AGGREGATE-INACTIVE`; VyOS `aggregate-address` is generated, other platforms get a note. No as-set or atomic-aggregate.
 - OSPF passive interfaces: `ospf.passive_interfaces` advertises an interface's subnet without forming an adjacency (the usual setting for user LANs; passive on one end of a router-to-router link blocks it). New checks `OSPF-PASSIVE-UNKNOWN` and `OSPF-PASSIVE-NEIGHBOR`; VyOS `passive-interface` is generated, RouterOS gets a note.
 - Web UI: a Report button shows the Markdown design report of the open topology (the export API accepts `report`).
