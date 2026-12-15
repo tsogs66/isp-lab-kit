@@ -109,6 +109,14 @@
           "title": "Maximum Paths",
           "type": "integer"
         },
+        "community_local_pref": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "set local-pref on routes that carry a community, e.g. {\"65001:80\": 80}: a customer tags its backup link and the provider ranks it lower. Overrides the neighbour's local_pref; on iBGP each router applies its own table",
+          "title": "Community Local Pref",
+          "type": "object"
+        },
         "aggregates": {
           "description": "route aggregation: originate a summary prefix while a more-specific exists",
           "items": {
@@ -246,12 +254,8 @@
           "type": "integer"
         },
         "community": {
-          "description": "well-known communities attached to routes we send to this neighbour: no-export keeps them inside the receiving AS (no eBGP re-advertisement), no-advertise stops them at the receiver",
+          "description": "communities attached to routes we send to this neighbour: the well-known no-export (keeps them inside the receiving AS) and no-advertise (stops them at the receiver), or custom ASN:value tags (e.g. 65001:80) that the receiver can act on with `community_local_pref`",
           "items": {
-            "enum": [
-              "no-export",
-              "no-advertise"
-            ],
             "type": "string"
           },
           "title": "Community",

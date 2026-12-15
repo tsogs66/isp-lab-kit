@@ -370,10 +370,11 @@ class Router:
         sessions = {n: [] for n in nodes}      # n -> [(neighbour node, neighbour address, my config for it, its config for me)]
         for a in nodes:
             for nb in cfg[a].neighbors:
-                _, b = self.resolve(a, nb.peer)
+                seg_a, b = self.resolve(a, nb.peer)
                 if b is None or b == a or b not in cfg or cfg[b].asn != nb.remote_as:
                     continue
-                back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.resolve(b, x.peer)[1] == a), None)
+                # the reverse neighbour on the same segment: with parallel links between two routers each session pairs with its own
+                back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.owner(seg_a, x.peer) == a), None)
                 if back is not None:
                     sessions[a].append((b, nb.peer, nb, back))
         self.bgp_sessions = {a: [(b, ip) for b, ip, _, _ in s] for a, s in sessions.items()}
@@ -417,13 +418,15 @@ class Router:
                         if (not internal and cfg[b].asn in newpath) or covered(pfx, nb_b.import_deny):
                             continue
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
-                        k = (-nb_b.local_pref, len(newpath), int(internal), ipaddress.ip_address(via),
+                        newcomms = comms | frozenset(nb_a.community)
+                        lp = next((cfg[b].community_local_pref[c] for c in sorted(newcomms) if c in cfg[b].community_local_pref), nb_b.local_pref)
+                        k = (-lp, len(newpath), int(internal), ipaddress.ip_address(via),
                              0 if internal else nb_a.med, None if internal else newpath[0])
                         allc[b].setdefault(pfx, []).append((k, via))
                         cur = cand[b].get(pfx)
                         if cur is None or self._bgp_better(k, cur[0]):
                             rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
-                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, comms | frozenset(nb_a.community))
+                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, newcomms)
             new = {}
             for n in nodes:
                 cur = {p: ((), None, None, None, False, False, frozenset()) for p in local[n]}
