@@ -175,8 +175,11 @@ class Router:
         if iface.startswith("svi") and iface[3:].isdigit():
             s = next((x for x in n.svis if x.vlan == int(iface[3:])), None)
             return s.ospf_cost if s else 10
+        from .pathmetrics import ospf_cost
         i = next((x for x in n.interfaces if x.name == iface), None)
-        return i.ospf_cost if i else 10
+        if i is None and "." in iface:               # a subinterface uses its parent's cost
+            i = next((x for x in n.interfaces if x.name == iface.rsplit(".", 1)[0]), None)
+        return ospf_cost(self.net.t, node, iface, i)
 
     def _ospf(self):
         nodes = [n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled]

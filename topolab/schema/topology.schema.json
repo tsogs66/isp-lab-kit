@@ -1007,6 +1007,20 @@
           "title": "Redistribute Deny",
           "type": "array"
         },
+        "reference_bandwidth_mbps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "auto-cost: an interface whose ospf_cost you did not set gets cost = this / the link's bandwidth_mbps (min 1), like `auto-cost reference-bandwidth` on a router. Interfaces on links without bandwidth_mbps, and SVIs, keep cost 10",
+          "title": "Reference Bandwidth Mbps"
+        },
         "redistribute_metric": {
           "default": 20,
           "description": "external metric added to redistributed routes (default 20, as on most routers); also set on default_originate",
