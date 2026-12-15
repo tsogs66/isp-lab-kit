@@ -125,6 +125,8 @@ topolab blueprint ultimate --ram-gb 128               # written host plan: stora
 topolab add topo.yaml --template truenas --name nas1 --switch sw1 --vlan 60   # place a catalog guest in your design
 ```
 
+The web UI has a **Labs** page (`topolab serve`, then the Labs button, or `/labs`): tick lab types, enter your host size, fine-tune the service list, and see the guests to create, the capacity fit, hardware advice and the bill of materials, with downloads for the compose file, a ready topology and the Proxmox blueprint.
+
 `validate` also warns when a port forward publishes an admin, storage or database port (`DNAT-RISKY-PORT`). Everything here is text and estimates: nothing has been deployed to a Proxmox host, and service sizes are planning figures, not vendor guidance.
 
 ## Office view

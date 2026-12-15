@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>topolab labs · build a Proxmox lab</title>
+<style>
+:root{--bg:#0b121a;--panel:#111c28;--line:#243448;--fg:#dfeaf5;--dim:#8fa6bd;--ac:#3df0ff;--ok:#3ddc84;--bad:#ff5c6c;--warn:#ffb020}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:18px;padding:10px 20px;background:#0a1017ee;border-bottom:1px solid var(--line)}
+header b{color:var(--ac);letter-spacing:.5px}header a{color:var(--dim);text-decoration:none}header a:hover{color:var(--fg)}header .sp{flex:1}
+main{display:grid;grid-template-columns:minmax(320px,430px) 1fr;gap:18px;padding:18px;max-width:1500px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+h2{font-size:16px;margin:0 0 8px;color:var(--ac)}h3{font-size:14px;margin:14px 0 6px;color:#bfe9ff}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:14px}
+.labs{display:grid;gap:8px}.lab{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px 10px;cursor:pointer;background:#0d1a26}
+.lab:hover{border-color:var(--ac)}.lab.on{border-color:var(--ac);background:#10303f}.lab input{margin-top:4px}.lab b{display:block}.lab small{color:var(--dim)}
+.tag{display:inline-block;font-size:11px;border:1px solid var(--warn);color:var(--warn);border-radius:10px;padding:0 6px;margin-left:6px}
+.host{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.host label{display:flex;flex-direction:column;font-size:12px;color:var(--dim)}
+input[type=number],input[type=search]{background:#0a141e;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%}
+.svc{display:flex;gap:8px;align-items:flex-start;padding:3px 0;font-size:13px}.svc small{color:var(--dim)}.svc.off{opacity:.45}
+.cat{margin-top:10px;font-weight:600;color:#bfe9ff;font-size:13px}
+.stats{display:flex;flex-wrap:wrap;gap:18px;margin:6px 0}.stats div{display:flex;flex-direction:column}.stats b{font-size:24px;color:var(--ac)}.stats span{color:var(--dim);font-size:11px;text-transform:uppercase;letter-spacing:1px}
+.fit{display:grid;gap:6px;margin:8px 0}.fit div{display:flex;align-items:center;gap:8px;font-size:13px}.fit .tr{flex:1;height:8px;background:#1c2b3b;border-radius:4px;overflow:hidden}.fit .tr i{display:block;height:100%;background:var(--ok)}.fit .bad i{background:var(--bad)}.fit .lbl{width:140px;color:var(--dim)}
+table{border-collapse:collapse;width:100%;font-size:13px}th,td{border:1px solid var(--line);padding:4px 8px;text-align:left}th{background:#14263a}td.n{text-align:right}
+.btn{background:var(--ac);color:#04161d;font-weight:700;border:0;border-radius:8px;padding:8px 14px;cursor:pointer;font-size:14px}.btn.ghost{background:transparent;color:var(--ac);border:1px solid var(--ac)}.btn:disabled{opacity:.4;cursor:not-allowed}
+.row{display:flex;gap:8px;flex-wrap:wrap}.warn{color:var(--warn)}.bad{color:var(--bad)}.ok{color:var(--ok)}.dim{color:var(--dim)}
+ul{margin:4px 0;padding-left:20px}
+#svcs{max-height:46vh;overflow:auto;padding-right:6px}
+@media (min-width:901px){#res{position:sticky;top:56px;align-self:start;max-height:calc(100vh - 70px);overflow:auto}}
+pre{background:#0a141e;border:1px solid var(--line);border-radius:8px;padding:10px;overflow:auto;max-height:340px;font-size:12px}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ffd166;outline-offset:2px}
+</style></head><body>
+<header><b>topolab labs</b><span class="dim">pick lab types, get the containers and VMs for Proxmox</span><span class="sp"></span><a href="/">← Lab</a><a href="/academy">Academy</a></header>
+<main>
+<section aria-label="Choose">
+  <div class="panel"><h2>1. Lab types</h2><div id="labs" class="labs">Loading…</div></div>
+  <div class="panel"><h2>2. Your Proxmox host</h2>
+    <div class="host"><label>CPU threads<input id="cores" type="number" min="0" value="16"></label><label>RAM (GB)<input id="ram" type="number" min="0" value="64"></label><label>Disk (GB)<input id="disk" type="number" min="0" value="2000"></label></div></div>
+  <div class="panel"><h2>3. Fine-tune services</h2><input id="q" type="search" placeholder="filter services…" aria-label="filter services"><div id="svcs"></div></div>
+</section>
+<section id="res" aria-label="Result" aria-live="polite">
+  <div class="panel"><h2>What you need</h2><div id="sum" class="dim">Pick at least one lab type.</div></div>
+  <div class="panel" id="outp" style="display:none"><h2>Downloads</h2>
+    <div class="row"><button class="btn" id="dCompose">docker-compose.yml</button><button class="btn" id="dDesign">topology.yaml</button><button class="btn" id="dBlue">blueprint.md</button></div>
+    <p class="dim" style="font-size:12px">Text only, never run by topolab. Open the topology in the main page to validate, trace and simulate it. Review the compose file and blueprint before using them: sizes and images are estimates.</p></div>
+  <div class="panel" id="bomp" style="display:none"><h2>Bill of materials</h2><div id="bom"></div></div>
+</section>
+</main>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const k in attrs||{}){if(k==="class")e.className=attrs[k];else if(k.startsWith("on"))e[k]=attrs[k];else e.setAttribute(k,attrs[k]);}
+  for(const c of kids.flat()){if(c==null)continue;e.append(c.nodeType?c:document.createTextNode(String(c)));}return e;}
+let cat=null,labs=new Set(),add=new Set(),rem=new Set(),last=null,timer=null,svcById={};
+const union=()=>{const u=new Set();for(const l of cat.labs)if(labs.has(l.id))l.services.forEach(s=>u.add(s));return u;};
+function selected(){const u=union();const out=new Set();for(const s of u)if(!rem.has(s))out.add(s);for(const s of add)out.add(s);return out;}
+function renderLabs(){const box=$("labs");box.replaceChildren();
+  for(const l of cat.labs){const cb=h("input",{type:"checkbox","aria-label":l.title});cb.checked=labs.has(l.id);
+    const el=h("label",{class:"lab"+(cb.checked?" on":"")},cb,h("div",{},h("b",{},l.title,l.gpu?h("span",{class:"tag"},"needs GPU"):null),h("small",{},l.description," (",l.services.length," services)")));
+    cb.onchange=()=>{cb.checked?labs.add(l.id):labs.delete(l.id);rem.clear();add.forEach(s=>{if(union().has(s))add.delete(s);});renderAll();};box.append(el);}}
+function renderSvcs(){const box=$("svcs");box.replaceChildren();const q=$("q").value.toLowerCase();const sel=selected();
+  for(const [cid,title] of Object.entries(cat.categories)){const rows=cat.services.filter(s=>s.category===cid&&(!q||(s.id+" "+s.label+" "+s.purpose).toLowerCase().includes(q)));
+    if(!rows.length)continue;box.append(h("div",{class:"cat"},title));
+    for(const s of rows){const cb=h("input",{type:"checkbox","aria-label":s.label});cb.checked=sel.has(s.id);
+      cb.onchange=()=>{const inLab=union().has(s.id);if(cb.checked){rem.delete(s.id);if(!inLab)add.add(s.id);}else{add.delete(s.id);if(inLab)rem.add(s.id);}renderAll(true);};
+      box.append(h("label",{class:"svc"+(cb.checked?"":" off")},cb,h("span",{},s.label," ",h("small",{},s.kind," · ",s.cores,"c ",Math.round(s.ram_mb/102.4)/10,"GB",s.gpu?" · GPU":""))));}}}
+function renderAll(keepSvcs){renderLabs();if(!keepSvcs||true)renderSvcs();schedule();}
+function schedule(){clearTimeout(timer);timer=setTimeout(build,250);}
+async function build(){
+  if(!selected().size){$("sum").className="dim";$("sum").textContent="Pick at least one lab type.";$("outp").style.display=$("bomp").style.display="none";last=null;return;}
+  const body={labs:[...labs],add:[...add],remove:[...rem],cores:+$("cores").value||0,ram_gb:+$("ram").value||0,disk_gb:+$("disk").value||0};
+  // with no lab types picked, the chosen services stand alone
+  if(!labs.size){body.labs=[];}
+  let r;try{r=await (await fetch("/api/labs/build",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})).json();}catch(e){r={ok:false,error:String(e)};}
+  show(r);}
+function show(r){const sum=$("sum");sum.replaceChildren();sum.className="";
+  if(!r.ok){sum.append(h("div",{class:"bad"},r.error||"error"));$("outp").style.display=$("bomp").style.display="none";return;}
+  last=r;const t=r.plan.totals,f=r.plan.fits;
+  sum.append(h("div",{class:"stats"},...[["Services",r.services.length],["Guests",t.guests],["vCPU",t.vcpu],["RAM GB",t.ram_gb],["Disk GB",t.disk_gb]].map(([k,v])=>h("div",{},h("b",{},v),h("span",{},k)))));
+  sum.append(h("div",{class:"dim"},`${t.vm} VM, ${t.lxc} LXC, ${t.docker_services} Docker services inside the Docker host VM. Estimates, not vendor sizing.`));
+  const fit=h("div",{class:"fit"});const row=(lbl,ok,used,cap,unit)=>{if(cap<=0)return;const pct=Math.min(100,used/cap*100);fit.append(h("div",{class:ok?"":"bad"},h("span",{class:"lbl"},lbl),h("span",{class:"tr"},h("i",{style:`width:${pct}%`})),h("span",{class:ok?"ok":"bad"},`${used} / ${cap} ${unit} ${ok?"ok":"too much"}`)));};
+  row("CPU (3 vCPU per thread)",f.cpu!==false,t.vcpu,(+$("cores").value||0)*3,"vCPU");row("RAM (2 GB for Proxmox)",f.ram!==false,t.ram_gb,(+$("ram").value||0)-2,"GB");row("Disk (80% usable)",f.disk!==false,t.disk_gb,Math.round((+$("disk").value||0)*0.8),"GB");
+  sum.append(fit);
+  if(r.plan.conflicts.length){sum.append(h("h3",{class:"warn"},"Port conflicts"),h("ul",{},r.plan.conflicts.map(c=>h("li",{},c))));}
+  if(r.hardware.length){sum.append(h("h3",{},"Hardware and setup"),h("ul",{},r.hardware.map(x=>h("li",{},h("b",{},x.lab+": "),x.text))));}
+  if(r.plan.notes.length){sum.append(h("h3",{},"Notes"),h("ul",{},r.plan.notes.map(n=>h("li",{},n))));}
+  sum.append(h("h3",{},"Guests to create"));
+  sum.append(h("table",{},h("tr",{},["Guest","Type","vCPU","RAM MB","Disk GB","Holds"].map(x=>h("th",{},x))),...r.plan.guests.map(g=>h("tr",{},h("td",{},g.name),h("td",{},g.kind),h("td",{class:"n"},g.cores),h("td",{class:"n"},g.ram_mb),h("td",{class:"n"},g.disk_gb),h("td",{},(g.holds||[]).join(", "))))));
+  const bom=$("bom");bom.replaceChildren();
+  for(const c of r.bom){bom.append(h("h3",{},c.title));bom.append(h("table",{},h("tr",{},["Service","Type","Size","What it does"].map(x=>h("th",{},x))),
+    ...c.services.map(s=>h("tr",{},h("td",{},s.label,s.gpu?h("span",{class:"tag"},"GPU"):null),h("td",{},s.kind),h("td",{},`${s.cores}c ${s.ram_mb}MB ${s.disk_gb}GB`),h("td",{},s.purpose,s.notes?h("div",{class:"dim"},s.notes):null)))));}
+  $("outp").style.display=$("bomp").style.display="";}
+function dl(name,text){if(!last)return;const a=h("a",{href:URL.createObjectURL(new Blob([text],{type:"text/plain"})),download:name});document.body.append(a);a.click();a.remove();}
+$("dCompose").onclick=()=>last&&dl("docker-compose.yml",last.compose);
+$("dDesign").onclick=()=>last&&dl("lab.topology.yaml",last.design);
+$("dBlue").onclick=()=>last&&dl("proxmox-blueprint.md",last.blueprint);
+["cores","ram","disk"].forEach(i=>$(i).oninput=schedule);$("q").oninput=()=>renderSvcs();
+fetch("/api/labs/catalog").then(r=>r.json()).then(c=>{cat=c;cat.services.forEach(s=>svcById[s.id]=s);renderAll();}).catch(e=>{$("labs").textContent="could not load the catalog: "+e;});
+</script></body></html>
