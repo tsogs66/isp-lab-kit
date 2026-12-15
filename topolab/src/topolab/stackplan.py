@@ -37,6 +37,85 @@ PROFILES = {
                   "docker-host", "portainer", "oxidized", "awx", "gitea", "homeassistant", "ups-nut"]),
 }
 
+PROFILES.update({
+    "homelab": ("Home lab", "The household basics: DNS filtering, passwords, files, documents, dashboard, automation, VPN and backups.",
+                ["pihole", "unbound", "vaultwarden", "nextcloud", "paperless", "homepage", "homeassistant", "uptime-kuma", "wireguard", "samba",
+                 "syncthing", "pbs", "toolbox", "docker-host"]),
+    "smarthome": ("Smart home", "Home Assistant with MQTT, Zigbee, ESP devices, camera recording and local DNS.",
+                  ["homeassistant", "mosquitto", "zigbee2mqtt", "nodered", "esphome", "frigate", "pihole", "uptime-kuma", "docker-host"]),
+    "media": ("Multimedia lab", "Stream video, music, books and photos from a NAS, with request and library automation.",
+              ["truenas", "jellyfin", "jellyseerr", "sonarr", "radarr", "prowlarr", "navidrome", "audiobookshelf", "kavita", "immich", "npm", "pbs",
+               "docker-host"]),
+    "ai": ("AI lab", "A GPU VM running local models, a chat UI, a vector database, image generation, speech-to-text and workflow automation.",
+           ["gpu-vm", "ollama", "open-webui", "vllm", "comfyui", "whisper", "qdrant", "n8n", "jupyter", "minio", "prometheus", "grafana",
+            "truenas", "docker-host"]),
+    "dev": ("Development and CI", "Git, CI, a container registry, Kubernetes, object storage, a database and a browser IDE.",
+            ["gitea", "woodpecker", "registry", "code-server", "minio", "postgres", "k3s", "gitlab", "prometheus", "grafana", "loki", "portainer",
+             "docker-host"]),
+    "netlab": ("Network training lab", "Emulators and tools for CCNA/CCNP-style practice: GNS3, containerlab, routers, monitoring and an IPAM.",
+               ["containerlab", "gns3", "frr", "vyos", "routeros-chr", "toolbox", "netbox", "librenms", "smokeping", "iperf3", "netshoot", "chrony",
+                "docker-host"]),
+    "cyberlab": ("Cyber range", "An isolated attack-and-defend lab: practice targets, a testing workstation, detection and central logs.",
+                 ["kali", "juice-shop", "dvwa", "metasploitable", "security-onion", "suricata", "zeek", "wazuh", "graylog", "docker-host"]),
+    "voip": ("Voice lab", "A phone system with the DHCP, DNS, time and monitoring that VoIP needs.",
+             ["asterisk", "kea", "unbound", "chrony", "toolbox", "prometheus", "grafana", "docker-host"]),
+    "privacy": ("Privacy and self-hosting", "Replace cloud services: files, passwords, sync and DNS blocking, behind a VPN and single sign-on.",
+                ["wireguard", "tailscale", "pihole", "unbound", "vaultwarden", "authelia", "npm", "crowdsec", "nextcloud", "syncthing", "pbs", "docker-host"]),
+    "gaming": ("Game server", "A Minecraft server with a VPN for friends and basic monitoring.",
+               ["minecraft", "wireguard", "uptime-kuma", "docker-host"]),
+})
+
+# What to buy or set up for each lab, beyond the services themselves.
+HARDWARE = {
+    "homelab": "Any 8-16 GB machine works. A UPS is worth more than extra RAM. Keep backups on a different disk.",
+    "smarthome": "A USB Zigbee radio passed through to the Docker host VM; cameras on their own VLAN with no internet; a UPS for the hub.",
+    "media": "Disks for the NAS (RAIDZ or mirrors) and a CPU with an iGPU (Intel Quick Sync) or a GPU for transcoding; 1 Gbit LAN is plenty, 2.5 Gbit helps.",
+    "ai": "A GPU with as much VRAM as you can afford (12 GB runs 7-13B models; 24 GB more), a motherboard and CPU that support IOMMU/VFIO, 64 GB RAM, fast NVMe for models.",
+    "dev": "Plenty of RAM and fast SSD storage; 8-10 vCPU for CI runners and Kubernetes together.",
+    "netlab": "Nested virtualisation enabled in the BIOS and on the host; RAM is the limit (vendor images need 2-8 GB each).",
+    "cyberlab": "A dedicated isolated VLAN or bridge with no route to the real network; snapshots before every exercise.",
+    "voip": "Real or soft phones on a voice VLAN; QoS on the switches; a small UPS.",
+    "privacy": "A reliable always-on host, a UPS, and a domain name if you publish anything.",
+    "gaming": "Fast single-core CPU and 4-8 GB RAM per server; forward only the game port, or use the VPN.",
+}
+
+
+def resolve(names=None, services: str | None = None, add=(), remove=()) -> list[str]:
+    """Combine profiles, then add and remove services. `services` (comma list) replaces the profiles. Unknown ids raise KeyError."""
+    ids: list[str] = []
+    if services:
+        ids = [x.strip() for x in services.split(",") if x.strip()]
+    else:
+        for n in (names or ["ultimate"]):
+            for part in (n.split(",") if isinstance(n, str) else [n]):
+                if part.strip():
+                    ids += profile_services(part.strip())
+    for x in add:
+        ids += [y.strip() for y in x.split(",") if y.strip()]
+    drop = {y.strip() for x in remove for y in x.split(",") if y.strip()}
+    for i in list(ids) + list(drop):
+        get(i)
+    out, seen = [], set()
+    for i in ids:
+        if i not in seen and i not in drop:
+            seen.add(i)
+            out.append(i)
+    return out
+
+
+def bill_of_materials(ids: list[str]) -> str:
+    from .stacks import CATEGORIES
+    o = []
+    for cid, title in CATEGORIES.items():
+        rows = [SERVICES[i] for i in ids if SERVICES[i].category == cid]
+        if not rows:
+            continue
+        o.append(f"\n{title}")
+        for s in rows:
+            o.append(f"  {s.id:16} {s.kind:6} {s.cores}c {s.ram_mb:>6}MB {s.disk_gb:>4}GB  {s.label}: {s.purpose}" + ("  [GPU]" if s.gpu else ""))
+    return "\n".join(o) + "\n"
+
+
 DOCKER_OVERHEAD = (1, 1024, 16)   # cores, MB, GB added to the Docker host VM on top of its services
 CORE_OVERCOMMIT = 3.0             # vCPU : physical thread ratio treated as comfortable for a lab
 
@@ -72,6 +151,17 @@ class StackPlan:
                 "conflicts": self.conflicts, "notes": self.notes, "fits": self.fits}
 
 
+def _host_ports(s: Service) -> list[tuple[int, str]]:
+    """The host-side (port, proto) pairs a Docker service publishes."""
+    if s.publish:
+        out = []
+        for m in s.publish:
+            hp, rest = m.split(":", 1)
+            out.append((int(hp), rest.split("/")[1] if "/" in rest else "tcp"))
+        return out
+    return [(p, pr) for _, p, pr in s.ports]
+
+
 def docker_conflicts(ids: list[str]) -> list[str]:
     """Docker services share the host's address, so two that publish the same port cannot both start."""
     seen: dict[tuple, str] = {}
@@ -80,7 +170,7 @@ def docker_conflicts(ids: list[str]) -> list[str]:
         s = SERVICES[i]
         if s.kind != "docker" or s.host_network:
             continue
-        for _, port, proto in s.ports:
+        for port, proto in _host_ports(s):
             k = (port, proto)
             if k in seen:
                 out.append(f"{s.id} and {seen[k]} both publish {port}/{proto}: give one its own address, remap a port, or put them behind the reverse proxy")
@@ -97,18 +187,26 @@ def plan(ids: list[str], host_cores: int = 0, host_ram_gb: float = 0, host_disk_
             seen.add(i)
             ordered.append(i)
     guests: list[Guest] = []
-    docker = [i for i in ordered if SERVICES[i].kind == "docker"]
+    docker_all = [i for i in ordered if SERVICES[i].kind == "docker"]
+    # containers from the practice-lab category (deliberately vulnerable apps) never share a Docker host with real services
+    groups = {"docker-host": [i for i in docker_all if SERVICES[i].category != "lab"],
+              "docker-lab": [i for i in docker_all if SERVICES[i].category == "lab"]}
+    docker = docker_all
     for i in ordered:
         s = SERVICES[i]
         if s.kind == "docker" or i == "docker-host":
             continue
         guests.append(Guest(s.id, s.kind, s.cores, s.ram_mb, s.disk_gb))
     notes = []
-    if docker:
-        c, r, d = DOCKER_OVERHEAD
-        guests.append(Guest("docker-host", "vm", c + sum(SERVICES[i].cores for i in docker), r + sum(SERVICES[i].ram_mb for i in docker),
-                            d + sum(SERVICES[i].disk_gb for i in docker), holds=docker))
-        notes.append(f"{len(docker)} Docker service(s) run inside one Docker host VM (not in LXC), sized as their sum plus overhead.")
+    for gname, members in groups.items():
+        if members:
+            c, r, d = DOCKER_OVERHEAD
+            guests.append(Guest(gname, "vm", c + sum(SERVICES[i].cores for i in members), r + sum(SERVICES[i].ram_mb for i in members),
+                                d + sum(SERVICES[i].disk_gb for i in members), holds=members))
+    if docker_all:
+        notes.append(f"{len(docker_all)} Docker service(s) run inside Docker host VM(s) (not in LXC), each sized as the sum of its services plus overhead.")
+        if groups["docker-lab"]:
+            notes.append("docker-lab is a separate Docker host for the deliberately vulnerable practice containers; keep it on the isolated lab VLAN.")
     elif "docker-host" in seen:
         guests.append(Guest("docker-host", "vm", SERVICES["docker-host"].cores, SERVICES["docker-host"].ram_mb, SERVICES["docker-host"].disk_gb))
     cores = sum(g.cores for g in guests)
@@ -130,11 +228,15 @@ def plan(ids: list[str], host_cores: int = 0, host_ram_gb: float = 0, host_disk_
             notes.append("TrueNAS wants whole data disks (or an HBA) passed through; the disk figure here is only its boot disk.")
     if "arkime" in seen or "suricata" in seen or "zeek" in seen:
         notes.append("Capture and IDS guests need a port-mirror NIC; budget the disk for your retention window.")
+    gpu = [i for i in ordered if SERVICES[i].gpu]
+    if gpu:
+        notes.append(f"GPU: {', '.join(gpu)} want a GPU. Pass the card through to one VM (IOMMU/VFIO), install the NVIDIA driver and container toolkit there, "
+                     "and run those containers in that VM; CPU-only works for most but is slow.")
     if "pbs" in seen:
         notes.append("Keep the backup datastore on a different disk or machine than the guests it protects.")
     if {"wireguard", "tailscale", "cloudflared"} & seen:
         notes.append("Remote access: expose at most one entry (a VPN port or a tunnel). Never forward admin ports such as SSH, 8006 or SMB.")
-    return StackPlan(ordered, guests, totals, docker_conflicts(ordered), notes, fits)
+    return StackPlan(ordered, guests, totals, docker_conflicts(groups["docker-host"]) + docker_conflicts(groups["docker-lab"]), notes, fits)
 
 
 def to_markdown(p: StackPlan, host: dict | None = None) -> str:
@@ -188,10 +290,17 @@ def compose(ids: list[str]) -> str:
             out.append(f"    command: {s.command}")
         if s.host_network:
             out.append("    network_mode: host")
+        elif s.publish:
+            out.append("    ports:")
+            out += [f"      - {_q(m)}" for m in s.publish]
         elif s.ports:
             out.append("    ports:")
             for _, port, proto in s.ports:
                 out.append(f"      - {_q(f'{port}:{port}/{proto}')}")
+        if s.gpu:
+            out += ["    # GPU: needs the NVIDIA driver and container toolkit on the Docker host; remove this block to run on CPU",
+                    "    deploy:", "      resources:", "        reservations:", "          devices:",
+                    "            - driver: nvidia", "              count: all", "              capabilities: [gpu]"]
         if s.caps:
             out.append("    cap_add:")
             out += [f"      - {c}" for c in s.caps]

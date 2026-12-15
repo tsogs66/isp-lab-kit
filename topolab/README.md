@@ -109,12 +109,13 @@ See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).
 
 ## Complete Proxmox lab: services, NAS, remote access
 
-`topolab stack` is a catalog of the services a full networking lab runs (about 50: routers and firewalls, LibreNMS, Prometheus, Grafana, ntopng, NetBox, Pi-hole, TrueNAS, Proxmox Backup Server, WireGuard, Tailscale, Cloudflare Tunnel and more) with how to run each one (LXC, VM, or Docker inside a Docker host VM), its footprint, ports and VLAN.
+`topolab stack` is a catalog of the services a full lab runs (about 100, grouped into lab types such as home lab, multimedia, AI, development, cyber range, network training, voice and privacy; infrastructure services: routers and firewalls, LibreNMS, Prometheus, Grafana, ntopng, NetBox, Pi-hole, TrueNAS, Proxmox Backup Server, WireGuard, Tailscale, Cloudflare Tunnel and more) with how to run each one (LXC, VM, or Docker inside a Docker host VM), its footprint, ports and VLAN.
 
 ```
 topolab stack list [--category nas] [--kind vm]       # the catalog
 topolab stack show truenas                            # one service: footprint, ports, notes
-topolab stack profiles                                # minimal, isp-lab, noc, nas, remote, security, ultimate
+topolab stack labs                                    # lab types: homelab, smarthome, media, ai, dev, netlab, cyberlab, voip, privacy, gaming + the infrastructure profiles
+topolab stack build media,ai --add kali --remove vllm --cores 32 --ram-gb 256 --disk-gb 8000   # combine labs: bill of materials, hardware advice, does it fit?
 topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
 topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped

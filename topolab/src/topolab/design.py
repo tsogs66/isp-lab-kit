@@ -7,12 +7,13 @@ from __future__ import annotations
 
 import yaml
 
-from .stacks import SERVICES, get
+from .stacks import SERVICES, get, endpoints
 
 # word used by the catalog -> (vlan id, name, subnet third octet)
 VLANS = {
     "lan": (10, "LAN", 10), "service": (60, "SERVICES", 60), "storage": (70, "STORAGE", 70), "dmz": (80, "DMZ", 80),
     "subscriber": (90, "SUBSCRIBERS", 90), "automation": (100, "AUTOMATION", 100), "mgmt": (99, "MGMT", 99),
+    "voice": (30, "VOICE", 30), "lab": (110, "LAB", 110),
 }
 CORE = {"pfsense", "opnsense", "vyos", "routeros-chr", "frr"}      # routers and firewalls: the design has its own firewall node
 FILE_SERVERS = ("truenas", "omv", "samba")
@@ -28,7 +29,9 @@ def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
         get(i)
     notes: list[str] = []
     placed: list[tuple[str, str, list]] = []          # (node name, vlan word, services)
-    docker = [i for i in ids if SERVICES[i].kind == "docker"]
+    docker_all = [i for i in ids if SERVICES[i].kind == "docker"]
+    docker = [i for i in docker_all if SERVICES[i].category != "lab"]
+    docker_lab = [i for i in docker_all if SERVICES[i].category == "lab"]
     skipped = [i for i in ids if i in CORE]
     for i in ids:
         s = SERVICES[i]
@@ -39,10 +42,18 @@ def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
     if docker or "docker-host" in ids:
         ports = []
         for i in docker:
-            for _, p, pr in SERVICES[i].ports:
+            for _, p, pr in endpoints(SERVICES[i]):
                 if (p, pr) not in {(x[1], x[2]) for x in ports}:
                     ports.append((i, p, pr))
         placed.append(("docker-host", "service", ports))
+    if docker_lab:
+        ports = []
+        for i in docker_lab:
+            for _, p, pr in endpoints(SERVICES[i]):
+                if (p, pr) not in {(x[1], x[2]) for x in ports}:
+                    ports.append((i, p, pr))
+        placed.append(("docker-lab", "lab", ports))
+        notes.append("docker-lab holds the deliberately vulnerable containers on the isolated LAB VLAN.")
     if skipped:
         notes.append(SKIPPED_NOTE.format(", ".join(skipped)))
 
@@ -94,6 +105,10 @@ def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
     if "dmz" in used:
         rules += [{"action": "deny", "src": f"{_subnet('dmz')}.0/24", "dst": f"{_subnet('mgmt')}.0/24", "comment": "DMZ must not reach management"},
                   {"action": "deny", "src": f"{_subnet('dmz')}.0/24", "dst": f"{_subnet('storage')}.0/24" if "storage" in used else f"{_subnet('mgmt')}.0/24"}]
+    if "lab" in used:
+        for w in ("mgmt", "service", "storage", "lan", "dmz", "voice", "automation"):
+            if w in used:
+                rules.append({"action": "deny", "src": f"{_subnet('lab')}.0/24", "dst": f"{_subnet(w)}.0/24", "comment": f"practice lab must not reach {w}"})
     rules.append({"action": "deny", "src": f"{_subnet('lan')}.0/24", "dst": f"{_subnet('mgmt')}.0/24", "comment": "users do not manage the infrastructure"})
     nodes[1]["acl"] = rules
 
@@ -108,6 +123,10 @@ def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
     if any(w == "dmz" for _, w, _ in placed):
         d = next(n for n, w, _ in placed if w == "dmz")
         intents.append({"name": "dmz-not-mgmt", "from": d, "to": "sw", "expect": "unreachable"})
+    lab_nodes = [n for n, w, _ in placed if w == "lab"]
+    if lab_nodes:
+        intents.append({"name": "lab-not-mgmt", "from": lab_nodes[0], "to": "sw", "expect": "unreachable"})
+        intents.append({"name": "lab-not-users", "from": lab_nodes[0], "to": "pc1", "expect": "unreachable"})
     if "wireguard" in docker:
         nodes[1]["port_forwards"] = [{"iface": "wan", "port": 51820, "proto": "udp", "to": addr["docker-host"]}]
         intents.append({"name": "vpn-reachable-from-internet", "from": "internet", "to": "docker-host", "proto": "udp", "port": 51820})
