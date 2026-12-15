@@ -8,6 +8,7 @@ header{display:flex;gap:8px;align-items:center;padding:8px 12px;border-bottom:1p
 header h1{font-size:15px;margin:0 12px 0 0;letter-spacing:.5px}header .sp{flex:1}
 button{background:#1f2f40;color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit}
 button:hover{border-color:var(--acc)}button.on{background:var(--acc);border-color:var(--acc)}
+a.btn{background:#1f2f40;color:var(--fg);border:1px solid var(--line);border-radius:6px;cursor:pointer}a.btn:hover{border-color:var(--acc)}
 #status{font-size:12px;padding:3px 8px;border-radius:10px;background:#1f2f40}
 main{display:grid;grid-template-columns:minmax(300px,34%) 1fr;height:calc(100% - 45px)}
 #left{display:flex;flex-direction:column;border-right:1px solid var(--line);min-width:0}
@@ -703,5 +704,10 @@ async function preview(){
 }
 function applyPlan(){if(!PLAN||!PLAN.ok)return;ed.value=PLAN.new_yaml;fail.clear();$('add').style.display='none';analyze()}
 $('bAdd').onclick=openAdd;
-(async()=>{const r=await (await fetch('/api/initial')).json();ed.value=r.yaml;analyze()})();
+(async()=>{
+  // The Labs page hands over a generated topology through localStorage (same origin, one-shot) and opens /#from-labs.
+  let handed=null;
+  if(location.hash==='#from-labs'){try{handed=localStorage.getItem('topolab.handoff');localStorage.removeItem('topolab.handoff')}catch(e){}history.replaceState(null,'',location.pathname)}
+  if(handed){ed.value=handed;analyze();return}
+  const r=await (await fetch('/api/initial')).json();ed.value=r.yaml;analyze()})();
 </script></body></html>

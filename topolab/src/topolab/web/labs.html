@@ -39,7 +39,7 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ffd1
 <section id="res" aria-label="Result" aria-live="polite">
   <div class="panel"><h2>What you need</h2><div id="sum" class="dim">Pick at least one lab type.</div></div>
   <div class="panel" id="outp" style="display:none"><h2>Downloads</h2>
-    <div class="row"><button class="btn" id="dCompose">docker-compose.yml</button><button class="btn" id="dDesign">topology.yaml</button><button class="btn" id="dBlue">blueprint.md</button></div>
+    <div class="row"><button class="btn" id="dCompose">docker-compose.yml</button><button class="btn" id="dDesign">topology.yaml</button><button class="btn" id="dBlue">blueprint.md</button><button class="btn ghost" id="oSim" title="open the generated topology in the simulator to validate, trace and break it">Open in simulator →</button></div>
     <p class="dim" style="font-size:12px">Text only, never run by topolab. Open the topology in the main page to validate, trace and simulate it. Review the compose file and blueprint before using them: sizes and images are estimates.</p></div>
   <div class="panel" id="bomp" style="display:none"><h2>Bill of materials</h2><div id="bom"></div></div>
 </section>
@@ -91,6 +91,7 @@ function show(r){const sum=$("sum");sum.replaceChildren();sum.className="";
 function dl(name,text){if(!last)return;const a=h("a",{href:URL.createObjectURL(new Blob([text],{type:"text/plain"})),download:name});document.body.append(a);a.click();a.remove();}
 $("dCompose").onclick=()=>last&&dl("docker-compose.yml",last.compose);
 $("dDesign").onclick=()=>last&&dl("lab.topology.yaml",last.design);
+$("oSim").onclick=()=>{if(!last||!last.design)return;try{localStorage.setItem("topolab.handoff",last.design)}catch(e){alert("This browser blocks local storage; download topology.yaml and paste it into the simulator instead.");return}window.open("/#from-labs","_blank")};
 $("dBlue").onclick=()=>last&&dl("proxmox-blueprint.md",last.blueprint);
 ["cores","ram","disk"].forEach(i=>$(i).oninput=schedule);$("q").oninput=()=>renderSvcs();
 fetch("/api/labs/catalog").then(r=>r.json()).then(c=>{cat=c;cat.services.forEach(s=>svcById[s.id]=s);renderAll();}).catch(e=>{$("labs").textContent="could not load the catalog: "+e;});
