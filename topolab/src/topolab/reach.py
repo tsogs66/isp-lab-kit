@@ -41,7 +41,12 @@ class BlastReport:
 
 def _eval(net: Net, intents, nodes, links):
     st = net.state(nodes, links)
-    return {i.name: st.reachable(i.from_, i.to, i.proto, i.port) == (i.expect == "reachable") for i in intents}
+    from .pathmetrics import sla_problem
+    out = {}
+    for i in intents:
+        v = st.probe(i.from_, i.to, i.proto, i.port)
+        out[i.name] = v.ok == (i.expect == "reachable") and sla_problem(net, st, i, v) is None
+    return out
 
 
 def blast(net: Net, depth: int = 1) -> BlastReport:

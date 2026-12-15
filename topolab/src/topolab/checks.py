@@ -421,6 +421,7 @@ def _check_ibgp_mesh(net: Net, rt: Router, n) -> list[D]:
 
 
 def check_intents(net: Net) -> list[D]:
+    from .pathmetrics import sla_problem
     from .reach import resolve_intents
     out = []
     st = net.state()
@@ -439,4 +440,8 @@ def check_intents(net: Net) -> list[D]:
                     out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) is not connected: {v.reason}", it.name))
                 else:
                     out.append(D("error", "INT-BASELINE", f"intent '{it.name}' ({it.from_} -> {it.to}) should be blocked but is reachable via {' > '.join(v.path)}", it.name))
+            else:
+                why = sla_problem(net, st, it, v)
+                if why:
+                    out.append(D("error", "INT-SLA", f"intent '{it.name}' ({it.from_} -> {it.to}) is reachable but misses its target: {why}", it.name))
     return out
