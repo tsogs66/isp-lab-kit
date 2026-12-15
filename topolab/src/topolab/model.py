@@ -238,6 +238,9 @@ class Ospf(Base):
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
+    reference_bandwidth_mbps: Optional[float] = Field(
+        None, gt=0, description="auto-cost: an interface whose ospf_cost you did not set gets cost = this / the link's bandwidth_mbps (min 1), like "
+        "`auto-cost reference-bandwidth` on a router. Interfaces on links without bandwidth_mbps, and SVIs, keep cost 10")
     redistribute_metric: int = Field(
         20, ge=0, le=16777214, description="external metric added to redistributed routes (default 20, as on most routers); also set on default_originate")
 
@@ -446,6 +449,8 @@ class Intent(Base):
     expect: Literal["reachable", "unreachable"] = "reachable"
     proto: Optional[Literal["tcp", "udp", "icmp"]] = None
     port: Optional[int] = Field(None, description="destination port; omit for a plain ping")
+    max_rtt_ms: Optional[float] = Field(None, gt=0, description="a reachable intent also fails when the path's round-trip latency (twice the sum of link latency_ms) is above this")
+    min_bandwidth_mbps: Optional[float] = Field(None, gt=0, description="a reachable intent also fails when the narrowest link with a set bandwidth_mbps on the path is below this")
 
 
 class ScenarioExpect(Base):

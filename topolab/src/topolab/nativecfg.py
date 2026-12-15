@@ -220,11 +220,12 @@ def _dotted(area):
 
 
 def _ospf_costs(cx):
+    from .pathmetrics import ospf_cost
     """(device interface name, network, cost) for every L3 interface whose OSPF cost is not the default 10."""
     out = []
     by = {i.name: i for i in cx.node.interfaces}
     for x in cx.l3:
-        c = by[x.parent].ospf_cost if x.parent in by else 10
+        c = ospf_cost(cx.topo, cx.node.name, x.parent, by.get(x.parent))
         if c != 10 and x.addrs:
             out.append((cx.rn(x.name), str(ipaddress.ip_interface(x.addrs[0]).network), c))
     return out

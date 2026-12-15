@@ -40,3 +40,37 @@ def render(m) -> str:
     if m["unmeasured"]:
         lines.append("no latency set on: " + ", ".join(m["unmeasured"]) + " (counted as 0 ms)")
     return "\n".join(lines)
+
+
+def auto_ospf_cost(topo, node, iface):
+    """OSPF cost from the link's bandwidth when the router has a reference bandwidth, else None. `iface` may be a subinterface (parent's link is used)."""
+    n = next((x for x in topo.nodes if x.name == node), None)
+    if n is None or not n.ospf or n.ospf.reference_bandwidth_mbps is None:
+        return None
+    for name in (iface, iface.rsplit(".", 1)[0]):
+        for l in topo.links:
+            if node + ":" + name in (l.a, l.b) and l.bandwidth_mbps:
+                return max(1, round(n.ospf.reference_bandwidth_mbps / l.bandwidth_mbps))
+    return None
+
+
+def ospf_cost(topo, node, iface, obj):
+    """Effective cost of an interface object: what the user set, else the auto-cost, else 10."""
+    if obj is None:
+        return 10
+    if "ospf_cost" in obj.model_fields_set:
+        return obj.ospf_cost
+    a = auto_ospf_cost(topo, node, iface)
+    return a if a is not None else obj.ospf_cost
+def sla_problem(net, st, intent, verdict):
+    """Why a reachable intent's path misses its latency or bandwidth target, or None. Only links with a figure count: unset is not a failure."""
+    if intent.expect != "reachable" or not verdict.ok or not verdict.path:
+        return None
+    if intent.max_rtt_ms is None and intent.min_bandwidth_mbps is None:
+        return None
+    m = measure(net, verdict.path, st.failed_links, st.failed_nodes)
+    if intent.max_rtt_ms is not None and m["rtt_ms"] > intent.max_rtt_ms:
+        return f"round trip {m['rtt_ms']:g} ms is above the {intent.max_rtt_ms:g} ms limit"
+    if intent.min_bandwidth_mbps is not None and m["bottleneck_mbps"] is not None and m["bottleneck_mbps"] < intent.min_bandwidth_mbps:
+        return f"bottleneck {m['bottleneck']} is {m['bottleneck_mbps']:g} Mbit/s, below the {intent.min_bandwidth_mbps:g} Mbit/s needed"
+    return None
