@@ -58,6 +58,21 @@ class Verdict:
     fail: Optional[dict] = None        # same shape as Trace.fail plus leg: forward | reply (what a fixer needs to act)
 
 
+def _spf_local(adj, src, area):
+    """Costs from src inside one area only: {(node, area): cost}."""
+    dist, pq, done = {(src, area): 0}, [(0, src)], set()
+    while pq:
+        d, n = heapq.heappop(pq)
+        if n in done:
+            continue
+        done.add(n)
+        for m, _ip, c in adj.get(area, {}).get(n, ()):
+            if (m, area) not in dist or d + c < dist[(m, area)]:
+                dist[(m, area)] = d + c
+                heapq.heappush(pq, (d + c, m))
+    return dist, None
+
+
 class Router:
     def __init__(self, state):
         self.st = state
@@ -204,7 +219,7 @@ class Router:
                             break
         if not adj:
             return
-        origins = []                   # (node, prefix, area or None for external, metric, injected by an ABR into a stub area)
+        origins = []                   # (node, prefix, area or None for external, metric, injected by an ABR into a stub area, summarised area or None)
         for n in nodes:
             cfg = self.net.nodes[n].ospf
             conn = {str(r.net) for r in self.rib[n] if r.src == "connected"}
@@ -215,15 +230,40 @@ class Router:
                 ext |= {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
             for p in nets - ext:
                 if p.version == ver:
-                    origins.append((n, p, self._ospf_area(n, str(p)), 0, False))
+                    origins.append((n, p, self._ospf_area(n, str(p)), 0, False, None))
             for p in ext:
                 if p.version == ver:
-                    origins.append((n, p, None, cfg.redistribute_metric, False))
+                    origins.append((n, p, None, cfg.redistribute_metric, False, None))
             if "0" in areas_of[n]:                       # an ABR of a stub area sends it a default route instead of the externals
                 dflt = ipaddress.ip_network("0.0.0.0/0" if ver == 4 else "::/0")
                 for s in sorted(areas_of[n] - {"0"}):
                     if self._ospf_stub(n, s):
-                        origins.append((n, dflt, s, 1, True))
+                        origins.append((n, dflt, s, 1, True, None))
+
+        # inter-area summaries: an ABR with `ranges` advertises one prefix for an area's routes inside the range, at the highest component cost
+        covers = {}                    # (area, component prefix) -> True when every ABR of that area summarises it
+        abrs = {a: [n for n in nodes if "0" in areas_of[n] and a in areas_of[n]] for a in {x for n in nodes for x in areas_of[n]} - {"0"}}
+        summ = []
+        for n in nodes:
+            for rg in self.net.nodes[n].ospf.ranges:
+                net = ipaddress.ip_network(rg.prefix)
+                if net.version != ver or n not in abrs.get(rg.area, ()):
+                    continue
+                costs = []
+                dst, _ = _spf_local(adj, n, rg.area)
+                for o, p, a, m, inj, sm in origins:
+                    if a == rg.area and not inj and o in nodes and p.version == ver and p.subnet_of(net) and (o, rg.area) in dst:
+                        costs.append(dst[(o, rg.area)])
+                if costs:
+                    summ.append((n, net, rg.area, max(costs)))
+        for n, net, a, m in summ:
+            origins.append((n, net, "0", m, False, a))
+        covered = {}
+        for a, group in abrs.items():
+            for o, p, oa, m, inj, sm in list(origins):
+                if oa == a and not inj and sm is None and p.version == ver:
+                    covered[(a, p)] = bool(group) and all(any(r.area == a and p.subnet_of(ipaddress.ip_network(r.prefix))
+                                                              for r in self.net.nodes[g].ospf.ranges) for g in group)
 
         def spf(src, starts, switch):
             """Dijkstra over (node, area) states. Area switches happen only at an ABR and only into or out of area 0."""
@@ -259,9 +299,21 @@ class Router:
             have = {r.net for r in self.rib[src] if r.src == "connected"}
             best = {}                                   # prefix -> (class, cost, set of first hops); class 0 intra, 1 inter, 2 external
             stub_internal = all(self._ospf_stub(src, a) for a in areas_of[src])      # no area 0 and every area a stub: no externals
-            for o, pfx, area, metric, injected in origins:
+            for o, pfx, area, metric, injected, sarea in origins:
                 if o == src or pfx in have or (area is None and stub_internal):
                     continue
+                if sarea is not None:                  # a summary: only routers outside the summarised area see it
+                    if sarea in areas_of[src] or (o, "0") not in full[0]:
+                        continue
+                    cand = (1, full[0][(o, "0")] + metric, full[1][(o, "0")])
+                    cur = best.get(pfx)
+                    if cur is None or cand[:2] < cur[:2]:
+                        best[pfx] = (cand[0], cand[1], set(cand[2]))
+                    elif cand[:2] == cur[:2]:
+                        cur[2].update(cand[2])
+                    continue
+                if area is not None and not injected and covered.get((area, pfx)) and area not in areas_of[src]:
+                    continue                          # replaced by the summary outside its own area
                 if injected:
                     if area not in areas_of[src] or "0" in areas_of[src]:
                         continue                     # only routers inside the stub area get the injected default

@@ -340,6 +340,11 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
         if not abrs:
             out.append(D("warning", "OSPF-AREA-NO-ABR", f"OSPF area {area} has no router that is also in area 0 (no ABR): its networks cannot be "
                          "reached from other areas, and other areas' networks cannot be reached from it", ",".join(sorted(n for n, s in areas.items() if area in s))))
+    for n, s in sorted(areas.items()):
+        for rg in rt.net.nodes[n].ospf.ranges:
+            if not (rg.area in s and "0" in s):
+                out.append(D("warning", "OSPF-RANGE-NOT-ABR", f"{n} has an OSPF range for area {rg.area} ({rg.prefix}) but is not an ABR for it "
+                             "(it needs interfaces in area 0 and in that area): the range does nothing", n))
     return out
 
 

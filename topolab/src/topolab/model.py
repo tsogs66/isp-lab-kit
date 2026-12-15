@@ -209,6 +209,21 @@ class OspfArea(Base):
         return v
 
 
+class OspfRange(Base):
+    area: str = Field(description="the area whose routes are summarised when this ABR advertises them into the other areas")
+    prefix: str = Field(description="the summary prefix, e.g. 10.1.0.0/16; every prefix of that area inside it is replaced by this one outside the area")
+
+    @field_validator("area", mode="before")
+    @classmethod
+    def _a(cls, v):
+        return _area_id(v)
+
+    @field_validator("prefix")
+    @classmethod
+    def _p(cls, v):
+        return str(ipaddress.ip_network(v, strict=False))
+
+
 class Ospf(Base):
     """OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF."""
     enabled: bool = True
@@ -218,6 +233,7 @@ class Ospf(Base):
     stub_areas: list[str] = Field(default_factory=list, description="areas this router treats as stub: no external routes inside them, the ABR sends "
                                   "a default route instead. Every router in the area must agree or they will not become neighbours")
     areas: list[OspfArea] = Field(default_factory=list, description="per-prefix area assignment; a router with interfaces in two areas is an ABR")
+    ranges: list[OspfRange] = Field(default_factory=list, description="inter-area route summarisation on an ABR (OSPF `area range`)")
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
