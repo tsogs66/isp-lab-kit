@@ -428,6 +428,14 @@ def cmd_config(a) -> int:
 
 def cmd_export(a) -> int:
     net = _load(a)
+    if a.format in ("hosts", "zone", "unbound", "dnsmasq"):
+        from .names import render
+        text = render(net.t, a.format, a.domain)
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+        else:
+            print(text, end="")
+        return 0
     if a.format == "containerlab":
         text, notes = dump_containerlab(net)
         for n in notes:
@@ -656,9 +664,10 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=8080)
     s.set_defaults(fn=cmd_serve)
 
-    s = sub.add_parser("export", help="containerlab | mermaid")
+    s = sub.add_parser("export", help="containerlab | mermaid | hosts | zone | unbound | dnsmasq")
     s.add_argument("file")
-    s.add_argument("format", choices=["containerlab", "mermaid"])
+    s.add_argument("format", choices=["containerlab", "mermaid", "hosts", "zone", "unbound", "dnsmasq"], help="hosts/zone/unbound/dnsmasq: name records for every node address")
+    s.add_argument("--domain", default="lab.test", help="hosts/zone/unbound/dnsmasq: DNS domain")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
 
