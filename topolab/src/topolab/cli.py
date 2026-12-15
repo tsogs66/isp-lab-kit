@@ -428,6 +428,15 @@ def cmd_config(a) -> int:
 
 def cmd_export(a) -> int:
     net = _load(a)
+    from .monitor import FORMATS as MON
+    if a.format in MON:
+        from .monitor import render as mrender
+        text = mrender(net.t, a.format)
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+        else:
+            print(text, end="")
+        return 0
     if a.format in ("hosts", "zone", "unbound", "dnsmasq"):
         from .names import render
         text = render(net.t, a.format, a.domain)
@@ -697,9 +706,9 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=8080)
     s.set_defaults(fn=cmd_serve)
 
-    s = sub.add_parser("export", help="containerlab | mermaid | hosts | zone | unbound | dnsmasq")
+    s = sub.add_parser("export", help="containerlab | mermaid | hosts | zone | unbound | dnsmasq | prometheus | smokeping | oxidized | librenms | ansible")
     s.add_argument("file")
-    s.add_argument("format", choices=["containerlab", "mermaid", "hosts", "zone", "unbound", "dnsmasq"], help="hosts/zone/unbound/dnsmasq: name records for every node address")
+    s.add_argument("format", choices=["containerlab", "mermaid", "hosts", "zone", "unbound", "dnsmasq", "prometheus", "smokeping", "oxidized", "librenms", "ansible"], help="hosts/zone/unbound/dnsmasq: name records; prometheus/smokeping/oxidized/librenms/ansible: config for the monitoring and automation tools")
     s.add_argument("--domain", default="lab.test", help="hosts/zone/unbound/dnsmasq: DNS domain")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
