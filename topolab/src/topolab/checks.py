@@ -270,6 +270,16 @@ def check_stp(net: Net) -> list[D]:
     return out
 
 
+# Ports that should not face the internet. A VPN or tunnel is the normal way to reach them from outside.
+RISKY_PORTS = {
+    ("tcp", 21): "FTP, clear text", ("tcp", 22): "SSH", ("tcp", 23): "Telnet, clear text", ("tcp", 111): "RPC portmapper",
+    ("udp", 111): "RPC portmapper", ("tcp", 135): "Windows RPC", ("tcp", 139): "NetBIOS/SMB", ("tcp", 445): "SMB file sharing",
+    ("tcp", 2049): "NFS", ("udp", 2049): "NFS", ("tcp", 3389): "Remote Desktop", ("tcp", 5900): "VNC", ("tcp", 8006): "Proxmox web UI",
+    ("tcp", 8007): "Proxmox Backup Server UI", ("tcp", 3306): "MySQL", ("tcp", 5432): "PostgreSQL", ("tcp", 6379): "Redis",
+    ("tcp", 27017): "MongoDB", ("tcp", 9200): "Elasticsearch/OpenSearch", ("tcp", 1433): "SQL Server", ("tcp", 3260): "iSCSI",
+    ("tcp", 8291): "MikroTik Winbox", ("tcp", 161): "SNMP", ("udp", 161): "SNMP", ("tcp", 8080): "alternate web admin",
+}
+
 def check_routes(net: Net) -> list[D]:
     out = []
     st = net.state()
@@ -289,6 +299,10 @@ def check_routes(net: Net) -> list[D]:
                 out.append(D("error", "DNAT-IFACE", f"{n.name}: port forward {pf.proto}/{pf.port}: interface {pf.iface!r} does not exist", n.name))
             if not any(pf.to in ips for ips in rt.ips.values()):
                 out.append(D("error", "DNAT-TARGET", f"{n.name}: port forward {pf.proto}/{pf.port} goes to {pf.to}, which no node owns", n.name))
+            risky = RISKY_PORTS.get((pf.proto, pf.port))
+            if risky:
+                out.append(D("warning", "DNAT-RISKY-PORT", f"{n.name}: {pf.proto}/{pf.port} ({risky}) is published to the outside; "
+                             f"reach it through a VPN (WireGuard or similar) instead of forwarding it", n.name))
         if n.ospf and n.ospf.enabled and not any(rt.rib.get(n.name, [])):
             out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
         if n.bgp and n.bgp.enabled and n.name in rt.rib:
