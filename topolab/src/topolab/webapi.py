@@ -9,6 +9,7 @@ from .checks import validate
 from .export import dump_containerlab, to_mermaid
 from .loader import TopologyError, from_dict
 from .net import Net
+from . import pathmetrics
 from .reach import blast, resolve_intents, run_scenarios
 from .pathmetrics import sla_problem
 from .routing import Router
@@ -58,8 +59,14 @@ def analyze(text: str, fail=()) -> dict:
             continue
         v = st.probe(it.from_, it.to, it.proto, it.port)
         sla = sla_problem(net, st, it, v)
+        m = None
+        if v.ok and len(v.path) > 1:
+            mm = pathmetrics.measure(net, v.path, st.failed_links, st.failed_nodes)
+            if mm["rtt_ms"] or mm["bottleneck_mbps"] is not None:      # only when some link on the path has a figure
+                m = {"rtt_ms": mm["rtt_ms"], "bottleneck_mbps": mm["bottleneck_mbps"], "bottleneck": mm["bottleneck"]}
         intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "proto": it.proto, "port": it.port, "reachable": v.ok,
-                        "ok": v.ok == (it.expect == "reachable") and sla is None, "path": v.path, "reason": v.reason or (sla or ""), "sla": sla})
+                        "ok": v.ok == (it.expect == "reachable") and sla is None, "path": v.path, "reason": v.reason or (sla or ""), "sla": sla,
+                        "metrics": m})
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,

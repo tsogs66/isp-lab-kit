@@ -85,7 +85,7 @@ function drawBody(){
     const L=data.diagnostics.filter(x=>showInfo||x.level!='info');
     h+=L.length?'<table><tr><th></th><th>code</th><th>where</th><th>message</th></tr>'+L.map(x=>`<tr><td><span class="pill ${x.level}">${x.level}</span></td><td>${esc(x.code)}</td><td class="mut">${esc(x.where)}</td><td>${esc(x.message)}</td></tr>`).join('')+'</table>':'<p class="ok pill">No errors or warnings</p>';
   }else if(tab=='intents'){
-    h+='<table><tr><th></th><th>intent</th><th>path / reason</th></tr>'+data.intents.map(i=>`<tr><td><span class="pill ${i.ok?'ok':'error'}">${i.ok?'OK':'BROKEN'}</span></td><td>${esc(i.name)}<div class="mut">${esc(i.from)} → ${esc(i.to)} (${i.expect})</div></td><td>${i.reachable?esc(i.path.join(' → ')):'<span class="mut">'+esc(i.reason)+'</span>'}</td></tr>`).join('')+'</table>';
+    h+='<table><tr><th></th><th>intent</th><th>path / reason</th></tr>'+data.intents.map(i=>`<tr><td><span class="pill ${i.ok?'ok':'error'}">${i.ok?'OK':'BROKEN'}</span></td><td>${esc(i.name)}<div class="mut">${esc(i.from)} → ${esc(i.to)} (${i.expect})</div></td><td>${i.reachable?esc(i.path.join(' → '))+(i.metrics?'<div class="mut">'+(i.metrics.rtt_ms?esc(i.metrics.rtt_ms+' ms round trip'):'')+(i.metrics.rtt_ms&&i.metrics.bottleneck_mbps!=null?' · ':'')+(i.metrics.bottleneck_mbps!=null?esc(i.metrics.bottleneck_mbps+' Mbit/s, limited by '+i.metrics.bottleneck):'')+'</div>':''):'<span class="mut">'+esc(i.reason)+'</span>'}</td></tr>`).join('')+'</table>';
   }else if(tab=='blast'){
     const b=data.blast;
     if(b.skipped)h+=`<p class="mut">${esc(b.skipped)}</p>`;else{
