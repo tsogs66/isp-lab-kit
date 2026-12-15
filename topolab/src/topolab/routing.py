@@ -33,6 +33,7 @@ class Rt:
     metric: int
     src: str
     monitor: Optional[str] = None
+    kind: Optional[str] = None          # OSPF only: intra, inter or external
 
 
 @dataclass
@@ -258,9 +259,9 @@ class Router:
                     best[pfx] = (cand[0], cand[1], set(cand[2]))
                 elif cand[:2] == cur[:2]:
                     cur[2].update(cand[2])
-            for pfx, (_cls, cost, vias) in best.items():
+            for pfx, (cls, cost, vias) in best.items():
                 for via in sorted(vias, key=ipaddress.ip_address):
-                    self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf"))
+                    self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf", None, ("intra", "inter", "external")[cls]))
 
     @staticmethod
     def _bgp_better(k, cur):
@@ -500,8 +501,10 @@ class Router:
         code = {"connected": "C", "static": "S", "bgp": "B", "ospf": "O"}
         rows, seen = [], set()
         for r in self.rib.get(node, []):
-            row = {"code": code.get(r.src, "?"), "prefix": str(r.net), "protocol": r.src, "distance": r.distance, "metric": r.metric,
+            row = {"code": code.get(r.src, "?") + {"inter": " IA", "external": " E2"}.get(r.kind, ""), "prefix": str(r.net), "protocol": r.src, "distance": r.distance, "metric": r.metric,
                    "via": r.via, "usable": True}
+            if r.kind:
+                row["kind"] = r.kind
             if r.src == "connected":
                 row["segment"] = str(r.seg)
                 row["interface"] = f"{r.seg[1]}" + (f" (vlan {r.seg[2]})" if isinstance(r.seg[2], int) else "")

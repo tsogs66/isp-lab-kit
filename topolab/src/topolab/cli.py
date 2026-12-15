@@ -117,7 +117,7 @@ def cmd_routes(a) -> int:
                 tail = f"is directly connected, {r['interface']}"
             else:
                 tail = f"[{r['distance']}/{r['metric']}] via {r['via']}" + ("" if r["usable"] else "  (next hop unreachable)")
-            print(f"  {r['code']}  {r['prefix']:<20} {tail}")
+            print(f"  {r['code']:<4} {r['prefix']:<20} {tail}")
         b = d["bgp"]
         if b:
             print(f"  BGP AS {b['asn']}")

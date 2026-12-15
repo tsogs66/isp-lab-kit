@@ -110,3 +110,28 @@ def test_ospf_areas_example():
     got = {(str(x.net), x.via) for x in Router(net.state()).rib["branch1"] if x.src == "ospf"}
     assert ("10.2.0.0/24", "10.1.1.1") in got and ("0.0.0.0/0", "10.1.1.1") in got       # inter-area and external
     assert all(r.passed for r in run_scenarios(net))
+
+
+def test_routes_table_labels_intra_inter_and_external_routes():
+    from pathlib import Path
+
+    from topolab.loader import load
+    from topolab.net import Net
+
+    f = Path(__file__).parent.parent / "examples" / "ospf-areas.topology.yaml"
+    rows = {r["prefix"]: r for r in Router(Net(load(f)).state()).table("branch1")}
+    assert rows["10.1.0.0/24"]["code"] == "C"
+    assert rows["10.2.0.0/24"]["code"] == "O IA" and rows["10.2.0.0/24"]["kind"] == "inter"
+    assert rows["0.0.0.0/0"]["code"] == "O E2" and rows["0.0.0.0/0"]["kind"] == "external"
+
+
+def test_routes_inside_the_area_are_plain_o():
+    net = build(**chain())
+    rows = {r["prefix"]: r["code"] for r in Router(net.state()).table("a")}
+    assert rows["10.0.2.0/30"] == "O IA" and rows["10.2.0.0/24"] == "O IA"
+    d = chain()
+    for n in d["nodes"]:
+        if n.get("ospf") is not None:
+            n["ospf"] = {}
+    rows = {r["prefix"]: r["code"] for r in Router(build(**d).state()).table("a")}
+    assert rows["10.2.0.0/24"] == "O"
