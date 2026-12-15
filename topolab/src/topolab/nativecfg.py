@@ -318,6 +318,7 @@ def _vyos(cx: _Ctx) -> Config:
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
         ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
         ln += [f"set protocols ospf area {r.area} range {r.prefix}" for r in n.ospf.ranges]
+        ln += [f"set protocols ospf passive-interface {cx.rn(x)}" for x in n.ospf.passive_interfaces]
         rid = _router_id(cx)
         if rid:
             ln.append(f"set protocols ospf parameters router-id {rid}")
@@ -472,6 +473,9 @@ def _ros(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled and n.ospf.ranges:
         cx.notes.append("OSPF ranges " + ", ".join(f"area {r.area} {r.prefix}" for r in n.ospf.ranges)
                         + ": add an area range for each on this ABR (RouterOS 7: /routing ospf area range); not generated, check the syntax on your version")
+    if n.ospf and n.ospf.enabled and n.ospf.passive_interfaces:
+        cx.notes.append("OSPF passive interfaces " + ", ".join(cx.rn(x) for x in n.ospf.passive_interfaces)
+                        + ": set passive=yes on the matching interface templates (RouterOS 7: /routing ospf interface-template); not generated")
     S("OSPF (RouterOS 7 syntax)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:

@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- OSPF passive interfaces: `ospf.passive_interfaces` advertises an interface's subnet without forming an adjacency (the usual setting for user LANs; passive on one end of a router-to-router link blocks it). New checks `OSPF-PASSIVE-UNKNOWN` and `OSPF-PASSIVE-NEIGHBOR`; VyOS `passive-interface` is generated, RouterOS gets a note.
 - Web UI: a Report button shows the Markdown design report of the open topology (the export API accepts `report`).
 - `topolab report FILE [-o report.md]`: a one-document Markdown design report (devices, VLANs, cables, address plan, routing, intents with path, latency and bandwidth, single points of failure, scenarios, open problems), all from the model.
 - Web UI: the Intents tab shows round-trip latency and the bottleneck bandwidth of each reachable path when links set `latency_ms` / `bandwidth_mbps` (the analyze API adds `metrics` per intent).

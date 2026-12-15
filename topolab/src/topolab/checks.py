@@ -328,6 +328,19 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
                         if o.node == b and o.net in na and rt._ospf_area(a, o.net) != rt._ospf_area(b, o.net):
                             out.append(D("warning", "OSPF-AREA-MISMATCH", f"{a} and {b} share {o.net} but it is area {rt._ospf_area(a, o.net)} on {a} and area "
                                          f"{rt._ospf_area(b, o.net)} on {b}: they will not form an OSPF adjacency", f"{a},{b}"))
+    for n in sorted(ospf):                           # passive interfaces: valid names, and a passive port that has an OSPF neighbour blocks the adjacency
+        nd = net.nodes[n]
+        known = {i.name for i in nd.interfaces} | {f"{i.name}.{sb.vlan}" for i in nd.interfaces for sb in i.subinterfaces} | {f"svi{v.vlan}" for v in nd.svis}
+        for name in nd.ospf.passive_interfaces:
+            if name not in known:
+                out.append(D("warning", "OSPF-PASSIVE-UNKNOWN", f"{n}: passive interface {name!r} does not exist", n))
+                continue
+            for seg, members in st.members.items():
+                mine = {o.net for o in st.owned.get(seg, ()) if o.node == n and o.iface == name and o.net}
+                for o in st.owned.get(seg, ()):
+                    if o.node != n and o.node in areas and o.net in mine and not o.vip:
+                        out.append(D("warning", "OSPF-PASSIVE-NEIGHBOR", f"{n}: {name} is passive but {o.node} runs OSPF on {o.net}: they will not form an adjacency "
+                                     "(fine for a user LAN, a break on a link between routers)", f"{n},{o.node}"))
     used = set().union(*areas.values()) if areas else set()
     for area in sorted(used):
         flags = {n: rt._ospf_stub(n, area) for n, s in areas.items() if area in s}

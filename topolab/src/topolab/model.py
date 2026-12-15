@@ -233,6 +233,8 @@ class Ospf(Base):
     stub_areas: list[str] = Field(default_factory=list, description="areas this router treats as stub: no external routes inside them, the ABR sends "
                                   "a default route instead. Every router in the area must agree or they will not become neighbours")
     areas: list[OspfArea] = Field(default_factory=list, description="per-prefix area assignment; a router with interfaces in two areas is an ABR")
+    passive_interfaces: list[str] = Field(default_factory=list, description="interfaces (or subinterfaces like eth0.10) whose subnet is still advertised "
+                                          "but that form no OSPF adjacency: the usual setting for user LANs")
     ranges: list[OspfRange] = Field(default_factory=list, description="inter-area route summarisation on an ABR (OSPF `area range`)")
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
