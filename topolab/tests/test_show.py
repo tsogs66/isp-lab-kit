@@ -19,8 +19,8 @@ def write(tmp_path):
 def test_routes_shows_connected_and_bgp(tmp_path, capsys):
     assert main(["routes", write(tmp_path), "--node", "r1"]) == 0
     out = capsys.readouterr().out
-    assert "C  10.1.0.0/24" in out and "directly connected" in out
-    assert "B  10.3.0.0/24" in out and "[20/1] via 10.2.0.2" in out
+    assert "C    10.1.0.0/24" in out and "directly connected" in out
+    assert "B    10.3.0.0/24" in out and "[20/1] via 10.2.0.2" in out
     assert "neighbor 10.2.0.2" in out and "Established" in out and "path 65002" in out
 
 
