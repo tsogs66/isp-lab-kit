@@ -131,3 +131,56 @@ def config(text: str, node: str = "", vendor: str = "") -> dict:
     except (KeyError, ValueError) as e:
         return {"ok": False, "error": str(e)}
     return {**out, "node": c.node, "vendor": c.vendor, "text": c.text(), "notes": c.notes}
+
+
+# ---- Proxmox lab builder (the /labs page) ---------------------------------------------------------------------------
+
+def labs_catalog() -> dict:
+    from . import stackplan, stacks
+    return {"ok": True,
+            "labs": [{"id": k, "title": t, "description": d, "services": ids, "gpu": any(stacks.SERVICES[i].gpu for i in ids),
+                      "hardware": stackplan.HARDWARE.get(k, "")} for k, (t, d, ids) in stackplan.PROFILES.items()],
+            "categories": stacks.CATEGORIES,
+            "services": [s.as_dict() for s in stacks.SERVICES.values()]}
+
+
+def _num(v, lo, hi, default):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return default
+    return min(max(x, lo), hi)
+
+
+def labs_build(req: dict) -> dict:
+    """Combine labs, add and remove services; return the plan, the bill of materials and the three generated files."""
+    from . import blueprint, design, stackplan, stacks
+    labs = [str(x) for x in req.get("labs", []) if isinstance(x, str)]
+    add = [str(x) for x in req.get("add", []) if isinstance(x, str)]
+    rem = [str(x) for x in req.get("remove", []) if isinstance(x, str)]
+    cores = int(_num(req.get("cores"), 0, 1024, 0))
+    ram = _num(req.get("ram_gb"), 0, 16384, 0)
+    disk = _num(req.get("disk_gb"), 0, 1_000_000, 0)
+    try:
+        if labs:
+            ids = stackplan.resolve(labs, None, add, rem)
+        else:                                   # no lab type picked: the chosen services stand alone
+            ids = stackplan.resolve(None, ",".join(a for a in add if a.strip()), [], rem) if any(a.strip() for a in add) else []
+        if not ids:
+            return {"ok": False, "error": "no services selected"}
+        pl = stackplan.plan(ids, cores, ram, disk)
+    except KeyError as e:
+        return {"ok": False, "error": str(e.args[0])}
+    bom = []
+    for cid, title in stacks.CATEGORIES.items():
+        rows = [stacks.SERVICES[i] for i in ids if stacks.SERVICES[i].category == cid]
+        if rows:
+            bom.append({"category": cid, "title": title, "services": [s.as_dict() for s in rows]})
+    try:
+        topo_text, design_notes = design.build(ids)
+    except Exception as e:            # a design failure must not hide the plan
+        topo_text, design_notes = "", [f"design failed: {type(e).__name__}: {e}"]
+    return {"ok": True, "services": ids, "plan": pl.as_dict(), "bom": bom, "fits_all": all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")),
+            "hardware": [{"lab": stackplan.PROFILES[n][0], "text": stackplan.HARDWARE[n]} for n in labs if n in stackplan.HARDWARE],
+            "compose": stackplan.compose(ids), "design": topo_text, "design_notes": design_notes,
+            "blueprint": blueprint.build(ids, ram or 64, cores or 16, disk or 4000)}

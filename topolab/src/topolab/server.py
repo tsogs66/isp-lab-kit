@@ -54,6 +54,10 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 return self._send(200, _asset("web/index.html"), "text/html; charset=utf-8")
             if self.path in ("/academy", "/academy/"):
                 return self._send(200, _asset("web/academy.html"), "text/html; charset=utf-8")
+            if self.path in ("/labs", "/labs/"):
+                return self._send(200, _asset("web/labs.html"), "text/html; charset=utf-8")
+            if self.path == "/api/labs/catalog":
+                return self._send(200, json.dumps(webapi.labs_catalog()).encode())
             if self.path in _ACADEMY_JS:
                 return self._send(200, _asset("web" + self.path), "application/javascript; charset=utf-8")
             if self.path == "/api/initial":
@@ -69,6 +73,18 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 return self._send(413, b'{"error":"too large"}')
             if "application/json" not in (self.headers.get("Content-Type") or ""):
                 return self._send(415, b'{"error":"json only"}')
+            if self.path == "/api/labs/build":        # needs no topology
+                try:
+                    req = json.loads(self.rfile.read(n) or b"{}")
+                    if not isinstance(req, dict):
+                        raise TypeError
+                except (ValueError, TypeError):
+                    return self._send(400, b'{"error":"body must be a JSON object"}')
+                try:
+                    res = webapi.labs_build(req)
+                except Exception as e:
+                    res = {"ok": False, "error": f"internal error: {type(e).__name__}: {e}"}
+                return self._send(200, json.dumps(res).encode())
             try:
                 req = json.loads(self.rfile.read(n) or b"{}")
                 text = req["yaml"]
