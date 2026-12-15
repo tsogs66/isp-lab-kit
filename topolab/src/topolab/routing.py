@@ -166,6 +166,9 @@ class Router:
                 return a.id
         return cfg.area
 
+    def _ospf_stub(self, node, area):
+        return area in self.net.nodes[node].ospf.stub_areas
+
     def _ospf_family(self, nodes, ver):
         """OSPFv2 (ver 4) and OSPFv3-style (ver 6) run as separate instances: adjacency, cost and next hops are per family.
         Areas: neighbours need the same area on the shared subnet. A router in two areas is an ABR; inter-area traffic must cross area 0.
@@ -184,12 +187,13 @@ class Router:
                         continue
                     nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net and ipaddress.ip_network(o.net).version == ver}
                     for o in self.st.owned.get(seg, ()):
-                        if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net):
+                        if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net) \
+                                and self._ospf_stub(a, self._ospf_area(a, o.net)) == self._ospf_stub(b, self._ospf_area(a, o.net)):
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         if not adj:
             return
-        origins = []                   # (node, prefix, area or None for external, external metric)
+        origins = []                   # (node, prefix, area or None for external, metric, injected by an ABR into a stub area)
         for n in nodes:
             cfg = self.net.nodes[n].ospf
             conn = {str(r.net) for r in self.rib[n] if r.src == "connected"}
@@ -200,10 +204,15 @@ class Router:
                 ext |= {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
             for p in nets - ext:
                 if p.version == ver:
-                    origins.append((n, p, self._ospf_area(n, str(p)), 0))
+                    origins.append((n, p, self._ospf_area(n, str(p)), 0, False))
             for p in ext:
                 if p.version == ver:
-                    origins.append((n, p, None, cfg.redistribute_metric))
+                    origins.append((n, p, None, cfg.redistribute_metric, False))
+            if "0" in areas_of[n]:                       # an ABR of a stub area sends it a default route instead of the externals
+                dflt = ipaddress.ip_network("0.0.0.0/0" if ver == 4 else "::/0")
+                for s in sorted(areas_of[n] - {"0"}):
+                    if self._ospf_stub(n, s):
+                        origins.append((n, dflt, s, 1, True))
 
         def spf(src, starts, switch):
             """Dijkstra over (node, area) states. Area switches happen only at an ABR and only into or out of area 0."""
@@ -238,10 +247,20 @@ class Router:
             intra = {a: spf(src, [a], False) for a in areas_of[src]}
             have = {r.net for r in self.rib[src] if r.src == "connected"}
             best = {}                                   # prefix -> (class, cost, set of first hops); class 0 intra, 1 inter, 2 external
-            for o, pfx, area, metric in origins:
-                if o == src or pfx in have:
+            stub_internal = all(self._ospf_stub(src, a) for a in areas_of[src])      # no area 0 and every area a stub: no externals
+            for o, pfx, area, metric, injected in origins:
+                if o == src or pfx in have or (area is None and stub_internal):
                     continue
-                if area is not None:
+                if injected:
+                    if area not in areas_of[src] or "0" in areas_of[src]:
+                        continue                     # only routers inside the stub area get the injected default
+                    if area in intra and (o, area) in intra[area][0]:
+                        cand = (1, intra[area][0][(o, area)] + metric, intra[area][1][(o, area)])
+                    elif (o, area) in full[0]:
+                        cand = (1, full[0][(o, area)] + metric, full[1][(o, area)])
+                    else:
+                        continue
+                elif area is not None:
                     if area in intra and (o, area) in intra[area][0]:
                         cand = (0, intra[area][0][(o, area)], intra[area][1][(o, area)])
                     elif (o, area) in full[0]:
