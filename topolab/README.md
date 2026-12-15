@@ -28,7 +28,7 @@ topolab scenario  examples/isp-lab.topology.yaml          # run the file's failo
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
-topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
+topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents (incl. latency and bandwidth targets and round-trip changes), diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
 topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path; with link latency_ms / bandwidth_mbps set it also reports round-trip time and the bottleneck)
 topolab report    examples/isp-lab.topology.yaml -o report.md   # one Markdown design report: devices, VLANs, cables, address plan, routing, intents with latency/bandwidth, single points of failure, open problems
