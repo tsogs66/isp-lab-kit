@@ -316,6 +316,7 @@ def _vyos(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled:
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
         ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
+        ln += [f"set protocols ospf area {r.area} range {r.prefix}" for r in n.ospf.ranges]
         rid = _router_id(cx)
         if rid:
             ln.append(f"set protocols ospf parameters router-id {rid}")
@@ -467,6 +468,9 @@ def _ros(cx: _Ctx) -> Config:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
     if n.ospf and n.ospf.enabled and n.ospf.redistribute and n.ospf.redistribute_metric != 20:
         cx.notes.append(f"OSPF redistribute_metric {n.ospf.redistribute_metric}: set it on the redistribute entries of the OSPF instance (RouterOS default is 20)")
+    if n.ospf and n.ospf.enabled and n.ospf.ranges:
+        cx.notes.append("OSPF ranges " + ", ".join(f"area {r.area} {r.prefix}" for r in n.ospf.ranges)
+                        + ": add an area range for each on this ABR (RouterOS 7: /routing ospf area range); not generated, check the syntax on your version")
     S("OSPF (RouterOS 7 syntax)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:

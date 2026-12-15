@@ -183,4 +183,5 @@ def labs_build(req: dict) -> dict:
     return {"ok": True, "services": ids, "plan": pl.as_dict(), "bom": bom, "fits_all": all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")),
             "hardware": [{"lab": stackplan.PROFILES[n][0], "text": stackplan.HARDWARE[n]} for n in labs if n in stackplan.HARDWARE],
             "compose": stackplan.compose(ids), "design": topo_text, "design_notes": design_notes,
-            "blueprint": blueprint.build(ids, ram or 64, cores or 16, disk or 4000), "script": pvescript.build(ids)}
+            "blueprint": blueprint.build(ids, ram or 64, cores or 16, disk or 4000), "script": pvescript.build(ids),
+            "host_script": blueprint.host_script(ids, ram or 64, cores or 16)}

@@ -39,7 +39,8 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #ffd1
 <section id="res" aria-label="Result" aria-live="polite">
   <div class="panel"><h2>What you need</h2><div id="sum" class="dim">Pick at least one lab type.</div></div>
   <div class="panel" id="outp" style="display:none"><h2>Downloads</h2>
-    <div class="row"><button class="btn" id="dCompose">docker-compose.yml</button><button class="btn" id="dDesign">topology.yaml</button><button class="btn" id="dBlue">blueprint.md</button><button class="btn" id="dScript">proxmox-create.sh</button><button class="btn ghost" id="oSim" title="open the generated topology in the simulator to validate, trace and break it">Open in simulator →</button></div>
+    <div class="row"><button class="btn" id="dCompose">docker-compose.yml</button><button class="btn" id="dDesign">topology.yaml</button><button class="btn" id="dBlue">blueprint.md</button><button class="btn" id="dScript">proxmox-create.sh</button><button class="btn" id="dHost">host-prep.sh</button><button class="btn ghost" id="oSim" title="open the generated topology in the simulator to validate, trace and break it">Open in simulator →</button></div>
+    <div class="row" style="margin-top:8px"><button class="btn ghost" id="selSave">Save selection</button><button class="btn ghost" id="selLoad">Load selection…</button><input type="file" id="selFile" accept=".json,application/json" style="display:none" aria-label="load a saved selection"></div>
     <p class="dim" style="font-size:12px">Text only, never run by topolab. Open the topology in the main page to validate, trace and simulate it. Review the compose file and blueprint before using them: sizes and images are estimates.</p></div>
   <div class="panel" id="bomp" style="display:none"><h2>Bill of materials</h2><div id="bom"></div></div>
 </section>
@@ -93,6 +94,16 @@ $("dCompose").onclick=()=>last&&dl("docker-compose.yml",last.compose);
 $("dDesign").onclick=()=>last&&dl("lab.topology.yaml",last.design);
 $("oSim").onclick=()=>{if(!last||!last.design)return;try{localStorage.setItem("topolab.handoff",last.design)}catch(e){alert("This browser blocks local storage; download topology.yaml and paste it into the simulator instead.");return}window.open("/#from-labs","_blank")};
 $("dScript").onclick=()=>last&&dl("proxmox-create.sh",last.script);
+$("dHost").onclick=()=>last&&dl("proxmox-host-prep.sh",last.host_script);
+$("selSave").onclick=()=>{dl("lab-selection.json",JSON.stringify({labs:[...labs],add:[...add],remove:[...rem],cores:+$("cores").value||0,ram_gb:+$("ram").value||0,disk_gb:+$("disk").value||0},null,2));};
+$("selLoad").onclick=()=>$("selFile").click();
+$("selFile").onchange=async e=>{const f=e.target.files[0];e.target.value="";if(!f)return;let d;
+  try{d=JSON.parse(await f.text());}catch(x){alert("That file is not valid JSON.");return;}
+  const ids=new Set(cat.services.map(x=>x.id)),lab=new Set(cat.labs.map(x=>x.id));
+  const pick=(a,ok)=>new Set((Array.isArray(a)?a:[]).filter(x=>typeof x==="string"&&ok.has(x)));
+  labs.clear();add.clear();rem.clear();pick(d.labs,lab).forEach(x=>labs.add(x));pick(d.add,ids).forEach(x=>add.add(x));pick(d.remove,ids).forEach(x=>rem.add(x));
+  for(const [k,id] of [["cores","cores"],["ram_gb","ram"],["disk_gb","disk"]])if(Number.isFinite(+d[k])&&+d[k]>=0)$(id).value=+d[k];
+  renderAll();};
 $("dBlue").onclick=()=>last&&dl("proxmox-blueprint.md",last.blueprint);
 ["cores","ram","disk"].forEach(i=>$(i).oninput=schedule);$("q").oninput=()=>renderSvcs();
 fetch("/api/labs/catalog").then(r=>r.json()).then(c=>{cat=c;cat.services.forEach(s=>svcById[s.id]=s);renderAll();}).catch(e=>{$("labs").textContent="could not load the catalog: "+e;});

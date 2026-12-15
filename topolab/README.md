@@ -30,7 +30,7 @@ topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: p
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
-topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path)
+topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path; with link latency_ms / bandwidth_mbps set it also reports round-trip time and the bottleneck)
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # Containerlab: apply failures, probe, diff vs model
@@ -86,7 +86,7 @@ CHANGELOG.md           what changed recently (routing, commands, UI)
 ## Honest limitations
 
 * **Routing is modelled, not emulated.** Static, default (`gateway`) and OSPF-lite (shortest path by per-interface `ospf_cost`, default 10, connected-prefix
-  advertisement, optional `default_originate`, areas: neighbours need the same area, inter-area traffic crosses area 0 through an ABR, intra-area beats inter-area, stub areas via `stub_areas` (no externals, the ABR sends a default); no NSSA, summarisation or virtual links) and **BGP-lite** (eBGP, plus iBGP as a full mesh or with a route reflector, next-hop-self: both ends must be configured, local-pref, shortest AS path
+  advertisement, optional `default_originate`, areas: neighbours need the same area, inter-area traffic crosses area 0 through an ABR, intra-area beats inter-area, inter-area summarisation on an ABR via `ranges` (the summary carries the highest component cost and replaces the specifics outside the area), stub areas via `stub_areas` (no externals, the ABR sends a default); no NSSA, summarisation or virtual links) and **BGP-lite** (eBGP, plus iBGP as a full mesh or with a route reflector, next-hop-self: both ends must be configured, local-pref, shortest AS path
   (with prepending), AS-path loop prevention, prefix deny lists, `default_originate`, customer/provider/peer export policy; MED sent per neighbour (`med`, compared only between routes from the same neighbouring AS, not carried over iBGP); only the well-known `no-export` / `no-advertise` communities (`community` per neighbour, no other
   communities), route-reflector clusters, loopback peering or timers). Redistribution is per source with a prefix deny list (`redistribute_deny`); OSPF redistributed routes carry an external metric (`redistribute_metric`, default 20) but there are no route tags, and mutual redistribution is iterated up to 4 rounds. OSPF installs every equal-cost next hop (ECMP) and `trace --all` lists the paths; BGP installs equal-cost paths only when `maximum_paths` is above 1 (default 1). `trace --flows N` sends N flows, each hashed over the equal-cost next hops at every router, and counts the path each takes (an illustration of the split, not real packet hashing); a plain trace always takes the first next hop. OSPF runs as separate IPv4 and IPv6 instances (v6 next hops, v6-only links, `::/0` default), BGP sessions, prefixes and `default_originate` also work over IPv6, but v6 checks and native v6 config (BGP address families, OSPFv3) are not generated. No policy routing or
   convergence timing. A static route with a dead next hop is skipped (assumes gateway tracking); `monitor:` models checking
@@ -119,6 +119,7 @@ topolab stack build media,ai --add kali --remove vllm --cores 32 --ram-gb 256 --
 topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
 topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped
+topolab export lab.yaml prometheus|smokeping|oxidized|librenms|ansible   # monitoring and automation config for every device in the topology
 topolab export lab.yaml zone --domain lab.test        # DNS names for every node address: hosts | zone | unbound | dnsmasq
 topolab stack design ultimate -o lab.yaml             # a ready topology: VLANs, firewall rules, a node per guest, intents that prove the rules
 topolab stack script homelab -o create.sh            # Proxmox pct/qm commands for every guest: sized, numbered, VLAN-tagged, addressed (review, then run it yourself)
