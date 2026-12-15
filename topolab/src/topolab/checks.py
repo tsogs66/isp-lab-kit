@@ -308,6 +308,7 @@ def check_routes(net: Net) -> list[D]:
         if n.bgp and n.bgp.enabled and n.name in rt.rib:
             out.extend(_check_bgp(net, rt, n))
         out.extend(_check_redistribute(n))
+        out.extend(_check_acl(n))
         if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
             if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
                 out.append(D("info", "ROUTE-NO-DEFAULT", f"{n.name} has no default route (only its connected/static/OSPF prefixes are reachable)", n.name))
@@ -358,6 +359,40 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
             if not (rg.area in s and "0" in s):
                 out.append(D("warning", "OSPF-RANGE-NOT-ABR", f"{n} has an OSPF range for area {rg.area} ({rg.prefix}) but is not an ABR for it "
                              "(it needs interfaces in area 0 and in that area): the range does nothing", n))
+    return out
+
+
+def _net_covers(a: str, b: str) -> bool:
+    """True when every address matched by b is also matched by a (a, b are 'any' or a prefix)."""
+    if a == "any":
+        return True
+    if b == "any":
+        return False
+    na, nb = ipaddress.ip_network(a, strict=False), ipaddress.ip_network(b, strict=False)
+    return na.version == nb.version and nb.subnet_of(na)
+
+
+def _rule_text(i, r) -> str:
+    what = f"{r.proto or 'any'}" + (f"/{r.port}" if r.port is not None else "")
+    return f"#{i + 1} {r.action} {r.src} -> {r.dst} {what}" + (f" ({r.comment})" if r.comment else "")
+
+
+def _check_acl(n) -> list[D]:
+    """Lint the ACL: a rule that an earlier rule already covers never matches (first match wins), and a permit-everything rule defeats a default-deny."""
+    out = []
+    for j, r in enumerate(n.acl):
+        for i in range(j):
+            e = n.acl[i]
+            covers = (_net_covers(e.src, r.src) and _net_covers(e.dst, r.dst)
+                      and (e.proto is None or e.proto == r.proto)
+                      and (e.port is None or (r.port is not None and e.port == r.port)))
+            if covers:
+                kind = "is redundant (same action)" if e.action == r.action else "never takes effect (the earlier rule has the opposite action)"
+                out.append(D("warning", "ACL-SHADOWED", f"{n.name}: rule {_rule_text(j, r)} {kind}: rule {_rule_text(i, e)} already matches everything it would", n.name))
+                break
+        if r.action == "permit" and r.src == "any" and r.dst == "any" and r.proto is None and r.port is None and n.acl_default == "deny":
+            out.append(D("warning", "ACL-PERMIT-ALL", f"{n.name}: rule {_rule_text(j, r)} permits all transit traffic, so the default deny never applies "
+                         "and the rules after it do nothing", n.name))
     return out
 
 
