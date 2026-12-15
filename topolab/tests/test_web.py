@@ -161,3 +161,11 @@ def test_analyze_intents_carry_latency_and_bottleneck_when_links_have_figures():
     nodes, links = diamond()
     r = webapi.analyze(yaml.safe_dump({"nodes": nodes, "links": links, "intents": [{"name": "app", "from": "h1", "to": "h2"}]}))
     assert r["intents"][0]["metrics"] is None            # no link has a figure: nothing to show
+
+
+def test_export_report_and_unknown_format():
+    from pathlib import Path
+    text = (Path(__file__).parent.parent / "examples" / "isp-lab.topology.yaml").read_text()
+    r = webapi.export(text, "report")
+    assert r["ok"] and r["text"].startswith("# isp-lab") and "## Single points of failure" in r["text"]
+    assert not webapi.export(text, "nope")["ok"]
