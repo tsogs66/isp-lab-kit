@@ -338,6 +338,34 @@
           "default": null,
           "description": "destination port; omit for a plain ping",
           "title": "Port"
+        },
+        "max_rtt_ms": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a reachable intent also fails when the path's round-trip latency (twice the sum of link latency_ms) is above this",
+          "title": "Max Rtt Ms"
+        },
+        "min_bandwidth_mbps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "a reachable intent also fails when the narrowest link with a set bandwidth_mbps on the path is below this",
+          "title": "Min Bandwidth Mbps"
         }
       },
       "required": [

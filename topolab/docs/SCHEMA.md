@@ -11,7 +11,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 | `nodes[]` | devices, see below |
 | `links[]` | cables: `id`, `a`, `b` as `node:interface`, `role`, `vlan`, `description` |
 | `ha_groups[]` | `name`, `protocol` (carp, vrrp, mlag, stack, none), `members[]` (order = priority), `track_links` |
-| `intents[]` | `name`, `from`, `to`, `expect` (reachable/unreachable), `proto`, `port`. Default: every server/host/client/cpe must reach every `internet` node |
+| `intents[]` | `name`, `from`, `to`, `expect` (reachable/unreachable), `proto`, `port`, `max_rtt_ms`, `min_bandwidth_mbps` (a reachable intent also fails when the path is slower or narrower; links without `latency_ms` / `bandwidth_mbps` are not counted). Default: every server/host/client/cpe must reach every `internet` node |
 | `scenarios[]` | `name`, `fail: [node:x, link:ID]`, `expect: [{intent|from+to, reachable}]` |
 
 ## Node

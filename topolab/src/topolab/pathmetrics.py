@@ -62,3 +62,15 @@ def ospf_cost(topo, node, iface, obj):
         return obj.ospf_cost
     a = auto_ospf_cost(topo, node, iface)
     return a if a is not None else obj.ospf_cost
+def sla_problem(net, st, intent, verdict):
+    """Why a reachable intent's path misses its latency or bandwidth target, or None. Only links with a figure count: unset is not a failure."""
+    if intent.expect != "reachable" or not verdict.ok or not verdict.path:
+        return None
+    if intent.max_rtt_ms is None and intent.min_bandwidth_mbps is None:
+        return None
+    m = measure(net, verdict.path, st.failed_links, st.failed_nodes)
+    if intent.max_rtt_ms is not None and m["rtt_ms"] > intent.max_rtt_ms:
+        return f"round trip {m['rtt_ms']:g} ms is above the {intent.max_rtt_ms:g} ms limit"
+    if intent.min_bandwidth_mbps is not None and m["bottleneck_mbps"] is not None and m["bottleneck_mbps"] < intent.min_bandwidth_mbps:
+        return f"bottleneck {m['bottleneck']} is {m['bottleneck_mbps']:g} Mbit/s, below the {intent.min_bandwidth_mbps:g} Mbit/s needed"
+    return None
