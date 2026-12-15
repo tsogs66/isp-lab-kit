@@ -101,6 +101,9 @@ def export(text: str, fmt: str) -> dict:
         return {"ok": True, "text": body, "notes": notes}
     if fmt == "mermaid":
         return {"ok": True, "text": to_mermaid(net), "notes": []}
+    if fmt == "report":
+        from .report import build
+        return {"ok": True, "text": build(net), "notes": []}
     return {"ok": False, "error": f"unknown format {fmt!r}"}
 
 

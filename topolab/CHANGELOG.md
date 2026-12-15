@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Web UI: a Report button shows the Markdown design report of the open topology (the export API accepts `report`).
 - `topolab report FILE [-o report.md]`: a one-document Markdown design report (devices, VLANs, cables, address plan, routing, intents with path, latency and bandwidth, single points of failure, scenarios, open problems), all from the model.
 - Web UI: the Intents tab shows round-trip latency and the bottleneck bandwidth of each reachable path when links set `latency_ms` / `bandwidth_mbps` (the analyze API adds `metrics` per intent).
 - OSPF auto-cost: `ospf.reference_bandwidth_mbps` derives an interface's cost from its link's `bandwidth_mbps` (minimum 1) when you did not set `ospf_cost`; links without a bandwidth and SVIs keep 10. The VyOS and RouterOS configs carry the computed costs.

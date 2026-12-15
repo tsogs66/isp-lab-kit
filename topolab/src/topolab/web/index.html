@@ -39,7 +39,7 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 </style></head><body>
 <header><h1>topolab</h1>
 <button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
-<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button>
+<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
 <span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
 <main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
@@ -171,7 +171,7 @@ $('bOpen').onclick=()=>$('file').click();
 $('file').onchange=e=>{const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{ed.value=r.result;fail.clear();prevNodes=null;analyze()};r.readAsText(f);e.target.value=''};
 $('bSave').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([ed.value],{type:'text/yaml'}));a.download=(data&&data.name||'topology')+'.topology.yaml';a.click();URL.revokeObjectURL(a.href)};
 async function exp(fmt,title){const r=await post('/api/export',{yaml:ed.value,format:fmt});$('mt').textContent=title;$('mx').value=r.ok?r.text:r.error;$('mn').textContent=(r.notes||[]).join('\n');$('modal').style.display='flex'}
-$('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onclick=()=>exp('mermaid','Mermaid diagram');
+$('bClab').onclick=()=>exp('containerlab','Containerlab topology');$('bMer').onclick=()=>exp('mermaid','Mermaid diagram');$('bRep').onclick=()=>exp('report','Design report (Markdown)');
 $('mc').onclick=()=>$('modal').style.display='none';
 
 // ---- pixel-art office view: every device is a worker at a desk, cables are glowing lines, packets run along real paths
