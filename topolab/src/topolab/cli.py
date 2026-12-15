@@ -493,6 +493,26 @@ def cmd_stack(a) -> int:
         if s.notes:
             print(f"  note: {s.notes}")
         return 0
+    if act in ("profiles", "plan", "compose"):
+        from . import stackplan
+        if act == "profiles":
+            for k, (title, desc, ids) in stackplan.PROFILES.items():
+                print(f"{k:10} {title}: {desc} ({len(ids)} services)")
+            return 0
+        try:
+            ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.name or "ultimate")
+            if act == "compose":
+                print(stackplan.compose(ids), end="")
+                return 0
+            pl = stackplan.plan(ids, a.cores, a.ram_gb, a.disk_gb)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        if a.json:
+            print(json.dumps(pl.as_dict(), indent=2))
+        else:
+            print(stackplan.to_markdown(pl, {"ram_gb": a.ram_gb, "disk_gb": a.disk_gb}), end="")
+        return 0 if all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")) else 1
     if act == "toolbox":
         if a.script:
             print(stacks.toolbox_script(), end="")
@@ -637,8 +657,12 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("stack", help="catalog of services for a complete Proxmox networking lab (monitoring, NAS, VPN, DNS...) and the network toolbox")
-    s.add_argument("action", choices=["list", "show", "toolbox"])
-    s.add_argument("name", nargs="?", help="show: service id")
+    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "plan", "compose"])
+    s.add_argument("name", nargs="?", help="show: service id; plan/compose: profile name (default ultimate)")
+    s.add_argument("--services", help="plan/compose: comma list of service ids instead of a profile")
+    s.add_argument("--cores", type=int, default=0, help="plan: host CPU threads")
+    s.add_argument("--ram-gb", type=float, default=0, help="plan: host RAM")
+    s.add_argument("--disk-gb", type=float, default=0, help="plan: host disk")
     s.add_argument("--category")
     s.add_argument("--kind", choices=["lxc", "vm", "docker"])
     s.add_argument("--json", action="store_true")
