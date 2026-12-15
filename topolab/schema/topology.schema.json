@@ -145,6 +145,14 @@
           },
           "title": "Redistribute Deny",
           "type": "array"
+        },
+        "redistribute_deny_tags": {
+          "description": "static routes carrying one of these tags are never redistributed (a route-map match on tag)",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Redistribute Deny Tags",
+          "type": "array"
         }
       },
       "required": [
@@ -1048,6 +1056,14 @@
           "title": "Redistribute Deny",
           "type": "array"
         },
+        "redistribute_deny_tags": {
+          "description": "static routes carrying one of these tags are never redistributed (a route-map match on tag)",
+          "items": {
+            "type": "integer"
+          },
+          "title": "Redistribute Deny Tags",
+          "type": "array"
+        },
         "reference_bandwidth_mbps": {
           "anyOf": [
             {
@@ -1208,6 +1224,21 @@
           "default": null,
           "description": "address beyond the next hop that must answer for this route to be used (gateway monitoring: pfSense dpinger, RouterOS check-gateway)",
           "title": "Monitor"
+        },
+        "tag": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "route tag: a label you can match when redistributing (`redistribute_deny_tags` on OSPF or BGP), the usual way to keep a route out of a protocol or stop a redistribution loop",
+          "title": "Tag"
         }
       },
       "required": [

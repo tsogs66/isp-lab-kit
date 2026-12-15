@@ -35,6 +35,7 @@ class Rt:
     src: str
     monitor: Optional[str] = None
     kind: Optional[str] = None          # OSPF only: intra, inter or external
+    tag: Optional[int] = None           # static routes: the route tag
 
 
 @dataclass
@@ -151,7 +152,7 @@ class Router:
                     rib.append(Rt(ipaddress.ip_network(o.net), None, seg, 0, 0, "connected"))
         node = self.net.nodes[n]
         for r in node.routes:
-            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, r.distance, r.metric, "static", r.monitor))
+            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, r.distance, r.metric, "static", r.monitor, None, r.tag))
         if node.gateway:
             v6 = ":" in node.gateway
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
@@ -159,12 +160,12 @@ class Router:
             rib.append(Rt(ipaddress.ip_network("::/0"), node.gateway6, None, 1, 0, "static"))
         return rib
 
-    def _redistributed(self, n, protos, deny=()):
+    def _redistributed(self, n, protos, deny=(), deny_tags=()):
         """Prefixes this node injects into another protocol: connected/static from its own config, ospf/bgp as learned last round."""
         out = set()
         for p in protos:
             if p in ("connected", "static"):
-                out |= {r.net for r in self.rib[n] if r.src == p}
+                out |= {r.net for r in self.rib[n] if r.src == p and not (p == "static" and r.tag is not None and r.tag in deny_tags)}
             else:
                 out |= set(self._learned.get((n, p), ()))
         blocked = [ipaddress.ip_network(x, strict=False) for x in deny]
@@ -231,7 +232,7 @@ class Router:
             conn = {str(r.net) for r in self.rib[n] if r.src == "connected"}
             nets = {x for x in cfg.networks if x in conn} if cfg.networks else conn
             nets = {ipaddress.ip_network(x) for x in nets}
-            ext = set(self._redistributed(n, cfg.redistribute, cfg.redistribute_deny))
+            ext = set(self._redistributed(n, cfg.redistribute, cfg.redistribute_deny, cfg.redistribute_deny_tags))
             if cfg.default_originate:
                 ext |= {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
             for p in nets - ext:
@@ -386,7 +387,7 @@ class Router:
         for n in nodes:
             have = {r.net for r in self.rib[n]}
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
-            local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny)
+            local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny, cfg[n].redistribute_deny_tags)
         # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP, learned from a route-reflector client)}
         best = {n: {p: ((), None, None, None, False, False, frozenset()) for p in local[n]} for n in nodes}
         for _ in range(32):
