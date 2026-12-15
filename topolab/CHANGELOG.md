@@ -10,6 +10,7 @@ adopt and provision backends, have never been run against real devices or infras
 - `examples/ospf-areas.topology.yaml`: backbone plus two branch areas joined by ABRs, a default route from the core, and scenarios showing each ABR as a single point of failure. Covered by a test.
 
 ### Proxmox lab planning
+- Labs page: download `host-prep.sh` (ZFS ARC cap, bridges, datasets; printed text, never run) and save or load your selection as a JSON file. Unknown ids in a loaded file are ignored.
 - **`topolab stack script LAB`**: a reviewable shell script with one `pct create` per container and one `qm create` per VM, sized from the catalog, numbered like the blueprint, tagged with the VLAN and addressed like the generated design. It skips IDs that already exist, leaves routers and firewalls out (they need several interfaces), attaches an installer ISO only if you set its variable, and gives GPU VMs UEFI/q35 plus a passthrough hint. Also a download on the Labs page. Tested by running it against stub `pct`/`qm` commands that log their arguments; never run against a real Proxmox host, and topolab never runs it.
 - **Open in simulator**: the Labs page has an "Open in simulator" button that loads the generated topology into the main page (handed over once through localStorage on the same origin, then removed), so a freshly designed lab can be validated, traced and broken straight away.
 - The Labs and Academy header links on the main page were default link blue on a dark bar; they now match the other buttons.
