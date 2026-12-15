@@ -174,6 +174,17 @@ def cmd_trace(a) -> int:
     return 0 if v.ok else 1
 
 
+def cmd_report(a) -> int:
+    from .report import build
+    text = build(_load(a))
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text)
+        print(f"wrote {a.output}")
+    else:
+        print(text, end="")
+    return 0
+
+
 def cmd_diff(a) -> int:
     from .diffing import diff, render
     old, new = _load(argparse.Namespace(file=a.old)), _load(argparse.Namespace(file=a.new))
@@ -676,6 +687,11 @@ def main(argv=None) -> int:
     s.add_argument("--fail-link", action="append")
     s.add_argument("--json", action="store_true")
     s.set_defaults(fn=cmd_trace)
+
+    s = sub.add_parser("report", help="one Markdown design report: devices, VLANs, cables, address plan, routing, intents, single points of failure, problems")
+    s.add_argument("file")
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_report)
 
     s = sub.add_parser("diff", help="compare two topology files: links, routes, intents, diagnostics, single points of failure (exit 1 on a regression)")
     s.add_argument("old")

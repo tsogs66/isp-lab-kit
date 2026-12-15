@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- `topolab report FILE [-o report.md]`: a one-document Markdown design report (devices, VLANs, cables, address plan, routing, intents with path, latency and bandwidth, single points of failure, scenarios, open problems), all from the model.
 - Web UI: the Intents tab shows round-trip latency and the bottleneck bandwidth of each reachable path when links set `latency_ms` / `bandwidth_mbps` (the analyze API adds `metrics` per intent).
 - OSPF auto-cost: `ospf.reference_bandwidth_mbps` derives an interface's cost from its link's `bandwidth_mbps` (minimum 1) when you did not set `ospf_cost`; links without a bandwidth and SVIs keep 10. The VyOS and RouterOS configs carry the computed costs.
 - Intent targets: `max_rtt_ms` and `min_bandwidth_mbps` on an intent. A reachable path that is too slow or too narrow fails the intent: new check `INT-SLA`, the blast radius and scenarios count it, so a failure that pushes traffic onto a slow backup shows as lost. Unset link figures are never counted as a failure. The add-device planner and `diff` still compare plain reachability only.
