@@ -2,6 +2,7 @@
 
 Ordered by value for an ISP-style design.
 
+Done since: service catalog, capacity planner, compose output, host blueprint (`topolab stack`, `topolab blueprint`); these generate text only and have not been run on a real host.
 Done in v0.3: web UI (`topolab serve`), Proxmox VE backend (LXC + per-cable bridges, safety markers, failure injection), Docker image, CI workflow.
 Done in v0.2: static/default/OSPF-lite routing, NAT, simple ACLs, VIP mastership, gateway monitoring, and the `run`
 command (live diff). Next:

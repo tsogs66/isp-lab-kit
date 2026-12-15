@@ -444,7 +444,7 @@ def cmd_export(a) -> int:
 def cmd_catalog(a) -> int:
     from .catalog import TEMPLATES
     for t in TEMPLATES.values():
-        print(f"{t.id:15} {t.label:24} attach={t.attach:6} addressing={t.addressing}")
+        print(f"{t.id:15} {t.label:28} attach={t.attach:6} addressing={t.addressing:7}" + (f" proxmox-{t.guest}" if t.guest else ""))
     return 0
 
 
@@ -464,6 +464,81 @@ def cmd_add(a) -> int:
         open(out, "w", encoding="utf-8").write(plan.new_yaml)
         print(f"\nwritten: {out}")
     return 0 if plan.ok else 1
+
+
+def cmd_stack(a) -> int:
+    from . import stacks
+    act = a.action
+    if act == "list":
+        for cid, title in stacks.CATEGORIES.items():
+            rows = stacks.listing(category=cid, kind=a.kind)
+            if a.category and a.category != cid or not rows:
+                continue
+            print(f"\n{title}")
+            for s in rows:
+                print(f"  {s.id:18} {s.kind:6} {s.cores}c {s.ram_mb:>5}MB {s.disk_gb:>4}GB  {s.label}: {s.purpose}")
+        return 0
+    if act == "show":
+        try:
+            s = stacks.get(a.name)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        if a.json:
+            print(json.dumps(s.as_dict(), indent=2))
+            return 0
+        print(f"{s.label} ({s.id})\n  {s.purpose}\n  runs as: {s.kind}   {s.cores} core(s), {s.ram_mb} MB RAM, {s.disk_gb} GB disk\n  image/OS: {s.image or '-'}")
+        print("  ports: " + (", ".join(f"{n} {p}/{pr}" for n, p, pr in s.ports) or "-"))
+        print(f"  usual VLAN: {s.vlan}")
+        if s.notes:
+            print(f"  note: {s.notes}")
+        return 0
+    if act in ("profiles", "plan", "compose"):
+        from . import stackplan
+        if act == "profiles":
+            for k, (title, desc, ids) in stackplan.PROFILES.items():
+                print(f"{k:10} {title}: {desc} ({len(ids)} services)")
+            return 0
+        try:
+            ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.name or "ultimate")
+            if act == "compose":
+                print(stackplan.compose(ids), end="")
+                return 0
+            pl = stackplan.plan(ids, a.cores, a.ram_gb, a.disk_gb)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        if a.json:
+            print(json.dumps(pl.as_dict(), indent=2))
+        else:
+            print(stackplan.to_markdown(pl, {"ram_gb": a.ram_gb, "disk_gb": a.disk_gb}), end="")
+        return 0 if all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")) else 1
+    if act == "toolbox":
+        if a.script:
+            print(stacks.toolbox_script(), end="")
+            return 0
+        for grp, rows in stacks.TOOLS.items():
+            print(f"\n{grp}")
+            for pkg, what in rows:
+                print(f"  {pkg:22} {what}")
+        return 0
+    return 2
+
+
+def cmd_blueprint(a) -> int:
+    from . import blueprint, stackplan
+    try:
+        ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.profile)
+        out = blueprint.host_script(ids, a.ram_gb, a.cores) if a.script else blueprint.build(ids, a.ram_gb, a.cores, a.disk_gb)
+    except KeyError as e:
+        print(f"error: {e.args[0]}", file=sys.stderr)
+        return 2
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(out)
+        print(f"written: {a.output}")
+    else:
+        print(out, end="")
+    return 0
 
 
 def cmd_schema(a) -> int:
@@ -596,6 +671,29 @@ def main(argv=None) -> int:
     s.add_argument("--apply", action="store_true", help="write the new topology")
     s.add_argument("-o", "--output", help="with --apply: write here instead of overwriting FILE")
     s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser("stack", help="catalog of services for a complete Proxmox networking lab (monitoring, NAS, VPN, DNS...) and the network toolbox")
+    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "plan", "compose"])
+    s.add_argument("name", nargs="?", help="show: service id; plan/compose: profile name (default ultimate)")
+    s.add_argument("--services", help="plan/compose: comma list of service ids instead of a profile")
+    s.add_argument("--cores", type=int, default=0, help="plan: host CPU threads")
+    s.add_argument("--ram-gb", type=float, default=0, help="plan: host RAM")
+    s.add_argument("--disk-gb", type=float, default=0, help="plan: host disk")
+    s.add_argument("--category")
+    s.add_argument("--kind", choices=["lxc", "vm", "docker"])
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--script", action="store_true", help="toolbox: print an install script instead of the table")
+    s.set_defaults(fn=cmd_stack)
+
+    s = sub.add_parser("blueprint", help="written plan for the Proxmox host: storage, network, guests, NAS, backup, remote access, hardening (text only)")
+    s.add_argument("profile", nargs="?", default="ultimate", help="profile name (see `stack profiles`)")
+    s.add_argument("--services", help="comma list of service ids instead of a profile")
+    s.add_argument("--cores", type=int, default=16, help="host CPU threads")
+    s.add_argument("--ram-gb", type=float, default=64)
+    s.add_argument("--disk-gb", type=float, default=4000)
+    s.add_argument("--script", action="store_true", help="print host-prep shell commands instead of the document (never run by topolab)")
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_blueprint)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")
