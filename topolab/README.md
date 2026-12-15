@@ -119,6 +119,7 @@ topolab stack build media,ai --add kali --remove vllm --cores 32 --ram-gb 256 --
 topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
 topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped
+topolab export lab.yaml prometheus|smokeping|oxidized|librenms|ansible   # monitoring and automation config for every device in the topology
 topolab export lab.yaml zone --domain lab.test        # DNS names for every node address: hosts | zone | unbound | dnsmasq
 topolab stack design ultimate -o lab.yaml             # a ready topology: VLANs, firewall rules, a node per guest, intents that prove the rules
 topolab stack script homelab -o create.sh            # Proxmox pct/qm commands for every guest: sized, numbered, VLAN-tagged, addressed (review, then run it yourself)
