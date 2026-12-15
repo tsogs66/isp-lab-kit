@@ -301,3 +301,19 @@ def test_reflection_keeps_the_as_path_and_does_not_loop_back():
     best = Router(build(nodes, links).state()).bgp_best
     assert next(v[0] for p, v in best["a"].items() if str(p) == "10.9.0.0/24") == (65002,)
     assert next(v[3] for p, v in best["c"].items() if str(p) == "10.1.0.0/24") == "b"        # learned from the reflector
+
+
+def test_reflector_client_on_an_ebgp_neighbour_is_flagged():
+    nodes, links = two_as()
+    for n in nodes:
+        if n.get("bgp"):
+            n["bgp"]["neighbors"][0]["route_reflector_client"] = True
+    assert "BGP-RR-EBGP" in codes(nodes, links)
+    nodes, links = two_as()
+    assert "BGP-RR-EBGP" not in codes(nodes, links)
+
+
+def test_a_real_reflector_setup_raises_no_rr_ebgp_warning():
+    nodes, links = ibgp_chain(mesh=False)
+    with_reflector(nodes)
+    assert "BGP-RR-EBGP" not in codes(nodes, links)

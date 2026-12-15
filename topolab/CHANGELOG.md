@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Check `BGP-RR-EBGP` (warning): `route_reflector_client` set on an eBGP neighbour, where it has no effect.
 - Check `REDIST-TAG-UNUSED` (warning): a `redistribute_deny_tags` entry that matches no static route on the node, or is set while static routes are not redistributed.
 - Route tags: a static route can carry a `tag`, and `redistribute_deny_tags` on OSPF or BGP keeps tagged static routes out of redistribution (the standard loop-prevention and policy tool). VyOS and FRR get the tag plus a route-map `match tag`; RouterOS gets a note.
 - ACL lint: `ACL-SHADOWED` (a rule an earlier rule already covers: redundant if the action matches, never effective if it does not) and `ACL-PERMIT-ALL` (a permit-everything rule under a default deny).

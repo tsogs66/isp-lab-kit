@@ -437,6 +437,9 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
             out.append(D("warning", "BGP-AGGREGATE-INACTIVE", f"{n.name}: aggregate {ag.prefix} is not originated: no more-specific route is in its BGP table", n.name))
     sessions = rt.bgp_sessions.get(n.name, [])
     for nb in b.neighbors:
+        if nb.route_reflector_client and nb.remote_as != b.asn:
+            out.append(D("warning", "BGP-RR-EBGP", f"{n.name}: neighbor {nb.peer} is AS{nb.remote_as}, a different AS from AS{b.asn}: route_reflector_client "
+                         "only applies to iBGP and is ignored here", n.name))
         _, who = rt.resolve(n.name, nb.peer)
         if who is None or who == n.name:
             out.append(D("error", "BGP-PEER-DOWN", f"{n.name}: neighbor {nb.peer} (AS{nb.remote_as}): nobody alive on an attached segment owns that address", n.name))
