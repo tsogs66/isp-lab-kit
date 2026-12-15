@@ -118,6 +118,7 @@ topolab stack profiles                                # minimal, isp-lab, noc, n
 topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
 topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped
+topolab export lab.yaml zone --domain lab.test        # DNS names for every node address: hosts | zone | unbound | dnsmasq
 topolab stack design ultimate -o lab.yaml             # a ready topology: VLANs, firewall rules, a node per guest, intents that prove the rules
 topolab blueprint ultimate --ram-gb 128               # written host plan: storage, network, NAS, backup, remote access, hardening
 topolab add topo.yaml --template truenas --name nas1 --switch sw1 --vlan 60   # place a catalog guest in your design
