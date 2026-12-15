@@ -211,6 +211,10 @@ def _area_of(n, prefix):
     return n.ospf.area
 
 
+def _stub_areas(n):
+    return [a for a in n.ospf.stub_areas]
+
+
 def _dotted(area):
     return str(ipaddress.IPv4Address(int(area)))
 
@@ -311,6 +315,7 @@ def _vyos(cx: _Ctx) -> Config:
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
+        ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
         rid = _router_id(cx)
         if rid:
             ln.append(f"set protocols ospf parameters router-id {rid}")
@@ -446,7 +451,8 @@ def _ros(cx: _Ctx) -> Config:
               ]
         nets = n.ospf.networks or cx.networks()
         for a in sorted({_area_of(n, p) for p in nets}):
-            ln.append(f"/routing ospf area add name={'backbone' if a == '0' else 'area' + a} area-id={_dotted(a)} instance=ospf1")
+            ln.append(f"/routing ospf area add name={'backbone' if a == '0' else 'area' + a} area-id={_dotted(a)} instance=ospf1"
+                      + (" type=stub" if a in n.ospf.stub_areas else ""))
         costs = {net: c for _d, net, c in _ospf_costs(cx)}
         ln += [f"/routing ospf interface-template add area={'backbone' if _area_of(n, p) == '0' else 'area' + _area_of(n, p)} networks={p}"
                + (f" cost={costs[p]}" if p in costs else "") for p in nets]
@@ -557,6 +563,7 @@ def _pf(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled:
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
                       f"{_router_id(cx)}, " + ", ".join(f"{p} in area {_dotted(_area_of(n, p))}" for p in (n.ospf.networks or cx.networks()))
+                      + (f"; area type Stub for area {', '.join(_dotted(a) for a in n.ospf.stub_areas)}" if n.ospf.stub_areas else "")
                       + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")
                       + (f"; redistribute {', '.join(n.ospf.redistribute)}" if n.ospf.redistribute else "")
                       + (f" (deny {', '.join(n.ospf.redistribute_deny)} with a route map)" if n.ospf.redistribute_deny else "")
@@ -637,6 +644,7 @@ def _linux(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled:
         ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
         ln += [f" network {p} area {_area_of(n, p)}" for p in (n.ospf.networks or cx.networks())]
+        ln += [f" area {a} stub" for a in _stub_areas(n)]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""

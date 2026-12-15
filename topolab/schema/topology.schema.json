@@ -896,6 +896,14 @@
           "title": "Area",
           "type": "string"
         },
+        "stub_areas": {
+          "description": "areas this router treats as stub: no external routes inside them, the ABR sends a default route instead. Every router in the area must agree or they will not become neighbours",
+          "items": {
+            "type": "string"
+          },
+          "title": "Stub Areas",
+          "type": "array"
+        },
         "areas": {
           "description": "per-prefix area assignment; a router with interfaces in two areas is an ABR",
           "items": {

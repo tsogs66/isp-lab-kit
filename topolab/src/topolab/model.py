@@ -215,6 +215,8 @@ class Ospf(Base):
     networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
     default_originate: bool = False
     area: str = Field("0", description="area of every interface not matched by `areas` (0 = backbone)")
+    stub_areas: list[str] = Field(default_factory=list, description="areas this router treats as stub: no external routes inside them, the ABR sends "
+                                  "a default route instead. Every router in the area must agree or they will not become neighbours")
     areas: list[OspfArea] = Field(default_factory=list, description="per-prefix area assignment; a router with interfaces in two areas is an ABR")
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
@@ -222,6 +224,14 @@ class Ospf(Base):
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
     redistribute_metric: int = Field(
         20, ge=0, le=16777214, description="external metric added to redistributed routes (default 20, as on most routers); also set on default_originate")
+
+    @field_validator("stub_areas", mode="before")
+    @classmethod
+    def _stubs(cls, v):
+        out = [_area_id(x) for x in v]
+        if "0" in out:
+            raise ValueError("area 0 (the backbone) cannot be a stub area")
+        return out
 
     @field_validator("area", mode="before")
     @classmethod

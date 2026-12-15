@@ -310,6 +310,12 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
                             out.append(D("warning", "OSPF-AREA-MISMATCH", f"{a} and {b} share {o.net} but it is area {rt._ospf_area(a, o.net)} on {a} and area "
                                          f"{rt._ospf_area(b, o.net)} on {b}: they will not form an OSPF adjacency", f"{a},{b}"))
     used = set().union(*areas.values()) if areas else set()
+    for area in sorted(used):
+        flags = {n: rt._ospf_stub(n, area) for n, s in areas.items() if area in s}
+        if len(set(flags.values())) > 1:
+            out.append(D("warning", "OSPF-STUB-MISMATCH", f"OSPF area {area} is a stub on {', '.join(sorted(n for n, f in flags.items() if f))} but not on "
+                         f"{', '.join(sorted(n for n, f in flags.items() if not f))}: routers must agree, so they will not become neighbours",
+                         ",".join(sorted(flags))))
     for area in sorted(used - {"0"}):
         abrs = [n for n, s in areas.items() if area in s and "0" in s]
         if not abrs:

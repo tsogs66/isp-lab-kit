@@ -135,3 +135,50 @@ def test_routes_inside_the_area_are_plain_o():
             n["ospf"] = {}
     rows = {r["prefix"]: r["code"] for r in Router(build(**d).state()).table("a")}
     assert rows["10.2.0.0/24"] == "O"
+
+
+def stub_example(branch1=True, abr1=True):
+    from pathlib import Path
+
+    import yaml
+
+    d = yaml.safe_load((Path(__file__).parent.parent / "examples" / "ospf-areas.topology.yaml").read_text())
+    for n in d["nodes"]:
+        if (n["name"] == "branch1" and branch1) or (n["name"] == "abr1" and abr1):
+            n["ospf"]["stub_areas"] = ["1"]
+    return d
+
+
+def test_stub_area_drops_externals_and_gets_a_default_from_the_abr():
+    net = build(**stub_example())
+    got = {r["prefix"]: r for r in Router(net.state()).table("branch1")}
+    assert got["0.0.0.0/0"]["code"] == "O IA" and got["0.0.0.0/0"]["via"] == "10.1.1.1"      # the ABR's default, not the core's external one
+    assert got["0.0.0.0/0"]["metric"] == 11                                                  # one hop (10) + the ABR's default cost of 1
+    assert got["10.2.0.0/24"]["code"] == "O IA"                                              # ordinary inter-area routes still arrive
+    core = {r["prefix"]: r["code"] for r in Router(net.state()).table("abr2")}
+    assert core["0.0.0.0/0"] == "O E2"                                                       # other areas still see the external default
+    assert net.state().probe("pc1", "pc2").ok
+
+
+def test_stub_flag_must_match_on_both_routers():
+    d = stub_example(abr1=False)                              # branch1 says stub, abr1 does not
+    assert "OSPF-STUB-MISMATCH" in codes(d)
+    assert not build(**d).state().probe("pc1", "pc2").ok      # no adjacency, so branch1 is cut off
+
+
+def test_the_backbone_cannot_be_a_stub():
+    import pytest
+
+    from topolab.loader import TopologyError
+
+    d = stub_example()
+    d["nodes"][0]["ospf"]["stub_areas"] = ["0"]
+    with pytest.raises(TopologyError):
+        from_dict(d)
+
+
+def test_native_config_marks_the_stub_area():
+    t = from_dict(stub_example())
+    assert "set protocols ospf area 1 area-type stub" in str(generate(t, "branch1", "vyos").__dict__)
+    assert " area 1 stub" in str(generate(t, "abr1", "linux").__dict__)
+    assert "type=stub" in str(generate(t, "branch1", "routeros").__dict__)
