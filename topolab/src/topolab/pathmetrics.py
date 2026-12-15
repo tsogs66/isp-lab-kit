@@ -40,3 +40,25 @@ def render(m) -> str:
     if m["unmeasured"]:
         lines.append("no latency set on: " + ", ".join(m["unmeasured"]) + " (counted as 0 ms)")
     return "\n".join(lines)
+
+
+def auto_ospf_cost(topo, node, iface):
+    """OSPF cost from the link's bandwidth when the router has a reference bandwidth, else None. `iface` may be a subinterface (parent's link is used)."""
+    n = next((x for x in topo.nodes if x.name == node), None)
+    if n is None or not n.ospf or n.ospf.reference_bandwidth_mbps is None:
+        return None
+    for name in (iface, iface.rsplit(".", 1)[0]):
+        for l in topo.links:
+            if node + ":" + name in (l.a, l.b) and l.bandwidth_mbps:
+                return max(1, round(n.ospf.reference_bandwidth_mbps / l.bandwidth_mbps))
+    return None
+
+
+def ospf_cost(topo, node, iface, obj):
+    """Effective cost of an interface object: what the user set, else the auto-cost, else 10."""
+    if obj is None:
+        return 10
+    if "ospf_cost" in obj.model_fields_set:
+        return obj.ospf_cost
+    a = auto_ospf_cost(topo, node, iface)
+    return a if a is not None else obj.ospf_cost
