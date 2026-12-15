@@ -110,3 +110,12 @@ def test_labs_page_can_hand_the_topology_to_the_simulator(tmp_path):
     assert "topolab.handoff" in index and "#from-labs" in index and "removeItem('topolab.handoff')" in index   # one-shot
     assert 'id="dScript"' in labs
     assert "a.btn{" in index          # header links share the button look (default link blue was unreadable on the dark bar)
+
+
+def test_build_includes_host_prep_script_and_page_has_selection_io():
+    r = webapi.labs_build({"labs": ["homelab"], "ram_gb": 64, "cores": 16})
+    assert r["host_script"].startswith("#!/bin/sh") and "zfs_arc_max" in r["host_script"]
+    page = PAGE.read_text()
+    for needle in ('id="dHost"', 'id="selSave"', 'id="selFile"'):
+        assert needle in page
+    assert "innerHTML" not in page

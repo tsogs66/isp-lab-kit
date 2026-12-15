@@ -606,6 +606,36 @@
           ],
           "default": null,
           "title": "Description"
+        },
+        "latency_ms": {
+          "anyOf": [
+            {
+              "maximum": 10000,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "one-way propagation + serialisation delay of this cable, in milliseconds (unset = 0)",
+          "title": "Latency Ms"
+        },
+        "bandwidth_mbps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 10000000,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "link capacity in Mbit/s (unset = unknown; ignored when finding the bottleneck)",
+          "title": "Bandwidth Mbps"
         }
       },
       "required": [
