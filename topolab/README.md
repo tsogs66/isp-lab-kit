@@ -107,6 +107,23 @@ CHANGELOG.md           what changed recently (routing, commands, UI)
 topology changes, a route/ACL **prediction** (paths, failure survival, regressions) and an ordered **setup guide**.
 See [docs/ADD-DEVICE.md](docs/ADD-DEVICE.md).
 
+## Complete Proxmox lab: services, NAS, remote access
+
+`topolab stack` is a catalog of the services a full networking lab runs (about 50: routers and firewalls, LibreNMS, Prometheus, Grafana, ntopng, NetBox, Pi-hole, TrueNAS, Proxmox Backup Server, WireGuard, Tailscale, Cloudflare Tunnel and more) with how to run each one (LXC, VM, or Docker inside a Docker host VM), its footprint, ports and VLAN.
+
+```
+topolab stack list [--category nas] [--kind vm]       # the catalog
+topolab stack show truenas                            # one service: footprint, ports, notes
+topolab stack profiles                                # minimal, isp-lab, noc, nas, remote, security, ultimate
+topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
+topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
+topolab stack toolbox [--script]                      # the network tools worth installing, grouped
+topolab blueprint ultimate --ram-gb 128               # written host plan: storage, network, NAS, backup, remote access, hardening
+topolab add topo.yaml --template truenas --name nas1 --switch sw1 --vlan 60   # place a catalog guest in your design
+```
+
+`validate` also warns when a port forward publishes an admin, storage or database port (`DNAT-RISKY-PORT`). Everything here is text and estimates: nothing has been deployed to a Proxmox host, and service sizes are planning figures, not vendor guidance.
+
 ## Office view
 
 In `topolab serve`, **Office view** shows the network as a pixel-art office: every device is a worker at a desk (servers are robots,

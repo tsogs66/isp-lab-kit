@@ -525,6 +525,22 @@ def cmd_stack(a) -> int:
     return 2
 
 
+def cmd_blueprint(a) -> int:
+    from . import blueprint, stackplan
+    try:
+        ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.profile)
+        out = blueprint.host_script(ids, a.ram_gb, a.cores) if a.script else blueprint.build(ids, a.ram_gb, a.cores, a.disk_gb)
+    except KeyError as e:
+        print(f"error: {e.args[0]}", file=sys.stderr)
+        return 2
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(out)
+        print(f"written: {a.output}")
+    else:
+        print(out, end="")
+    return 0
+
+
 def cmd_schema(a) -> int:
     text = json.dumps(json_schema(), indent=2) + "\n"
     if a.output:
@@ -668,6 +684,16 @@ def main(argv=None) -> int:
     s.add_argument("--json", action="store_true")
     s.add_argument("--script", action="store_true", help="toolbox: print an install script instead of the table")
     s.set_defaults(fn=cmd_stack)
+
+    s = sub.add_parser("blueprint", help="written plan for the Proxmox host: storage, network, guests, NAS, backup, remote access, hardening (text only)")
+    s.add_argument("profile", nargs="?", default="ultimate", help="profile name (see `stack profiles`)")
+    s.add_argument("--services", help="comma list of service ids instead of a profile")
+    s.add_argument("--cores", type=int, default=16, help="host CPU threads")
+    s.add_argument("--ram-gb", type=float, default=64)
+    s.add_argument("--disk-gb", type=float, default=4000)
+    s.add_argument("--script", action="store_true", help="print host-prep shell commands instead of the document (never run by topolab)")
+    s.add_argument("-o", "--output")
+    s.set_defaults(fn=cmd_blueprint)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")

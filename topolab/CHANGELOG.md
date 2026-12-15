@@ -9,6 +9,13 @@ adopt and provision backends, have never been run against real devices or infras
 ### Examples
 - `examples/ospf-areas.topology.yaml`: backbone plus two branch areas joined by ABRs, a default route from the core, and scenarios showing each ABR as a single point of failure. Covered by a test.
 
+### Proxmox lab planning
+- **`topolab stack`**: catalog of about 50 services for a complete Proxmox networking lab (routing, monitoring, flows, DNS/IPAM, security, NAS and backup, remote access, identity, automation), each with how to run it (LXC, VM or Docker), footprint, ports and usual VLAN. Seven profiles (`minimal`, `isp-lab`, `noc`, `nas`, `remote`, `security`, `ultimate`). `stack plan` totals vCPU, RAM and disk against your host and reports Docker port conflicts; `stack compose` writes a docker-compose starting point; `stack toolbox` lists (and can script) the network tools grouped by purpose.
+- **`add` templates for every Proxmox guest** in the catalog (NAS, NetBox, LibreNMS, PBS, ...), with the guest type and size in the notes.
+- **`DNAT-RISKY-PORT`** warning when a port forward publishes SSH, SMB, NFS, RDP, VNC, databases, the Proxmox UI or similar to the outside.
+- **`topolab blueprint`**: a written plan for the host (ZFS layout and ARC cap, VLAN-aware bridges and mirrors, NAS datasets and 3-2-1 backups, remote-access choices, monitoring, hardening checklist), plus a host-prep script that is printed and never run.
+- Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
+
 ### Routing engine
 - **Port forwarding (destination NAT)**: `port_forwards[]` on a node publishes an inside host on the node's address. `trace` and `probe` show the rewrite, ACLs evaluate the translated port, and `DNAT-IFACE` / `DNAT-TARGET` catch bad rules. VyOS, RouterOS, FRR/nft configs and the pfSense checklist carry it. The simulator does not distinguish public from private address routing, so the outside host in a demo should only know the public address. Not modelled: hairpin NAT, port ranges, source NAT rules.
 - **OSPF stub areas**: `ospf.stub_areas`. Routers inside a stub area learn no external routes (`O E2`); their ABR injects a default route instead (`O IA 0.0.0.0/0`, cost +1). Routers must agree on the flag or they do not become neighbours; `OSPF-STUB-MISMATCH` warns. Area 0 cannot be a stub. VyOS, FRR and RouterOS configs and the pfSense checklist carry it. Not modelled: NSSA, totally-stubby, summarisation.
