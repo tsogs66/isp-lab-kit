@@ -30,7 +30,7 @@ topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: p
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents, diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
-topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path)
+topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path; with link latency_ms / bandwidth_mbps set it also reports round-trip time and the bottleneck)
 topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.yml
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # Containerlab: apply failures, probe, diff vs model
@@ -119,6 +119,7 @@ topolab stack build media,ai --add kali --remove vllm --cores 32 --ram-gb 256 --
 topolab stack plan ultimate --cores 32 --ram-gb 128 --disk-gb 4000   # does it fit? exit 1 if not
 topolab stack compose remote > docker-compose.yml     # starting point for the Docker services
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped
+topolab export lab.yaml prometheus|smokeping|oxidized|librenms|ansible   # monitoring and automation config for every device in the topology
 topolab export lab.yaml zone --domain lab.test        # DNS names for every node address: hosts | zone | unbound | dnsmasq
 topolab stack design ultimate -o lab.yaml             # a ready topology: VLANs, firewall rules, a node per guest, intents that prove the rules
 topolab stack script homelab -o create.sh            # Proxmox pct/qm commands for every guest: sized, numbered, VLAN-tagged, addressed (review, then run it yourself)

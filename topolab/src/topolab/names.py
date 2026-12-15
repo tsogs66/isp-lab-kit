@@ -17,6 +17,43 @@ def label(s: str) -> str:
     return s[:63] or "x"
 
 
+def _items(node) -> list[tuple[str, str]]:
+    """(name, address with prefix) for every address a node has, in file order."""
+    items: list[tuple[str, str]] = []
+    for i in node.interfaces:
+        for a in i.addresses:
+            items.append((f"{node.name}-{i.name}", a))
+        for v in i.vips:
+            items.append((f"{node.name}-{i.name}-vip", v))
+        for s in i.subinterfaces:
+            for a in s.addresses:
+                items.append((f"{node.name}-{i.name}-vlan{s.vlan}", a))
+            for v in s.vips:
+                items.append((f"{node.name}-{i.name}-vlan{s.vlan}-vip", v))
+    for s in node.svis:
+        for a in s.addresses:
+            items.append((f"{node.name}-vlan{s.vlan}", a))
+        for v in s.vips:
+            items.append((f"{node.name}-vlan{s.vlan}-vip", v))
+    return items
+
+
+def _first(items: list[tuple[str, str]]) -> str:
+    """A node's main address: the first non-VIP one, preferring IPv4."""
+    plain = [x for x in items if not x[0].endswith("-vip")] or items
+    return next((x for x in plain if ":" not in x[1]), plain[0])[1]
+
+
+def primary_addresses(topo) -> dict[str, str]:
+    """node name -> its main address (no prefix length); nodes without an address are left out."""
+    out = {}
+    for node in topo.nodes:
+        items = _items(node)
+        if items:
+            out[node.name] = str(ipaddress.ip_interface(_first(items)).ip)
+    return out
+
+
 def records(topo) -> list[tuple[str, str]]:
     """(dns label, ip address) pairs, unique labels, nodes in file order."""
     out: list[tuple[str, str]] = []
@@ -31,28 +68,10 @@ def records(topo) -> list[tuple[str, str]]:
         out.append((n, str(ipaddress.ip_interface(ip).ip)))
 
     for node in topo.nodes:
-        items: list[tuple[str, str]] = []
-        for i in node.interfaces:
-            for a in i.addresses:
-                items.append((f"{node.name}-{i.name}", a))
-            for v in i.vips:
-                items.append((f"{node.name}-{i.name}-vip", v))
-            for s in i.subinterfaces:
-                for a in s.addresses:
-                    items.append((f"{node.name}-{i.name}-vlan{s.vlan}", a))
-                for v in s.vips:
-                    items.append((f"{node.name}-{i.name}-vlan{s.vlan}-vip", v))
-        for s in node.svis:
-            for a in s.addresses:
-                items.append((f"{node.name}-vlan{s.vlan}", a))
-            for v in s.vips:
-                items.append((f"{node.name}-vlan{s.vlan}-vip", v))
+        items = _items(node)
         if not items:
             continue
-        # a node's bare name goes to a non-VIP address; prefer IPv4
-        plain = [x for x in items if not x[0].endswith("-vip")] or items
-        first = next((x for x in plain if ":" not in x[1]), plain[0])
-        add(node.name, first[1])
+        add(node.name, _first(items))
         for nm, a in items:
             add(nm, a)
     return out
