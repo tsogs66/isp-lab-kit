@@ -466,6 +466,45 @@ def cmd_add(a) -> int:
     return 0 if plan.ok else 1
 
 
+def cmd_stack(a) -> int:
+    from . import stacks
+    act = a.action
+    if act == "list":
+        for cid, title in stacks.CATEGORIES.items():
+            rows = stacks.listing(category=cid, kind=a.kind)
+            if a.category and a.category != cid or not rows:
+                continue
+            print(f"\n{title}")
+            for s in rows:
+                print(f"  {s.id:18} {s.kind:6} {s.cores}c {s.ram_mb:>5}MB {s.disk_gb:>4}GB  {s.label}: {s.purpose}")
+        return 0
+    if act == "show":
+        try:
+            s = stacks.get(a.name)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        if a.json:
+            print(json.dumps(s.as_dict(), indent=2))
+            return 0
+        print(f"{s.label} ({s.id})\n  {s.purpose}\n  runs as: {s.kind}   {s.cores} core(s), {s.ram_mb} MB RAM, {s.disk_gb} GB disk\n  image/OS: {s.image or '-'}")
+        print("  ports: " + (", ".join(f"{n} {p}/{pr}" for n, p, pr in s.ports) or "-"))
+        print(f"  usual VLAN: {s.vlan}")
+        if s.notes:
+            print(f"  note: {s.notes}")
+        return 0
+    if act == "toolbox":
+        if a.script:
+            print(stacks.toolbox_script(), end="")
+            return 0
+        for grp, rows in stacks.TOOLS.items():
+            print(f"\n{grp}")
+            for pkg, what in rows:
+                print(f"  {pkg:22} {what}")
+        return 0
+    return 2
+
+
 def cmd_schema(a) -> int:
     text = json.dumps(json_schema(), indent=2) + "\n"
     if a.output:
@@ -596,6 +635,15 @@ def main(argv=None) -> int:
     s.add_argument("--apply", action="store_true", help="write the new topology")
     s.add_argument("-o", "--output", help="with --apply: write here instead of overwriting FILE")
     s.set_defaults(fn=cmd_add)
+
+    s = sub.add_parser("stack", help="catalog of services for a complete Proxmox networking lab (monitoring, NAS, VPN, DNS...) and the network toolbox")
+    s.add_argument("action", choices=["list", "show", "toolbox"])
+    s.add_argument("name", nargs="?", help="show: service id")
+    s.add_argument("--category")
+    s.add_argument("--kind", choices=["lxc", "vm", "docker"])
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--script", action="store_true", help="toolbox: print an install script instead of the table")
+    s.set_defaults(fn=cmd_stack)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")
