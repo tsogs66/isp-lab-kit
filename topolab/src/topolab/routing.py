@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import heapq
 import ipaddress
+import zlib
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -78,6 +79,7 @@ class Router:
         self.st = state
         self.net = state.net
         self.alive = {n for n in self.net.nodes if n not in state.failed_nodes}
+        self.flow = None               # None: always the first equal-cost next hop. A value: hash the flow over the equal-cost next hops
         self.ha_rank = {}
         for g in self.net.t.ha_groups:
             for i, m in enumerate(g.members):
@@ -462,6 +464,10 @@ class Router:
             if r.monitor and not self.forward(who, None, r.monitor).ok:
                 dead_via = f"{r.via} (monitor {r.monitor} not answering)"
                 continue
+            if self.flow is not None:
+                alts = self.lookup_all(node, dst_ip)
+                if len(alts) > 1:
+                    return alts[zlib.crc32(f"{self.flow}|{node}|{dst_ip}".encode()) % len(alts)], "", ""
             return (r, seg, who), "", ""
         if dead_via:
             return None, f"{node}: next hop {dead_via} for {dst_ip} is down/unreachable and no other route matches", "nexthop"
@@ -493,6 +499,25 @@ class Router:
                 found.append((r, seg, who))
             tier = key
         return found
+
+    def spread(self, src, dst, proto=None, port=None, flows=64) -> dict:
+        """Send `flows` distinct flows (think source ports) and count how many take each path: shows how well equal-cost paths are used.
+        Each router hashes the flow on its own, as real per-flow ECMP does; there is no real packet hashing here, so the split is an
+        illustration, not a prediction of the exact share a router would give."""
+        counts, failed = {}, 0
+        old = self.flow
+        try:
+            for i in range(flows):
+                self.flow = i
+                v = self.probe(src, dst, proto, port)
+                if v.ok:
+                    k = " > ".join(v.path)
+                    counts[k] = counts.get(k, 0) + 1
+                else:
+                    failed += 1
+        finally:
+            self.flow = old
+        return {"flows": flows, "failed": failed, "paths": counts}
 
     def paths(self, src, dst, limit=16):
         """Every equal-cost path from src to a live address of dst (topology only: ACLs and NAT are not applied)."""

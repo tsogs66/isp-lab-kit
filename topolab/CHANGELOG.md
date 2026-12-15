@@ -29,6 +29,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Per-flow ECMP illustration: `trace --flows N` hashes N flows over the equal-cost paths and prints how many take each path. A plain trace is unchanged.
 - OSPF inter-area summarisation: `ospf.ranges` on an ABR (`area`, `prefix`). Routers outside the area see one summary at the highest component cost instead of the specifics, unless another ABR of the area does not summarise them. New check `OSPF-RANGE-NOT-ABR`; VyOS `area range` is generated, RouterOS gets a note.
 - Link `latency_ms` and `bandwidth_mbps`; `trace` reports one-way and round-trip latency and the bottleneck link for the path (and per path with `--all`). Figures you leave unset are reported as unknown, not guessed.
 - **Port forwarding (destination NAT)**: `port_forwards[]` on a node publishes an inside host on the node's address. `trace` and `probe` show the rewrite, ACLs evaluate the translated port, and `DNAT-IFACE` / `DNAT-TARGET` catch bad rules. VyOS, RouterOS, FRR/nft configs and the pfSense checklist carry it. The simulator does not distinguish public from private address routing, so the outside host in a demo should only know the public address. Not modelled: hairpin NAT, port ranges, source NAT rules.

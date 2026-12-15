@@ -142,6 +142,15 @@ def cmd_trace(a) -> int:
     from . import pathmetrics
     def metrics(path):
         return pathmetrics.measure(net, path, st.failed_links, st.failed_nodes)
+    if a.flows:
+        sp = rt.spread(a.src, a.dst, a.proto, a.port, a.flows)
+        if a.json:
+            print(json.dumps(sp, indent=2))
+        else:
+            print(f"{sp['flows']} flows {a.src} -> {a.dst}: {len(sp['paths'])} path{'s' if len(sp['paths']) != 1 else ''} used" + (f", {sp['failed']} failed" if sp["failed"] else ""))
+            for k, n in sorted(sp["paths"].items(), key=lambda kv: -kv[1]):
+                print(f"  {n:>4}  {k}")
+        return 0 if sp["paths"] and not sp["failed"] else 1
     if a.all:
         ps = rt.paths(a.src, a.dst)
         if a.json:
@@ -662,6 +671,7 @@ def main(argv=None) -> int:
     s.add_argument("--proto", choices=["tcp", "udp", "icmp"])
     s.add_argument("--port", type=int)
     s.add_argument("--all", action="store_true", help="list every equal-cost path (ECMP), not just the first")
+    s.add_argument("--flows", type=int, metavar="N", help="send N distinct flows, each hashed over the equal-cost paths, and count the path each takes")
     s.add_argument("--fail-node", action="append")
     s.add_argument("--fail-link", action="append")
     s.add_argument("--json", action="store_true")
