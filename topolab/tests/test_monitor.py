@@ -90,3 +90,24 @@ def test_cli_export(tmp_path, capsys):
         assert main(["export", EX, f]) == 0 and capsys.readouterr().out.strip()
     out = tmp_path / "p.yml"
     assert main(["export", EX, "prometheus", "-o", str(out)]) == 0 and "scrape_configs" in out.read_text()
+
+
+def test_alert_rules_cover_devices_interfaces_and_latency_intents():
+    t = small()
+    t.intents = [from_dict({"nodes": [], "links": [], "intents": [{"name": "app path", "from": "pc", "to": "web", "max_rtt_ms": 40}]}).intents[0]]
+    doc = yaml.safe_load(monitor.alerts(t))
+    rules = {r["alert"]: r for r in doc["groups"][0]["rules"]}
+    assert {"DeviceDown", "NetworkDeviceDown", "InterfaceDown", "Latency_app_path"} <= set(rules)
+    assert rules["Latency_app_path"]["expr"].endswith("> 0.04") and 'node="web"' in rules["Latency_app_path"]["expr"]
+
+
+def test_alert_rules_without_network_devices_or_targets():
+    t = build(nodes=[{"name": "web", "role": "server", "interfaces": [{"name": "e", "addresses": ["10.0.0.10/24"]}]}], links=[]).t
+    rules = yaml.safe_load(monitor.alerts(t))["groups"][0]["rules"]
+    assert [r["alert"] for r in rules] == ["DeviceDown"]
+
+
+def test_alerts_export_cli(tmp_path):
+    out = tmp_path / "a.yml"
+    assert main(["export", EX, "alerts", "-o", str(out)]) == 0
+    assert "groups" in yaml.safe_load(out.read_text())
