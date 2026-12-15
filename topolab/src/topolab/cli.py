@@ -496,7 +496,7 @@ def cmd_stack(a) -> int:
     if act == "design":
         from . import design, stackplan
         try:
-            ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.name or "ultimate")
+            ids = stackplan.resolve([a.name] if a.name else None, a.services, a.add, a.remove)
             text, notes = design.build(ids)
         except KeyError as e:
             print(f"error: {e.args[0]}", file=sys.stderr)
@@ -509,14 +509,33 @@ def cmd_stack(a) -> int:
         else:
             print(text, end="")
         return 0
-    if act in ("profiles", "plan", "compose"):
+    if act in ("profiles", "labs", "plan", "compose", "build"):
         from . import stackplan
-        if act == "profiles":
+        if act in ("profiles", "labs"):
             for k, (title, desc, ids) in stackplan.PROFILES.items():
-                print(f"{k:10} {title}: {desc} ({len(ids)} services)")
+                gpu = " [needs GPU]" if any(stacks.SERVICES[i].gpu for i in ids) else ""
+                print(f"{k:10} {title}: {desc} ({len(ids)} services){gpu}")
             return 0
+        if act == "build":
+            try:
+                ids = stackplan.resolve([a.name] if a.name else None, a.services, a.add, a.remove)
+                pl = stackplan.plan(ids, a.cores, a.ram_gb, a.disk_gb)
+            except KeyError as e:
+                print(f"error: {e.args[0]}", file=sys.stderr)
+                return 2
+            if a.json:
+                print(json.dumps({"services": ids, **pl.as_dict()}, indent=2))
+                return 0
+            names = [x for x in (a.name or "ultimate").split(",") if x in stackplan.HARDWARE]
+            print(f"# Bill of materials: {len(ids)} services")
+            print(stackplan.bill_of_materials(ids))
+            for n in names:
+                print(f"Hardware, {stackplan.PROFILES[n][0]}: {stackplan.HARDWARE[n]}")
+            print()
+            print(stackplan.to_markdown(pl, {"ram_gb": a.ram_gb, "disk_gb": a.disk_gb}), end="")
+            return 0 if all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")) else 1
         try:
-            ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.name or "ultimate")
+            ids = stackplan.resolve([a.name] if a.name else None, a.services, a.add, a.remove)
             if act == "compose":
                 print(stackplan.compose(ids), end="")
                 return 0
@@ -544,7 +563,7 @@ def cmd_stack(a) -> int:
 def cmd_blueprint(a) -> int:
     from . import blueprint, stackplan
     try:
-        ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.profile)
+        ids = stackplan.resolve([a.profile], a.services, a.add, a.remove)
         out = blueprint.host_script(ids, a.ram_gb, a.cores) if a.script else blueprint.build(ids, a.ram_gb, a.cores, a.disk_gb)
     except KeyError as e:
         print(f"error: {e.args[0]}", file=sys.stderr)
@@ -688,9 +707,11 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output", help="with --apply: write here instead of overwriting FILE")
     s.set_defaults(fn=cmd_add)
 
-    s = sub.add_parser("stack", help="catalog of services for a complete Proxmox networking lab (monitoring, NAS, VPN, DNS...) and the network toolbox")
-    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "plan", "compose", "design"])
-    s.add_argument("name", nargs="?", help="show: service id; plan/compose: profile name (default ultimate)")
+    s = sub.add_parser("stack", help="catalog of services for a Proxmox lab and a builder for lab types (home, media, AI, dev, cyber, network, voice...): list, build, plan, compose, design")
+    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "labs", "plan", "compose", "design", "build"])
+    s.add_argument("name", nargs="?", help="show: service id; plan/compose/design/build: lab or profile name(s), comma separated to combine (default ultimate)")
+    s.add_argument("--add", action="append", default=[], help="add service ids (comma list, repeatable)")
+    s.add_argument("--remove", action="append", default=[], help="remove service ids (comma list, repeatable)")
     s.add_argument("--services", help="plan/compose: comma list of service ids instead of a profile")
     s.add_argument("--cores", type=int, default=0, help="plan: host CPU threads")
     s.add_argument("--ram-gb", type=float, default=0, help="plan: host RAM")
@@ -705,6 +726,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("blueprint", help="written plan for the Proxmox host: storage, network, guests, NAS, backup, remote access, hardening (text only)")
     s.add_argument("profile", nargs="?", default="ultimate", help="profile name (see `stack profiles`)")
     s.add_argument("--services", help="comma list of service ids instead of a profile")
+    s.add_argument("--add", action="append", default=[], help="add service ids (comma list, repeatable)")
+    s.add_argument("--remove", action="append", default=[], help="remove service ids (comma list, repeatable)")
     s.add_argument("--cores", type=int, default=16, help="host CPU threads")
     s.add_argument("--ram-gb", type=float, default=64)
     s.add_argument("--disk-gb", type=float, default=4000)
