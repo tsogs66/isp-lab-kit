@@ -73,7 +73,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities, multihop or aggregation.",
+      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (no atomic-aggregate or as-set).",
       "properties": {
         "enabled": {
           "default": true,
@@ -109,6 +109,14 @@
           "title": "Maximum Paths",
           "type": "integer"
         },
+        "aggregates": {
+          "description": "route aggregation: originate a summary prefix while a more-specific exists",
+          "items": {
+            "$ref": "#/$defs/BgpAggregate"
+          },
+          "title": "Aggregates",
+          "type": "array"
+        },
         "redistribute": {
           "description": "also originate these routes of this node into BGP",
           "items": {
@@ -135,6 +143,27 @@
         "asn"
       ],
       "title": "Bgp",
+      "type": "object"
+    },
+    "BgpAggregate": {
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "description": "summary prefix originated while at least one more-specific route is in this router's BGP table",
+          "title": "Prefix",
+          "type": "string"
+        },
+        "summary_only": {
+          "default": false,
+          "description": "stop advertising the more-specifics inside the summary (like `summary-only`)",
+          "title": "Summary Only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "prefix"
+      ],
+      "title": "BgpAggregate",
       "type": "object"
     },
     "BgpNeighbor": {

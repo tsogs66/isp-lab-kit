@@ -408,6 +408,9 @@ class Router:
                             continue
                         if covered(pfx, nb_a.export_deny):
                             continue
+                        if any(ag.summary_only and pfx != ipaddress.ip_network(ag.prefix) and pfx.version == ipaddress.ip_network(ag.prefix).version
+                               and pfx.subnet_of(ipaddress.ip_network(ag.prefix)) for ag in cfg[a].aggregates):
+                            continue                     # summary-only: the more-specifics stay inside
                         if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
                             continue
                         newpath = path if internal else (cfg[a].asn,) * (1 + nb_a.prepend) + path
@@ -427,6 +430,10 @@ class Router:
                 for pfx, (_k, path, via, rel, frm, ib, fc, cm) in cand[n].items():
                     if pfx not in cur:
                         cur[pfx] = (path, via, rel, frm, ib, fc, cm)
+                for ag in cfg[n].aggregates:              # a summary exists while some more-specific route is in the table
+                    agn = ipaddress.ip_network(ag.prefix)
+                    if any(p != agn and p.version == agn.version and p.subnet_of(agn) for p in cur):
+                        cur[agn] = ((), None, None, None, False, False, frozenset())
                 new[n] = cur
             if new != best:
                 best, changed = new, True

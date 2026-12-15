@@ -309,16 +309,27 @@ class BgpNeighbor(Base):
         return v
 
 
+class BgpAggregate(Base):
+    prefix: str = Field(description="summary prefix originated while at least one more-specific route is in this router's BGP table")
+    summary_only: bool = Field(False, description="stop advertising the more-specifics inside the summary (like `summary-only`)")
+
+    @field_validator("prefix")
+    @classmethod
+    def _p(cls, v):
+        return str(ipaddress.ip_network(v, strict=False))
+
+
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
     AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
-    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities, multihop or aggregation."""
+    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (no atomic-aggregate or as-set)."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
     maximum_paths: int = Field(1, ge=1, le=16, description="install up to this many equal-cost BGP paths (same local-pref, AS-path length "
                                "and type, MED-equal within one neighbouring AS): ECMP over BGP")
+    aggregates: list[BgpAggregate] = Field(default_factory=list, description="route aggregation: originate a summary prefix while a more-specific exists")
     redistribute: list[Literal["connected", "static", "ospf"]] = Field(
         default_factory=list, description="also originate these routes of this node into BGP")
     redistribute_deny: list[str] = Field(
