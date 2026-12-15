@@ -9,6 +9,7 @@ from .checks import validate
 from .export import dump_containerlab, to_mermaid
 from .loader import TopologyError, from_dict
 from .net import Net
+from . import pathmetrics
 from .reach import blast, resolve_intents, run_scenarios
 from .routing import Router
 from .stp import run_stp
@@ -56,8 +57,13 @@ def analyze(text: str, fail=()) -> dict:
         if it.from_ not in names or it.to not in names:
             continue
         v = st.probe(it.from_, it.to, it.proto, it.port)
+        m = None
+        if v.ok and len(v.path) > 1:
+            mm = pathmetrics.measure(net, v.path, st.failed_links, st.failed_nodes)
+            if mm["rtt_ms"] or mm["bottleneck_mbps"] is not None:      # only when some link on the path has a figure
+                m = {"rtt_ms": mm["rtt_ms"], "bottleneck_mbps": mm["bottleneck_mbps"], "bottleneck": mm["bottleneck"]}
         intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "proto": it.proto, "port": it.port, "reachable": v.ok,
-                        "ok": v.ok == (it.expect == "reachable"), "path": v.path, "reason": v.reason})
+                        "ok": v.ok == (it.expect == "reachable"), "path": v.path, "reason": v.reason, "metrics": m})
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,

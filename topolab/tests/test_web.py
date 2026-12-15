@@ -147,3 +147,17 @@ def test_analyze_returns_routing_tables_and_bgp_sessions():
     down = webapi.analyze(f.read_text(), ["node:isp-a"])["routes"]["site-gw"]
     assert [p["state"] for p in down["bgp"]["peers"]] == ["Idle", "Established"]
     assert any(x["code"] == "B" and x["via"] == "10.0.2.1" for x in down["routes"])
+
+
+def test_analyze_intents_carry_latency_and_bottleneck_when_links_have_figures():
+    import yaml
+    from test_ecmp import diamond
+    from test_pathmetrics import sized
+    nodes, links = sized()
+    d = {"nodes": nodes, "links": links, "intents": [{"name": "app", "from": "h1", "to": "h2"}]}
+    r = webapi.analyze(yaml.safe_dump(d))
+    m = r["intents"][0]["metrics"]
+    assert m["rtt_ms"] in (24, 84) and m["bottleneck_mbps"] in (1000, 100)
+    nodes, links = diamond()
+    r = webapi.analyze(yaml.safe_dump({"nodes": nodes, "links": links, "intents": [{"name": "app", "from": "h1", "to": "h2"}]}))
+    assert r["intents"][0]["metrics"] is None            # no link has a figure: nothing to show
