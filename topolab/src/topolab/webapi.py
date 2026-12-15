@@ -154,7 +154,7 @@ def _num(v, lo, hi, default):
 
 def labs_build(req: dict) -> dict:
     """Combine labs, add and remove services; return the plan, the bill of materials and the three generated files."""
-    from . import blueprint, design, stackplan, stacks
+    from . import blueprint, design, pvescript, stackplan, stacks
     labs = [str(x) for x in req.get("labs", []) if isinstance(x, str)]
     add = [str(x) for x in req.get("add", []) if isinstance(x, str)]
     rem = [str(x) for x in req.get("remove", []) if isinstance(x, str)]
@@ -183,4 +183,4 @@ def labs_build(req: dict) -> dict:
     return {"ok": True, "services": ids, "plan": pl.as_dict(), "bom": bom, "fits_all": all(v for k, v in pl.fits.items() if k in ("cpu", "ram", "disk")),
             "hardware": [{"lab": stackplan.PROFILES[n][0], "text": stackplan.HARDWARE[n]} for n in labs if n in stackplan.HARDWARE],
             "compose": stackplan.compose(ids), "design": topo_text, "design_notes": design_notes,
-            "blueprint": blueprint.build(ids, ram or 64, cores or 16, disk or 4000)}
+            "blueprint": blueprint.build(ids, ram or 64, cores or 16, disk or 4000), "script": pvescript.build(ids)}
