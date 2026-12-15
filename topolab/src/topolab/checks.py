@@ -408,6 +408,18 @@ def _check_redistribute(n) -> list[D]:
         out.append(D("warning", "REDIST-LOOP", f"{n.name} redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: "
                      "routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides "
                      "(deny what came from the other protocol)", n.name))
+    have = {r.tag for r in n.routes if r.tag is not None}
+    for who, c in (("OSPF", o), ("BGP", b)):
+        if not c or not c.redistribute_deny_tags:
+            continue
+        if "static" not in c.redistribute:
+            out.append(D("warning", "REDIST-TAG-UNUSED", f"{n.name}: {who} redistribute_deny_tags is set but {who} does not redistribute static routes, "
+                         "so the tags filter nothing (tags only apply to static routes)", n.name))
+            continue
+        miss = [t for t in c.redistribute_deny_tags if t not in have]
+        if miss:
+            out.append(D("warning", "REDIST-TAG-UNUSED", f"{n.name}: {who} redistribute_deny_tags {', '.join(map(str, miss))} match no static route on this node "
+                         "(a typo in the tag, or the route was removed)", n.name))
     return out
 
 

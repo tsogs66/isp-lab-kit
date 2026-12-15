@@ -44,3 +44,19 @@ def test_native_configs_carry_the_tag_and_the_route_map():
     assert "static route 172.16.0.0/16 tag 100" in txt
     assert "route-map REDIS-OSPF rule 1 match tag 100" in txt
     assert "redistribute static route-map REDIS-OSPF" in txt
+
+
+def test_a_tag_that_matches_no_route_is_flagged():
+    from topolab.checks import validate
+    nodes, links = make([100, 999])
+    codes = [(d.code, d.message) for d in validate(build(nodes, links).t)]
+    hits = [m for c, m in codes if c == "REDIST-TAG-UNUSED"]
+    assert len(hits) == 1 and "999" in hits[0] and "100" not in hits[0]
+
+
+def test_tags_without_static_redistribution_are_flagged_and_a_good_setup_is_clean():
+    from topolab.checks import validate
+    nodes, links = make([100])
+    assert not [d for d in validate(build(nodes, links).t) if d.code == "REDIST-TAG-UNUSED"]
+    next(n for n in nodes if n["name"] == "a")["ospf"]["redistribute"] = ["connected"]
+    assert [d for d in validate(build(nodes, links).t) if d.code == "REDIST-TAG-UNUSED"]
