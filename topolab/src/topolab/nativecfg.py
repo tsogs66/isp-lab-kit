@@ -376,6 +376,13 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast route-map export PP-{tag}")
         _bgp_notes(cx, b)
     S("BGP (VyOS 1.4)", ln)
+    S("Port forwarding (destination NAT)", [
+        f"set nat destination rule {10 + 10 * i} inbound-interface name {cx.rn(pf.iface)}\n"
+        f"set nat destination rule {10 + 10 * i} protocol {pf.proto}\n"
+        f"set nat destination rule {10 + 10 * i} destination port {pf.port}\n"
+        f"set nat destination rule {10 + 10 * i} translation address {pf.to}"
+        + (f"\nset nat destination rule {10 + 10 * i} translation port {pf.to_port}" if pf.to_port else "")
+        for i, pf in enumerate(n.port_forwards)])
     S("NAT (masquerade out of these interfaces)",
       [f"set nat source rule {100 + 10 * i} outbound-interface name {cx.rn(nm)}\nset nat source rule {100 + 10 * i} translation address masquerade" for i, nm in enumerate(n.nat)])
     if n.acl or n.acl_default == "deny":
@@ -491,6 +498,9 @@ def _ros(cx: _Ctx) -> Config:
                 ln.append(f"# then set output.filter-chain=bgp-out-{tag} on connection peer-{tag}, ending the chain with an accept rule")
         _bgp_notes(cx, b)
     S("BGP (RouterOS 7 syntax)", ln)
+    S("Port forwarding (destination NAT)", [
+        f"/ip firewall nat add chain=dstnat in-interface={cx.rn(pf.iface)} protocol={pf.proto} dst-port={pf.port} action=dst-nat to-addresses={pf.to}"
+        + (f" to-ports={pf.to_port}" if pf.to_port else "") for pf in n.port_forwards])
     S("NAT (masquerade out of these interfaces)", [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)} action=masquerade" for nm in n.nat])
     if n.acl or n.acl_default == "deny":
         ln = ['/ip firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
@@ -586,6 +596,9 @@ def _pf(cx: _Ctx) -> Config:
                          + (f"; route-map out: set community {' '.join(nb.community)} (send community)" if nb.community else ""))
         _bgp_notes(cx, b)
         S("BGP", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); " + "; ".join(lines)])
+    S("port forwards", [f"Firewall > NAT > Port Forward > Add: interface {cx.rn(pf.iface)}, protocol {pf.proto}, destination port {pf.port}, "
+                        f"redirect target IP {pf.to}, redirect target port {pf.to_port or pf.port} (let it create the linked firewall rule)"
+                        for pf in n.port_forwards])
     S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
                           + " (source: your internal networks, translation: Interface address)"] if n.nat else [])
     ln = []
@@ -726,6 +739,12 @@ def _linux(cx: _Ctx) -> Config:
             ln += ["  }", "}"]
         ln.append("EOF")
     S("firewall and NAT (nftables)", ln)
+    if n.port_forwards:
+        ln = ["nft -f - <<'EOF'", "table ip topolab_dnat {", "  chain pre {", "    type nat hook prerouting priority -100;"]
+        ln += [f'    iifname "{cx.rn(pf.iface)}" {pf.proto} dport {pf.port} dnat to {pf.to}' + (f":{pf.to_port}" if pf.to_port else "") for pf in n.port_forwards]
+        ln += ["  }", "}", "EOF"]
+        cx.notes.append("port_forwards: the forward chain must also allow the translated traffic to the inside host (an acl permit rule for the inside address and port)")
+        S("port forwarding (nftables destination NAT)", ln)
     return cfg
 
 

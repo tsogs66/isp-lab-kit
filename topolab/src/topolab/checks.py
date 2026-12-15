@@ -284,6 +284,11 @@ def check_routes(net: Net) -> list[D]:
             names = {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
             if x not in names:
                 out.append(D("error", "NAT-IFACE", f"{n.name}: nat interface {x!r} does not exist", n.name))
+        for pf in n.port_forwards:
+            if not any(i.name == pf.iface for i in n.interfaces):
+                out.append(D("error", "DNAT-IFACE", f"{n.name}: port forward {pf.proto}/{pf.port}: interface {pf.iface!r} does not exist", n.name))
+            if not any(pf.to in ips for ips in rt.ips.values()):
+                out.append(D("error", "DNAT-TARGET", f"{n.name}: port forward {pf.proto}/{pf.port} goes to {pf.to}, which no node owns", n.name))
         if n.ospf and n.ospf.enabled and not any(rt.rib.get(n.name, [])):
             out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
         if n.bgp and n.bgp.enabled and n.name in rt.rib:

@@ -51,7 +51,7 @@ Exit codes make it CI-friendly: `validate` exits 1 on errors, `blast` exits 1 wh
 `examples/isp-lab.topology.yaml` is the kit's design, reduced: 2 ISPs, pfSense MAIN/BACKUP (CARP, active-backup
 LAGG across both switches), 2 core switches with an LACP ISL and RSTP, a MikroTik BNG, an OLT + CPE, and Proxmox
 service containers. Reachability is **routing-aware**: hop-by-hop over per-node routing tables (connected, static/default, OSPF-lite),
-NAT with replies followed back through the NAT chain, stateful ACLs, CARP-style VIP mastership and monitored
+NAT (masquerade and port forwards) with replies followed back through the NAT chain, stateful ACLs, CARP-style VIP mastership and monitored
 gateway-group failover. A design that is cabled correctly but missing a route (or a NAT, or a return route) is reported as
 `INT-NO-ROUTE` with the failing hop, instead of being passed as "connected". Running `blast` on it honestly reports the real single points of failure of that design: the lone
 BNG, the OLT, the CPE link and the single-homed RADIUS container. The firewalls, ISPs, switches and ISL members are
