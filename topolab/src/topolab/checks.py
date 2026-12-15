@@ -383,6 +383,11 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
     for p in b.networks:
         if ipaddress.ip_network(p) not in have:
             out.append(D("warning", "BGP-NET-NOT-IN-RIB", f"{n.name}: bgp network {p} is not in the routing table (connected or static), so it is not originated", n.name))
+    held = getattr(rt, "bgp_best", {}).get(n.name, {})
+    for ag in b.aggregates:
+        agn = ipaddress.ip_network(ag.prefix)
+        if not any(p != agn and p.version == agn.version and p.subnet_of(agn) for p in held):
+            out.append(D("warning", "BGP-AGGREGATE-INACTIVE", f"{n.name}: aggregate {ag.prefix} is not originated: no more-specific route is in its BGP table", n.name))
     sessions = rt.bgp_sessions.get(n.name, [])
     for nb in b.neighbors:
         _, who = rt.resolve(n.name, nb.peer)

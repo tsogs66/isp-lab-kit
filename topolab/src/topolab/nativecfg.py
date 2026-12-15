@@ -244,6 +244,9 @@ def _bgp_plists(b):
 
 
 def _bgp_notes(cx, b):
+    if b.aggregates:
+        cx.notes.append("BGP aggregates " + ", ".join(a.prefix + (" (summary-only)" if a.summary_only else "") for a in b.aggregates)
+                        + ": generated for VyOS only; configure aggregate-address on the other platforms (RouterOS 7: a /routing bgp network entry with synchronize=no plus a blackhole route)")
     cx.notes.append("BGP: only eBGP is modelled. 'relationship' (customer/provider/peer) has no one-line native equivalent: "
                     "implement it with communities or as-path filters on your platform")
     if b.maximum_paths > 1:
@@ -343,6 +346,8 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols bgp parameters router-id {rid}")
         for p in b.networks:
             ln.append(f"set protocols bgp address-family ipv4-unicast network {p}")
+        ln += [f"set protocols bgp address-family {'ipv6' if ':' in a.prefix else 'ipv4'}-unicast aggregate-address {a.prefix}" + (" summary-only" if a.summary_only else "")
+               for a in b.aggregates]
         rm = " route-map REDIS-BGP" if b.redistribute_deny else ""
         ln += [f"set protocols bgp address-family ipv4-unicast redistribute {x}{rm}" for x in b.redistribute]
         if b.redistribute_deny:

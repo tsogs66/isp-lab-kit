@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- BGP aggregation: `bgp.aggregates` (`prefix`, `summary_only`). A summary is originated while a more-specific route is in the router's BGP table and withdrawn when the last one goes; `summary_only` keeps the specifics inside. Check `BGP-AGGREGATE-INACTIVE`; VyOS `aggregate-address` is generated, other platforms get a note. No as-set or atomic-aggregate.
 - OSPF passive interfaces: `ospf.passive_interfaces` advertises an interface's subnet without forming an adjacency (the usual setting for user LANs; passive on one end of a router-to-router link blocks it). New checks `OSPF-PASSIVE-UNKNOWN` and `OSPF-PASSIVE-NEIGHBOR`; VyOS `passive-interface` is generated, RouterOS gets a note.
 - Web UI: a Report button shows the Markdown design report of the open topology (the export API accepts `report`).
 - `topolab report FILE [-o report.md]`: a one-document Markdown design report (devices, VLANs, cables, address plan, routing, intents with path, latency and bandwidth, single points of failure, scenarios, open problems), all from the model.
