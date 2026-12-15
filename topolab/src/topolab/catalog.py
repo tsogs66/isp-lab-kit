@@ -24,6 +24,8 @@ class DeviceTemplate:
     deny: tuple = ()         # suggested "must not reach" targets
     services: tuple = ()     # (name, port, proto) the device offers
     notes: str = ""
+    guest: str = ""          # lxc | vm when the device is a Proxmox guest from the service catalog
+    guest_spec: str = ""     # "2 vCPU, 2048 MB RAM, 20 GB disk"
 
     def as_dict(self):
         d = asdict(self)
@@ -55,6 +57,29 @@ TEMPLATES = {t.id: t for t in [
     DeviceTemplate("managed-switch", "Managed switch (downstream)", "network", "switch", "trunk", "static", media="sfp+", speed=10000,
                    vlan_hints=("mgmt", "management"), notes="Uplink trunk carrying the VLANs you want on the new switch; add its downstream devices afterwards."),
 ]}
+
+
+def _from_services() -> dict:
+    """One template per Proxmox guest in the service catalog, so `add` can place a NAS, a NetBox or a Zabbix server."""
+    from .stacks import SERVICES
+    out = {}
+    for sv in SERVICES.values():
+        if sv.kind == "docker" or sv.category == "core":
+            continue            # Docker services live inside the docker-host guest; routers need several interfaces
+        deny = ("internet",) if sv.category in ("nas", "security") else ()
+        words = tuple(dict.fromkeys((sv.vlan, "service", "server")))
+        note = f"{sv.purpose}. Proxmox {sv.kind.upper()}: {sv.cores} vCPU, {sv.ram_mb} MB RAM, {sv.disk_gb} GB disk."
+        if sv.notes:
+            note += " " + sv.notes
+        out[sv.id] = DeviceTemplate(sv.id, sv.label, "server", "server", "access", "static", vlan_hints=words, deny=deny,
+                                    services=tuple(sv.ports), notes=note, guest=sv.kind,
+                                    guest_spec=f"{sv.cores} vCPU, {sv.ram_mb} MB RAM, {sv.disk_gb} GB disk")
+    return out
+
+
+for _k, _v in _from_services().items():
+    assert _k not in TEMPLATES, _k
+    TEMPLATES[_k] = _v
 
 
 def get(tid: str) -> DeviceTemplate:

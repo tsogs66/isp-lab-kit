@@ -444,7 +444,7 @@ def cmd_export(a) -> int:
 def cmd_catalog(a) -> int:
     from .catalog import TEMPLATES
     for t in TEMPLATES.values():
-        print(f"{t.id:15} {t.label:24} attach={t.attach:6} addressing={t.addressing}")
+        print(f"{t.id:15} {t.label:28} attach={t.attach:6} addressing={t.addressing:7}" + (f" proxmox-{t.guest}" if t.guest else ""))
     return 0
 
 
