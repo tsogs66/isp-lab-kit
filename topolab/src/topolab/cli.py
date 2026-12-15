@@ -136,23 +136,30 @@ def cmd_trace(a) -> int:
         if x not in net.nodes:
             print(f"error: no node {x!r}", file=sys.stderr)
             return 2
-    rt = Router(_state(net, a))
+    st = _state(net, a)
+    rt = Router(st)
     v = rt.probe(a.src, a.dst, a.proto, a.port)
+    from . import pathmetrics
+    def metrics(path):
+        return pathmetrics.measure(net, path, st.failed_links, st.failed_nodes)
     if a.all:
         ps = rt.paths(a.src, a.dst)
         if a.json:
-            print(json.dumps({"ok": v.ok, "paths": ps, "reason": v.reason}, indent=2))
+            print(json.dumps({"ok": v.ok, "paths": ps, "reason": v.reason, "metrics": [metrics(p) for p in ps]}, indent=2))
         elif not ps:
             print(f"FAIL  {a.src} -> {a.dst}: {v.reason or 'no path'}")
         else:
             print(f"{len(ps)} path{'s' if len(ps) != 1 else ''} {a.src} -> {a.dst}" + ("" if v.ok else f"  (but the probe fails: {v.reason})"))
             for p in ps:
-                print("  " + " > ".join(p))
+                m = metrics(p)
+                print("  " + " > ".join(p) + f"   [{m['one_way_ms']:g} ms" + (f", {m['bottleneck_mbps']:g} Mbit/s" if m["bottleneck_mbps"] is not None else "") + "]")
         return 0 if v.ok else 1
     if a.json:
-        print(json.dumps({"ok": v.ok, "path": v.path, "dst_ip": v.dst_ip, "reason": v.reason, "fail": v.fail}, indent=2))
+        print(json.dumps({"ok": v.ok, "path": v.path, "dst_ip": v.dst_ip, "reason": v.reason, "fail": v.fail,
+                          "metrics": metrics(v.path) if v.ok else None}, indent=2))
     elif v.ok:
         print(f"OK  {a.src} -> {a.dst} ({v.dst_ip}): " + " > ".join(v.path))
+        print("  " + pathmetrics.render(metrics(v.path)).replace("\n", "\n  "))
     else:
         print(f"FAIL  {a.src} -> {a.dst}: {v.reason}")
     return 0 if v.ok else 1

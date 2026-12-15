@@ -405,6 +405,8 @@ class Link(Base):
     role: Optional[str] = Field(None, description="isp, ha, isl, trunk, uplink, pon, mgmt, home ... (free text, used for colouring)")
     vlan: Optional[int] = Field(None, description="name for an untagged L3 point-to-point link (no switch in between)")
     description: Optional[str] = None
+    latency_ms: Optional[float] = Field(None, ge=0, le=10000, description="one-way propagation + serialisation delay of this cable, in milliseconds (unset = 0)")
+    bandwidth_mbps: Optional[float] = Field(None, gt=0, le=10000000, description="link capacity in Mbit/s (unset = unknown; ignored when finding the bottleneck)")
 
     @field_validator("vlan")
     @classmethod

@@ -1,0 +1,42 @@
+"""Latency and bandwidth along a traced path.
+
+Each cable may carry ``latency_ms`` (one way) and ``bandwidth_mbps``. For a path (a list of node names) this finds the
+cable between every pair of neighbours and sums the delay and picks the narrowest link. Where two live cables join the
+same pair of nodes (a LAG or a redundant pair) the faster one is used for latency and the widest for bandwidth. A
+cable with no figure counts as 0 ms and is left out of the bottleneck search, and the report says so.
+"""
+from __future__ import annotations
+
+
+def hops(net, path, failed_links=frozenset(), failed_nodes=frozenset()):
+    out = []
+    for a, b in zip(path, path[1:]):
+        cands = [li for li in net.links
+                 if {li.a_node, li.b_node} == {a, b} and net.link_alive(li, failed_nodes, failed_links)]
+        lat = [li.link.latency_ms for li in cands if li.link.latency_ms is not None]
+        bw = [li.link.bandwidth_mbps for li in cands if li.link.bandwidth_mbps is not None]
+        out.append({"from": a, "to": b, "links": [li.id for li in cands],
+                    "latency_ms": min(lat) if lat else None, "bandwidth_mbps": max(bw) if bw else None})
+    return out
+
+
+def measure(net, path, failed_links=frozenset(), failed_nodes=frozenset()) -> dict:
+    hs = hops(net, path, failed_links, failed_nodes)
+    one_way = round(sum(h["latency_ms"] or 0 for h in hs), 3)
+    known = [h for h in hs if h["bandwidth_mbps"] is not None]
+    bott = min(known, key=lambda h: h["bandwidth_mbps"]) if known else None
+    return {"hops": hs, "one_way_ms": one_way, "rtt_ms": round(one_way * 2, 3),
+            "bottleneck_mbps": bott["bandwidth_mbps"] if bott else None,
+            "bottleneck": f"{bott['from']}-{bott['to']}" if bott else None,
+            "unmeasured": [f"{h['from']}-{h['to']}" for h in hs if h["latency_ms"] is None]}
+
+
+def render(m) -> str:
+    lines = [f"latency  {m['one_way_ms']:g} ms one way, {m['rtt_ms']:g} ms round trip (reply assumed to use the same cables)"]
+    if m["bottleneck_mbps"] is not None:
+        lines.append(f"bandwidth  {m['bottleneck_mbps']:g} Mbit/s, limited by {m['bottleneck']}")
+    else:
+        lines.append("bandwidth  unknown (no link on the path sets bandwidth_mbps)")
+    if m["unmeasured"]:
+        lines.append("no latency set on: " + ", ".join(m["unmeasured"]) + " (counted as 0 ms)")
+    return "\n".join(lines)
