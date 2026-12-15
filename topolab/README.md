@@ -121,6 +121,7 @@ topolab stack compose remote > docker-compose.yml     # starting point for the D
 topolab stack toolbox [--script]                      # the network tools worth installing, grouped
 topolab export lab.yaml zone --domain lab.test        # DNS names for every node address: hosts | zone | unbound | dnsmasq
 topolab stack design ultimate -o lab.yaml             # a ready topology: VLANs, firewall rules, a node per guest, intents that prove the rules
+topolab stack script homelab -o create.sh            # Proxmox pct/qm commands for every guest: sized, numbered, VLAN-tagged, addressed (review, then run it yourself)
 topolab blueprint ultimate --ram-gb 128               # written host plan: storage, network, NAS, backup, remote access, hardening
 topolab add topo.yaml --template truenas --name nas1 --switch sw1 --vlan 60   # place a catalog guest in your design
 ```

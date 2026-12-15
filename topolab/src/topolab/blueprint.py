@@ -18,8 +18,11 @@ def vmids(ids: list[str]) -> dict[str, int]:
         c = s.category
         out[i] = VMID_START + cat_i[c] * 20 + count.get(c, 0)
         count[c] = count.get(c, 0) + 1
-    if any(SERVICES[i].kind == "docker" for i in ids) and "docker-host" not in out:
+    if any(SERVICES[i].kind == "docker" and SERVICES[i].category != "lab" for i in ids) and "docker-host" not in out:
         out["docker-host"] = VMID_START + cat_i["platform"] * 20 + count.get("platform", 0)
+        count["platform"] = count.get("platform", 0) + 1
+    if any(SERVICES[i].kind == "docker" and SERVICES[i].category == "lab" for i in ids):
+        out["docker-lab"] = VMID_START + cat_i["lab"] * 20 + count.get("lab", 0)
     return out
 
 

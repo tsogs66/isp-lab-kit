@@ -24,7 +24,8 @@ def _subnet(word: str) -> str:
     return f"10.{VLANS[word][2]}.0"
 
 
-def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
+def layout(ids: list[str]):
+    """Where each service goes: (placed [(node, vlan word, services)], vlan words in use, node -> address, notes, non-lab docker ids)."""
     for i in ids:
         get(i)
     notes: list[str] = []
@@ -64,6 +65,13 @@ def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
         host_n[w] += 1
         addr[n] = f"{_subnet(w)}.{host_n[w]}"
     addr["pc1"] = f"{_subnet('lan')}.10"
+    return placed, used, addr, notes, docker
+
+
+def build(ids: list[str], name: str = "proxmox-lab") -> tuple[str, list[str]]:
+    for i in ids:
+        get(i)
+    placed, used, addr, notes, docker = layout(ids)
 
     vlans = [{"id": VLANS[w][0], "name": VLANS[w][1], "subnet": f"{_subnet(w)}.0/24", "gateway": f"{_subnet(w)}.1"} for w in used]
     ids_used = [VLANS[w][0] for w in used]

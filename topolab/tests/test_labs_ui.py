@@ -108,4 +108,5 @@ def test_labs_page_can_hand_the_topology_to_the_simulator(tmp_path):
     index = (ROOT / "src" / "topolab" / "web" / "index.html").read_text()
     assert 'id="oSim"' in labs and "topolab.handoff" in labs and "/#from-labs" in labs
     assert "topolab.handoff" in index and "#from-labs" in index and "removeItem('topolab.handoff')" in index   # one-shot
+    assert 'id="dScript"' in labs
     assert "a.btn{" in index          # header links share the button look (default link blue was unreadable on the dark bar)

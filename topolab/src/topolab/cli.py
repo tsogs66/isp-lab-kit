@@ -517,6 +517,20 @@ def cmd_stack(a) -> int:
         else:
             print(text, end="")
         return 0
+    if act == "script":
+        from . import pvescript, stackplan
+        try:
+            ids = stackplan.resolve([a.name] if a.name else None, a.services, a.add, a.remove)
+            text = pvescript.build(ids, a.storage, a.bridge, a.template)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+            print(f"written: {a.output}")
+        else:
+            print(text, end="")
+        return 0
     if act in ("profiles", "labs", "plan", "compose", "build"):
         from . import stackplan
         if act in ("profiles", "labs"):
@@ -717,7 +731,7 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("stack", help="catalog of services for a Proxmox lab and a builder for lab types (home, media, AI, dev, cyber, network, voice...): list, build, plan, compose, design")
-    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "labs", "plan", "compose", "design", "build"])
+    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "labs", "plan", "compose", "design", "build", "script"])
     s.add_argument("name", nargs="?", help="show: service id; plan/compose/design/build: lab or profile name(s), comma separated to combine (default ultimate)")
     s.add_argument("--add", action="append", default=[], help="add service ids (comma list, repeatable)")
     s.add_argument("--remove", action="append", default=[], help="remove service ids (comma list, repeatable)")
@@ -728,7 +742,10 @@ def main(argv=None) -> int:
     s.add_argument("--category")
     s.add_argument("--kind", choices=["lxc", "vm", "docker"])
     s.add_argument("--json", action="store_true")
-    s.add_argument("-o", "--output", help="design: write the topology here")
+    s.add_argument("-o", "--output", help="design/script: write the file here")
+    s.add_argument("--storage", default="local-lvm", help="script: Proxmox storage for guest disks")
+    s.add_argument("--bridge", default="vmbr0", help="script: VLAN-aware bridge")
+    s.add_argument("--template", default="local:vztmpl/debian-12-standard_12.7-1_amd64.tar.zst", help="script: LXC template volume")
     s.add_argument("--script", action="store_true", help="toolbox: print an install script instead of the table")
     s.set_defaults(fn=cmd_stack)
 
