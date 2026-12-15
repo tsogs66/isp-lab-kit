@@ -493,6 +493,22 @@ def cmd_stack(a) -> int:
         if s.notes:
             print(f"  note: {s.notes}")
         return 0
+    if act == "design":
+        from . import design, stackplan
+        try:
+            ids = [x for x in a.services.split(",") if x] if a.services else stackplan.profile_services(a.name or "ultimate")
+            text, notes = design.build(ids)
+        except KeyError as e:
+            print(f"error: {e.args[0]}", file=sys.stderr)
+            return 2
+        for n in notes:
+            print(f"# note: {n}", file=sys.stderr)
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+            print(f"written: {a.output}")
+        else:
+            print(text, end="")
+        return 0
     if act in ("profiles", "plan", "compose"):
         from . import stackplan
         if act == "profiles":
@@ -673,7 +689,7 @@ def main(argv=None) -> int:
     s.set_defaults(fn=cmd_add)
 
     s = sub.add_parser("stack", help="catalog of services for a complete Proxmox networking lab (monitoring, NAS, VPN, DNS...) and the network toolbox")
-    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "plan", "compose"])
+    s.add_argument("action", choices=["list", "show", "toolbox", "profiles", "plan", "compose", "design"])
     s.add_argument("name", nargs="?", help="show: service id; plan/compose: profile name (default ultimate)")
     s.add_argument("--services", help="plan/compose: comma list of service ids instead of a profile")
     s.add_argument("--cores", type=int, default=0, help="plan: host CPU threads")
@@ -682,6 +698,7 @@ def main(argv=None) -> int:
     s.add_argument("--category")
     s.add_argument("--kind", choices=["lxc", "vm", "docker"])
     s.add_argument("--json", action="store_true")
+    s.add_argument("-o", "--output", help="design: write the topology here")
     s.add_argument("--script", action="store_true", help="toolbox: print an install script instead of the table")
     s.set_defaults(fn=cmd_stack)
 
