@@ -341,6 +341,17 @@ class Service(Base):
     proto: Literal["tcp", "udp"] = "tcp"
 
 
+class PortForward(Base):
+    """Destination NAT: traffic arriving on `iface` for one of its addresses and `port` is sent on to `to` (an inside server)."""
+    iface: str = Field(description="interface of this node that faces the outside (the public address is the one on it)")
+    port: int = Field(ge=1, le=65535)
+    proto: Literal["tcp", "udp"] = "tcp"
+    to: str = Field(description="inside address the traffic is forwarded to")
+    to_port: Optional[int] = Field(None, ge=1, le=65535, description="port on the inside host; default = port")
+
+    _v_to = field_validator("to")(_ip_addr)
+
+
 class Node(Base):
     name: str = Field(pattern=NAME_RE)
     role: Role
@@ -358,6 +369,7 @@ class Node(Base):
     ospf: Optional[Ospf] = None
     bgp: Optional[Bgp] = None
     nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address")
+    port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"
     services: list[Service] = Field(default_factory=list)

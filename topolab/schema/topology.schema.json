@@ -818,6 +818,14 @@
           "title": "Nat",
           "type": "array"
         },
+        "port_forwards": {
+          "description": "destination NAT: publish an inside server on one of this node's addresses",
+          "items": {
+            "$ref": "#/$defs/PortForward"
+          },
+          "title": "Port Forwards",
+          "type": "array"
+        },
         "acl": {
           "items": {
             "$ref": "#/$defs/AclRule"
@@ -966,6 +974,59 @@
         "id"
       ],
       "title": "OspfArea",
+      "type": "object"
+    },
+    "PortForward": {
+      "additionalProperties": false,
+      "description": "Destination NAT: traffic arriving on `iface` for one of its addresses and `port` is sent on to `to` (an inside server).",
+      "properties": {
+        "iface": {
+          "description": "interface of this node that faces the outside (the public address is the one on it)",
+          "title": "Iface",
+          "type": "string"
+        },
+        "port": {
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "proto": {
+          "default": "tcp",
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "title": "Proto",
+          "type": "string"
+        },
+        "to": {
+          "description": "inside address the traffic is forwarded to",
+          "title": "To",
+          "type": "string"
+        },
+        "to_port": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "port on the inside host; default = port",
+          "title": "To Port"
+        }
+      },
+      "required": [
+        "iface",
+        "port",
+        "to"
+      ],
+      "title": "PortForward",
       "type": "object"
     },
     "Route": {

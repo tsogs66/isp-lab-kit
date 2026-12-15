@@ -45,6 +45,7 @@ class Trace:
     src_ip: Optional[str] = None       # source address as seen by the destination
     nats: list = field(default_factory=list)       # (node, original src ip) in forward order
     acl_nodes: set = field(default_factory=set)
+    dnats: list = field(default_factory=list)      # (node, public ip, inside ip) in forward order
     fail: Optional[dict] = None        # {node, kind: no-route|nexthop|arp|acl|not-forwarder|loop, dst, src, proto, port}
 
 
@@ -77,6 +78,16 @@ class Router:
         for seg, owned in state.owned.items():
             for o in owned:
                 self.ips.setdefault(o.node, set()).add(o.ip)
+        self.published: dict[str, list] = {}      # inside node -> [(public ip, proto, port)] reachable through a port forward
+        for n, nd in self.net.nodes.items():
+            for pf in nd.port_forwards:
+                tgt = next((m for m, ips in self.ips.items() if pf.to in ips), None)
+                if tgt is None:
+                    continue
+                for seg in state.attach.get(n, ()):
+                    for o in state.owned.get(seg, ()):
+                        if o.node == n and o.iface == pf.iface:
+                            self.published.setdefault(tgt, []).append((o.ip, pf.proto, pf.port))
         base = {n: self._base_rib(n) for n in self.alive}
         self.bgp_sessions, self.bgp_best = {}, {}
         self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
@@ -471,6 +482,10 @@ class Router:
         t = Trace(False, hops=[node], src_ip=src_ip)
         cur = node
         for _ in range(TTL):
+            pf = self._dnat(cur, dst_ip, proto, port) if cur != node else None
+            if pf is not None:
+                t.dnats.append((cur, dst_ip, pf.to))
+                dst_ip, port = pf.to, pf.to_port or port
             if dst_ip in self.ips.get(cur, ()) and (cur == node or self._is_master(cur, dst_ip)):
                 t.ok, t.delivered_to = True, cur
                 return t
@@ -507,6 +522,15 @@ class Router:
         t.reason = f"TTL exceeded (routing loop?) via {' > '.join(t.hops[:8])}..."
         t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}
         return t
+
+    def _dnat(self, node, dst_ip, proto, port):
+        """The port-forward rule of `node` that matches a packet for dst_ip:port, if any."""
+        for pf in self.net.nodes[node].port_forwards:
+            if port == pf.port and (proto or "tcp") == pf.proto and any(
+                    o.node == node and o.iface == pf.iface and o.ip == dst_ip
+                    for seg in self.st.attach.get(node, ()) for o in self.st.owned.get(seg, ())):
+                return pf
+        return None
 
     def _is_master(self, node, ip) -> bool:
         for seg in self.st.attach.get(node, ()):
@@ -556,7 +580,8 @@ class Router:
         if not self.ips.get(dst):
             return Verdict(False, f"{dst} has no L3 address attached to any live link")
         reason, fail = "", None
-        for dst_ip in sorted(self.ips[dst]):
+        pub = [ip for ip, p, pt in self.published.get(dst, ()) if port == pt and (proto or "tcp") == p]
+        for dst_ip in sorted(self.ips[dst]) + sorted(set(pub)):
             f = self.forward(src, None, dst_ip, proto, port)
             if not f.ok or f.delivered_to != dst:
                 if not reason:
