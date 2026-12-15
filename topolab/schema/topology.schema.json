@@ -920,6 +920,14 @@
           "title": "Areas",
           "type": "array"
         },
+        "ranges": {
+          "description": "inter-area route summarisation on an ABR (OSPF `area range`)",
+          "items": {
+            "$ref": "#/$defs/OspfRange"
+          },
+          "title": "Ranges",
+          "type": "array"
+        },
         "redistribute": {
           "description": "also advertise these routes of this node into OSPF",
           "items": {
@@ -974,6 +982,27 @@
         "id"
       ],
       "title": "OspfArea",
+      "type": "object"
+    },
+    "OspfRange": {
+      "additionalProperties": false,
+      "properties": {
+        "area": {
+          "description": "the area whose routes are summarised when this ABR advertises them into the other areas",
+          "title": "Area",
+          "type": "string"
+        },
+        "prefix": {
+          "description": "the summary prefix, e.g. 10.1.0.0/16; every prefix of that area inside it is replaced by this one outside the area",
+          "title": "Prefix",
+          "type": "string"
+        }
+      },
+      "required": [
+        "area",
+        "prefix"
+      ],
+      "title": "OspfRange",
       "type": "object"
     },
     "PortForward": {
