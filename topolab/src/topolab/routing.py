@@ -219,6 +219,7 @@ class Router:
                     nets_a = {o.net: o.iface for o in self.st.owned.get(seg, ()) if o.node == a and o.net and ipaddress.ip_network(o.net).version == ver}
                     for o in self.st.owned.get(seg, ()):
                         if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net) \
+                                and nets_a[o.net] not in self.net.nodes[a].ospf.passive_interfaces and o.iface not in self.net.nodes[b].ospf.passive_interfaces \
                                 and self._ospf_stub(a, self._ospf_area(a, o.net)) == self._ospf_stub(b, self._ospf_area(a, o.net)):
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
