@@ -1,0 +1,101 @@
+# yaml-language-server: $schema=../schema/topology.schema.json
+# A small multi-area OSPF network: a backbone (area 0) with a data-centre router, and two branches (areas 1 and 2)
+# that each hang off their own area border router (ABR). Branch traffic to the other branch must cross area 0.
+# The core also originates a default route, which every router learns as an external OSPF route.
+#
+#   topolab routes examples/ospf-areas.topology.yaml --node branch1      # routes learned inside the area, from other areas and the default
+#   topolab trace  examples/ospf-areas.topology.yaml pc1 pc2             # branch1 > abr1 > core > abr2 > branch2
+#   topolab scenario examples/ospf-areas.topology.yaml                   # each ABR is a single point of failure for its branch
+schema_version: 1
+meta:
+  name: ospf-areas
+  description: Backbone plus two branch areas joined by ABRs (OSPF areas, inter-area routing, default originate)
+
+nodes:
+  - name: core
+    role: router
+    kind: frr
+    interfaces:
+      - {name: lan, addresses: [10.0.0.1/24]}
+      - {name: to-abr1, addresses: [10.9.1.1/30]}
+      - {name: to-abr2, addresses: [10.9.2.1/30]}
+    ospf: {area: "0", default_originate: true}
+
+  - name: abr1
+    role: router
+    kind: frr
+    interfaces:
+      - {name: to-core, addresses: [10.9.1.2/30]}
+      - {name: to-branch1, addresses: [10.1.1.1/30]}
+    ospf:
+      area: "1"
+      areas: [{id: "0", networks: [10.9.1.0/30]}]      # the core-facing link is backbone, the rest is area 1
+
+  - name: abr2
+    role: router
+    kind: frr
+    interfaces:
+      - {name: to-core, addresses: [10.9.2.2/30]}
+      - {name: to-branch2, addresses: [10.2.1.1/30]}
+    ospf:
+      area: "2"
+      areas: [{id: "0", networks: [10.9.2.0/30]}]
+
+  - name: branch1
+    role: router
+    kind: frr
+    interfaces:
+      - {name: lan, addresses: [10.1.0.1/24]}
+      - {name: up, addresses: [10.1.1.2/30]}
+    ospf: {area: "1"}
+
+  - name: branch2
+    role: router
+    kind: frr
+    interfaces:
+      - {name: lan, addresses: [10.2.0.1/24]}
+      - {name: up, addresses: [10.2.1.2/30]}
+    ospf: {area: "2"}
+
+  - name: dc
+    role: server
+    gateway: 10.0.0.1
+    interfaces: [{name: eth0, addresses: [10.0.0.2/24]}]
+
+  - name: pc1
+    role: client
+    gateway: 10.1.0.1
+    interfaces: [{name: eth0, addresses: [10.1.0.2/24]}]
+
+  - name: pc2
+    role: client
+    gateway: 10.2.0.1
+    interfaces: [{name: eth0, addresses: [10.2.0.2/24]}]
+
+links:
+  - {id: L1, a: "dc:eth0", b: "core:lan"}
+  - {id: L2, a: "core:to-abr1", b: "abr1:to-core", role: uplink}
+  - {id: L3, a: "core:to-abr2", b: "abr2:to-core", role: uplink}
+  - {id: L4, a: "abr1:to-branch1", b: "branch1:up"}
+  - {id: L5, a: "abr2:to-branch2", b: "branch2:up"}
+  - {id: L6, a: "branch1:lan", b: "pc1:eth0"}
+  - {id: L7, a: "branch2:lan", b: "pc2:eth0"}
+
+intents:
+  - {name: pc1-dc, from: pc1, to: dc}
+  - {name: pc1-pc2, from: pc1, to: pc2}
+  - {name: pc2-pc1, from: pc2, to: pc1}
+
+scenarios:
+  - name: abr1-down
+    description: Branch 1 has one ABR, so it is cut off from everything else (a known single point of failure)
+    fail: [node:abr1]
+    expect: [{intent: pc1-dc, reachable: false}, {intent: pc1-pc2, reachable: false}]
+  - name: abr2-down
+    description: Branch 2 is cut off, branch 1 still reaches the data centre
+    fail: [node:abr2]
+    expect: [{intent: pc1-dc}, {intent: pc1-pc2, reachable: false}]
+  - name: core-down
+    description: The backbone router is the hub of this design, so everything between the areas stops
+    fail: [node:core]
+    expect: [{intent: pc1-pc2, reachable: false}, {intent: pc2-pc1, reachable: false}]
