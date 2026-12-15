@@ -171,6 +171,8 @@ class Route(Base):
                           "dynamic protocol it backs up, e.g. 200 behind OSPF (110) or eBGP (20)")
     monitor: Optional[str] = Field(None, description="address beyond the next hop that must answer for this route to be used "
                                    "(gateway monitoring: pfSense dpinger, RouterOS check-gateway)")
+    tag: Optional[int] = Field(None, ge=0, le=4294967295, description="route tag: a label you can match when redistributing "
+                               "(`redistribute_deny_tags` on OSPF or BGP), the usual way to keep a route out of a protocol or stop a redistribution loop")
 
     @field_validator("prefix")
     @classmethod
@@ -240,6 +242,8 @@ class Ospf(Base):
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into OSPF: the loop-prevention filter")
+    redistribute_deny_tags: list[int] = Field(
+        default_factory=list, description="static routes carrying one of these tags are never redistributed (a route-map match on tag)")
     reference_bandwidth_mbps: Optional[float] = Field(
         None, gt=0, description="auto-cost: an interface whose ospf_cost you did not set gets cost = this / the link's bandwidth_mbps (min 1), like "
         "`auto-cost reference-bandwidth` on a router. Interfaces on links without bandwidth_mbps, and SVIs, keep cost 10")
@@ -346,6 +350,8 @@ class Bgp(Base):
         default_factory=list, description="also originate these routes of this node into BGP")
     redistribute_deny: list[str] = Field(
         default_factory=list, description="prefixes (and their more-specifics) never redistributed into BGP: the loop-prevention filter")
+    redistribute_deny_tags: list[int] = Field(
+        default_factory=list, description="static routes carrying one of these tags are never redistributed (a route-map match on tag)")
 
     @field_validator("community_local_pref")
     @classmethod

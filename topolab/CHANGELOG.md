@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Route tags: a static route can carry a `tag`, and `redistribute_deny_tags` on OSPF or BGP keeps tagged static routes out of redistribution (the standard loop-prevention and policy tool). VyOS and FRR get the tag plus a route-map `match tag`; RouterOS gets a note.
 - ACL lint: `ACL-SHADOWED` (a rule an earlier rule already covers: redundant if the action matches, never effective if it does not) and `ACL-PERMIT-ALL` (a permit-everything rule under a default deny).
 - BGP custom communities: a neighbour's `community` accepts `ASN:value` tags next to no-export / no-advertise, and `bgp.community_local_pref` maps a tag to a local-pref on the receiving router (a customer tags its backup link, the provider ranks it lower). VyOS community-list and route-map are generated, other platforms get a note.
 - Fix: two routers with parallel BGP sessions (two links between the same pair) now pair each session with its own reverse neighbour. Before, both used the first one, so per-link settings such as local-pref were ignored and the next hop was the same for both.

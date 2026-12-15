@@ -185,19 +185,24 @@ def _acl_fields(r):
     return r.action, None if r.src == "any" else r.src, None if r.dst == "any" else r.dst, r.proto, (r.port if r.proto in ("tcp", "udp") else None)
 
 
-def _redis_filter_frr(name, deny):
+def _redis_filter_frr(name, deny, tags=()):
     ln = [f"ip prefix-list {name} seq {5 * (i + 1)} deny {x} le 32" for i, x in enumerate(deny)]
-    ln += [f"ip prefix-list {name} seq 999 permit 0.0.0.0/0 le 32", f"route-map {name} permit 10", f" match ip address prefix-list {name}"]
+    ln += [f"ip prefix-list {name} seq 999 permit 0.0.0.0/0 le 32"]
+    ln += [f"route-map {name} deny {5 + i}\n match tag {t}" for i, t in enumerate(tags)]
+    ln += [f"route-map {name} permit 10", f" match ip address prefix-list {name}"]
     return ln
 
 
-def _redis_filter_vyos(name, deny):
+def _redis_filter_vyos(name, deny, tags=()):
     ln = []
     for i, x in enumerate(deny):
         r = 10 * (i + 1)
         ln += [f"set policy prefix-list {name} rule {r} action deny", f"set policy prefix-list {name} rule {r} prefix {x}", f"set policy prefix-list {name} rule {r} le 32"]
     ln += [f"set policy prefix-list {name} rule 999 action permit", f"set policy prefix-list {name} rule 999 prefix 0.0.0.0/0",
-           f"set policy prefix-list {name} rule 999 le 32", f"set policy route-map {name} rule 10 action permit",
+           f"set policy prefix-list {name} rule 999 le 32"]
+    for i, t in enumerate(tags):
+        ln += [f"set policy route-map {name} rule {1 + i} action deny", f"set policy route-map {name} rule {1 + i} match tag {t}"]
+    ln += [f"set policy route-map {name} rule 10 action permit",
            f"set policy route-map {name} rule 10 match ip address prefix-list {name}"]
     return ln
 
@@ -312,6 +317,8 @@ def _vyos(cx: _Ctx) -> Config:
     ln = []
     for r in n.routes:
         ln.append(f"set protocols static route {r.prefix} next-hop {r.via}" + (f" distance {r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else ""))
+        if r.tag is not None:
+            ln.append(f"set protocols static route {r.prefix} tag {r.tag}")
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: monitor {r.monitor} (gateway failover) has no plain static-route equivalent in VyOS; use `set load-balancing wan` health checks")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
@@ -329,12 +336,12 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols ospf parameters router-id {rid}")
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
-        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
+        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
         mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
         ln += [f"set protocols ospf redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
-        if n.ospf.redistribute_deny:
-            ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny)
+        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
+            ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags)
     S("OSPF", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -350,10 +357,10 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols bgp address-family ipv4-unicast network {p}")
         ln += [f"set protocols bgp address-family {'ipv6' if ':' in a.prefix else 'ipv4'}-unicast aggregate-address {a.prefix}" + (" summary-only" if a.summary_only else "")
                for a in b.aggregates]
-        rm = " route-map REDIS-BGP" if b.redistribute_deny else ""
+        rm = " route-map REDIS-BGP" if b.redistribute_deny or b.redistribute_deny_tags else ""
         ln += [f"set protocols bgp address-family ipv4-unicast redistribute {x}{rm}" for x in b.redistribute]
-        if b.redistribute_deny:
-            ln += _redis_filter_vyos("REDIS-BGP", b.redistribute_deny)
+        if b.redistribute_deny or b.redistribute_deny_tags:
+            ln += _redis_filter_vyos("REDIS-BGP", b.redistribute_deny, b.redistribute_deny_tags)
         for pl, pfx, nb, d in _bgp_plists(b):
             for i, x in enumerate(pfx):
                 ln.append(f"set policy prefix-list {pl} rule {10 * (i + 1)} action deny\nset policy prefix-list {pl} rule {10 * (i + 1)} prefix {x}\nset policy prefix-list {pl} rule {10 * (i + 1)} le 32")
@@ -465,6 +472,8 @@ def _ros(cx: _Ctx) -> Config:
     ln = []
     for r in n.routes:
         ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}" + (f" distance={r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else "") + (" check-gateway=ping" if r.monitor else ""))
+        if r.tag is not None:
+            cx.notes.append(f"static route {r.prefix} has tag {r.tag}: RouterOS has no route tag; match the prefix in the redistribution filter instead")
         if r.monitor:
             cx.notes.append(f"route {r.prefix} via {r.via}: check-gateway=ping tests the next hop only; the monitor address {r.monitor} is not pinged (use a recursive route or Netwatch for that)")
     if n.gateway and not any(r.prefix in ("0.0.0.0/0", "::/0") for r in n.routes):
@@ -687,13 +696,13 @@ def _linux(cx: _Ctx) -> Config:
         ln += [f" area {a} stub" for a in _stub_areas(n)]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
-        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny else ""
+        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
         mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
         ln += [f" redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         for d, _net, c in _ospf_costs(cx):
             ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
-        if n.ospf.redistribute_deny:
-            ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny)
+        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
+            ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags)
     S("OSPF: vtysh (FRR)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -722,10 +731,10 @@ def _linux(cx: _Ctx) -> Config:
         ln += [f"  network {p}" for p in b.networks]
         if b.maximum_paths > 1:
             ln += [f"  maximum-paths {b.maximum_paths}", f"  maximum-paths ibgp {b.maximum_paths}"]
-        rm = " route-map REDIS-BGP" if b.redistribute_deny else ""
+        rm = " route-map REDIS-BGP" if b.redistribute_deny or b.redistribute_deny_tags else ""
         ln += [f"  redistribute {x}{rm}" for x in b.redistribute]
-        if b.redistribute_deny:
-            ln += _redis_filter_frr("REDIS-BGP", b.redistribute_deny)
+        if b.redistribute_deny or b.redistribute_deny_tags:
+            ln += _redis_filter_frr("REDIS-BGP", b.redistribute_deny, b.redistribute_deny_tags)
         for nb in b.neighbors:
             tag = nb.peer.replace(".", "_")
             if nb.import_deny:
