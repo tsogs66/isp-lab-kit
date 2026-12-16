@@ -188,6 +188,20 @@ class StpConfig(Base):
     max_age: int = Field(20, ge=6, le=40, description="seconds a classic bridge waits for a BPDU before it re-elects")
     instances: list[StpInstance] = Field(default_factory=list, description="mode mstp or pvst: per-instance priorities, so different VLANs get different root "
                                          "bridges and use different redundant links. VLANs in no instance use `priority`. Ignored in stp and rstp mode (one tree for every VLAN)")
+    port_cost: dict[str, int] = Field(default_factory=dict, description="per-port path cost override (port name -> cost, 1 to 200000000). Default is 20 000 000 / speed in Mbit/s "
+                                      "(1G = 20000). A lower cost makes the port preferred towards the root; set it on the receiving (root-side) port")
+    root_guard: list[str] = Field(default_factory=list, description="ports with root guard: a superior BPDU there puts the port in a blocking state instead of "
+                                  "letting a customer or edge switch become root. Use it on ports facing switches you do not control")
+    bpdu_guard: list[str] = Field(default_factory=list, description="ports with BPDU guard: the port shuts down if it ever receives a BPDU. Use it on host-facing edge ports")
+    edge_ports: list[str] = Field(default_factory=list, description="edge ports (portfast): forward at once without waiting for STP. Never use one toward another switch")
+
+    @field_validator("port_cost")
+    @classmethod
+    def _pcost(cls, v):
+        for k, c in v.items():
+            if not 1 <= c <= 200_000_000:
+                raise ValueError(f"port_cost {k}: {c} is outside 1 to 200000000")
+        return v
 
     @field_validator("instances")
     @classmethod

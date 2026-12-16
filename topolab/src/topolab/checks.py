@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .diag import Diagnostic as D
 from .net import Net, split_end
-from .stp import bridge_priority, find_loops, run_stp
+from .stp import bridge_edges, bridge_priority, find_loops, run_stp
 from .routing import Router
 from .lint import check_lint
 from .model import Topology
@@ -476,6 +476,48 @@ def _vlan_range(vids) -> str:
     return ",".join(out + [str(v) for v in vids if not isinstance(v, int)])
 
 
+def _check_stp_ports(net: Net, res) -> list[D]:
+    """Per-port STP settings: unknown ports, guards on switch-facing ports, root guard on a root port, settings with STP off."""
+    out = []
+    peers = defaultdict(list)       # (node, logical port) -> peer nodes
+    for li in net.links:
+        if not li.resolved:
+            continue
+        for x, xi, y in ((li.a_node, li.a_if, li.b_node), (li.b_node, li.b_if, li.a_node)):
+            e = net.eff(x, xi)
+            if e is not None:
+                peers[(x, e.name)].append(y)
+    on_edge = set()
+    for e in bridge_edges(net):
+        on_edge |= {(e.a, e.a_port), (e.b, e.b_port)}
+    for n in net.nodes.values():
+        s = n.stp
+        named = [(k, p) for k, lst in (("port_cost", list(s.port_cost)), ("root_guard", s.root_guard), ("bpdu_guard", s.bpdu_guard), ("edge_ports", s.edge_ports)) for p in lst]
+        if not named:
+            continue
+        if not (s.enabled and net.bridging(n.name)):
+            out.append(D("warning", "STP-PORT-NO-STP", f"{n.name}: per-port STP settings (port_cost, root_guard, bpdu_guard, edge_ports) are set but STP is not enabled on this bridge, so they do nothing", n.name))
+            continue
+        for kind, port in named:
+            i = net.iface(n.name, port)
+            if i is None or i.mode not in ("access", "trunk") or i.lag:
+                why = "is a member of a LAG: name the LAG instead" if i is not None and i.lag else "is not a bridged port of this node"
+                out.append(D("error", "STP-PORT-UNKNOWN", f"{n.name}: stp.{kind} names {port}, which {why}", n.name))
+                continue
+            toward = [y for y in peers.get((n.name, port), []) if net.nodes[y].stp.enabled and net.bridging(y)]
+            if kind == "bpdu_guard" and toward:
+                out.append(D("error", "STP-GUARD-ON-BRIDGE", f"{n.name}:{port} has BPDU guard but faces STP bridge {', '.join(toward)}: its first BPDU shuts the port down", n.name))
+            if kind == "edge_ports" and toward:
+                out.append(D("warning", "STP-EDGE-ON-BRIDGE", f"{n.name}:{port} is an edge (portfast) port but faces STP bridge {', '.join(toward)}: it skips the STP checks and can form a loop. "
+                             "Use it only toward hosts", n.name))
+            if kind == "root_guard" and any(inst.root_ports and inst.root_ports.get(n.name) == port for inst in res.instances):
+                out.append(D("error", "STP-ROOT-GUARD-ROOT-PORT", f"{n.name}:{port} has root guard but is this bridge's path to the root: root guard would block it and cut {n.name} off. "
+                             "Put root guard on the ports that face away from the root", n.name))
+            if kind == "port_cost" and (n.name, port) not in on_edge:
+                out.append(D("info", "STP-PORT-COST-UNUSED", f"{n.name}:{port} has a port_cost but is not on a link between two bridges, so it never changes the tree", n.name))
+    return out
+
+
 def _check_stp_instances(net: Net, res) -> list[D]:
     """MSTP/PVST instances: ignored in the wrong mode, unused VLANs, region mismatches and instances that all share one root."""
     out = []
@@ -538,6 +580,7 @@ def check_stp(net: Net) -> list[D]:
             out.append(D("warning", "STP-MODE-MISMATCH", f"{a.name} runs {a.stp.mode} and {b.name} runs {b.stp.mode}: RSTP falls back to the slow classic timers on that link "
                                                          "and MST/PVST+ regions do not interoperate cleanly. Use one mode", li.id))
     out.extend(_check_stp_instances(net, res))
+    out.extend(_check_stp_ports(net, res))
     for ids, node, port in res.blocked:
         out.append(D("info", "STP-BLOCKED", f"STP blocks {node}:{port} (link {','.join(ids)})", node))
     for v, msg in res.partitioned:

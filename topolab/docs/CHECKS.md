@@ -172,6 +172,8 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `STP-BLOCKED` | info | STP blocks …:… (link …) |
 | `STP-CLASSIC` | info | … runs classic 802.1D: a topology change takes … s to … s to recover. RSTP recovers in about a second |
 | `STP-DEFAULT-PRIO` | warning | all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root |
+| `STP-EDGE-ON-BRIDGE` | warning | …:… is an edge (portfast) port but faces STP bridge …: it skips the STP checks and can form a loop. Use it only toward hosts |
+| `STP-GUARD-ON-BRIDGE` | error | …:… has BPDU guard but faces STP bridge …: its first BPDU shuts the port down |
 | `STP-INSTANCE-IGNORED` | warning | …: stp.instances is set but the mode is …: one tree is used for every VLAN. Set mode: mstp or pvst |
 | `STP-INSTANCE-VLAN-UNUSED` | warning | …: instance lists VLAN(s) … that no link between STP bridges carries: the instance has nothing to separate |
 | `STP-LOOP` | error | L2 loop through … on VLAN(s) …; no spanning tree on … (broadcast storm). Enable STP or remove a link |
@@ -179,7 +181,11 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `STP-MODE-MISMATCH` | warning | … runs … and … runs …: RSTP falls back to the slow classic timers on that link and MST/PVST+ regions do not interoperate cleanly. Use one mode |
 | `STP-MST-REGION-MISMATCH` | warning | … and … map VLANs to MST instances differently: they are in different MST regions, so the link between them is a region boundary and the instances do not line up. Give every switch of the region the same VLAN-to-instance map |
 | `STP-NO-BALANCE` | info | … instances are configured but they all have the same root and the same blocked ports: nothing is shared between the redundant links. Give each instance a different root with its own priority |
+| `STP-PORT-COST-UNUSED` | info | …:… has a port_cost but is not on a link between two bridges, so it never changes the tree |
+| `STP-PORT-NO-STP` | warning | …: per-port STP settings (port_cost, root_guard, bpdu_guard, edge_ports) are set but STP is not enabled on this bridge, so they do nothing |
+| `STP-PORT-UNKNOWN` | error | …: stp.… names …, which … |
 | `STP-ROOT` | info | root bridge…: … (priority …) |
+| `STP-ROOT-GUARD-ROOT-PORT` | error | …:… has root guard but is this bridge's path to the root: root guard would block it and cut … off. Put root guard on the ports that face away from the root |
 | `STP-VLAN-PARTITION` | error | … |
 | `SUPPRESS-ERROR` | warning | suppress …: errors cannot be suppressed, fix the cause |
 | `SUPPRESS-UNUSED` | warning | suppress …… matched no finding: remove it |

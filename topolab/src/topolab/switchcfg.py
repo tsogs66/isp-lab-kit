@@ -87,6 +87,24 @@ def _vlan_csv(vids) -> str:
     return ",".join(out)
 
 
+def _stp_port(n, name):
+    """(path cost or None, root guard, BPDU guard, edge) the node configures for the port `name`."""
+    st = n.stp
+    if not st.enabled:
+        return None, False, False, False
+    return st.port_cost.get(name), name in st.root_guard, name in st.bpdu_guard, name in st.edge_ports
+
+
+def _stp_unsupported(cfg, n, ports, what, root=True, bpdu=True, edge=True, cost=True):
+    """Add a note for each per-port STP setting this platform cannot express."""
+    miss = {"root_guard": root, "bpdu_guard": bpdu, "edge_ports": edge, "port_cost": cost}
+    for p in ports:
+        c, r, b, e = _stp_port(n, p.name)
+        for key, on in (("root_guard", r), ("bpdu_guard", b), ("edge_ports", e), ("port_cost", c is not None)):
+            if on and not miss[key]:
+                cfg.notes.append(f"{p.name}: stp.{key} is not generated for {what}; set it with the platform's own tools")
+
+
 def _instances_note(cfg, n, what):
     if n.stp.enabled and n.stp.mode in ("mstp", "pvst") and n.stp.instances:
         cfg.notes.append(f"stp.instances: {what} has no per-VLAN or multiple spanning trees, so all VLANs share one tree here. "
@@ -104,6 +122,7 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
             cfg.notes.append(f"stp mode {n.stp.mode}: Open vSwitch speaks RSTP only; RSTP is configured")
         ln += [f"ovs-vsctl set bridge {br} rstp_enable=true other_config:rstp-priority={n.stp.priority}"]
         _instances_note(cfg, n, "Open vSwitch")
+        _stp_unsupported(cfg, n, ports, "Open vSwitch", root=False, bpdu=False, edge=True, cost=True)
     cfg.sections.append(("bridge and spanning tree", ln))
     ln = []
     for p in ports:
@@ -118,6 +137,11 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
         else:
             tr = "" if p.allowed is None else " trunks=" + ",".join(map(str, sorted(set(p.allowed) | ({p.native} if p.native else set()))))
             ln.append(f"ovs-vsctl set port {p.name} vlan_mode={'native-untagged tag=' + str(p.native) if p.native else 'trunk'}{tr}")
+        c, r, b, e = _stp_port(n, p.name)
+        if c is not None:
+            ln.append(f"ovs-vsctl set port {p.name} other_config:rstp-path-cost={c}")
+        if e:
+            ln.append(f"ovs-vsctl set port {p.name} other_config:rstp-admin-edge=true")
         if p.shutdown:
             ln.append(f"ip link set {p.name} down")
         if p.mtu != 1500:
@@ -146,6 +170,7 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
             ln.append(f"ip link set {br} type bridge hello_time {n.stp.hello_time * 100} forward_delay {n.stp.forward_delay * 100} max_age {n.stp.max_age * 100}")
         cfg.notes.append("the Linux bridge implements classic STP only (no RSTP/MSTP); use Open vSwitch for RSTP")
         _instances_note(cfg, n, "the Linux bridge")
+        _stp_unsupported(cfg, n, ports, "the Linux bridge (no portfast)", root=False, bpdu=False, edge=True, cost=False)
     cfg.sections.append(("bridge", ln))
     ln = []
     for p in ports:
@@ -156,6 +181,9 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
                 ln += [f"ip link set {m} down", f"ip link set {m} master {p.name}"]
             ln.append(f"ip link set {p.name} up")
         ln += [f"ip link set {p.name} master {br}", f"ip link set {p.name} {'down' if p.shutdown else 'up'}", f"bridge vlan del dev {p.name} vid 1"]
+        c, r, b, e = _stp_port(n, p.name)
+        if c is not None or r or b:
+            ln.append(f"bridge link set dev {p.name}" + (f" cost {c}" if c is not None else "") + (" root_block on" if r else "") + (" guard on" if b else ""))
         if p.mode == "access":
             ln.append(f"bridge vlan add dev {p.name} vid {p.vlan} pvid untagged")
         else:
@@ -175,6 +203,11 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
 
 
 # ---------------------------------------------------------------------------- RouterOS 7
+def _ros_stp(n, name):
+    c, r, b, e = _stp_port(n, name)
+    return ([f" path-cost={c}"] if c is not None else []) + ([" bpdu-guard=yes"] if b else []) + ([" edge=yes"] if e else [])
+
+
 def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
     n, ports = cx.node, _ports(cx)
     ids = _vlan_ids(cx, ports)
@@ -191,6 +224,7 @@ def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
                               for k, i in enumerate(n.stp.instances, 1)]))
     elif n.stp.enabled and n.stp.mode == "pvst" and n.stp.instances:
         cfg.notes.append("stp.instances: RouterOS has no PVST; mode pvst is configured as RSTP with one tree. Use mode mstp for per-VLAN roots")
+    _stp_unsupported(cfg, n, ports, "RouterOS (no root guard)", root=False, bpdu=True, edge=True, cost=True)
     ln = []
     for p in ports:
         if p.members:
@@ -200,7 +234,8 @@ def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
     for p in ports:
         pv = p.vlan if p.mode == "access" else (p.native or 1)
         ft = "admit-only-untagged-and-priority-tagged" if p.mode == "access" else ("admit-all" if p.native else "admit-only-vlan-tagged")
-        ln.append(f"/interface bridge port add bridge={br} interface={p.dev} pvid={pv} frame-types={ft} ingress-filtering=yes" + (" disabled=yes" if p.shutdown else ""))
+        ln.append(f"/interface bridge port add bridge={br} interface={p.dev} pvid={pv} frame-types={ft} ingress-filtering=yes" + (" disabled=yes" if p.shutdown else "")
+                  + "".join(_ros_stp(n, p.name)))
     cfg.sections.append(("LAGs and bridge ports", ln))
     ln = []
     svi = {s.vlan for s in n.svis}
@@ -239,6 +274,7 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
     if n.stp.enabled:
         ln += [f"set interfaces bridge {br} stp", f"set interfaces bridge {br} priority {n.stp.priority}"]
         _instances_note(cfg, n, "VyOS")
+        _stp_unsupported(cfg, n, ports, "VyOS (no portfast)", root=True, bpdu=True, edge=False, cost=True)
         if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):
             ln += [f"set interfaces bridge {br} hello-time {n.stp.hello_time}", f"set interfaces bridge {br} forwarding-delay {n.stp.forward_delay}",
                    f"set interfaces bridge {br} max-age {n.stp.max_age}"]
@@ -253,6 +289,13 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
             ln += [f"set interfaces ethernet {m} bond-group {p.dev}" for m in p.members]
     for p in ports:
         b = f"set interfaces bridge {br} member interface {p.dev}"
+        c, r, bg, e = _stp_port(n, p.name)
+        if c is not None:
+            ln.append(f"{b} cost {c}")
+        if r:
+            ln.append(f"{b} root-guard")
+        if bg:
+            ln.append(f"{b} bpdu-guard")
         if p.mode == "access":
             ln.append(f"{b} native-vlan {p.vlan}")
         else:
@@ -321,6 +364,17 @@ def _cisco(cx: _Ctx, cfg: Config) -> Config:
                 ln.append(f" switchport trunk allowed vlan {','.join(map(str, sorted(set(p.allowed) | ({p.native} if p.native else set()))))}")
             if p.native:
                 ln.append(f" switchport trunk native vlan {p.native}")
+        c, r, b, e = _stp_port(n, p.name)
+        if c is not None:
+            ln.append(f" spanning-tree cost {c}")
+        if r:
+            ln.append(" spanning-tree guard root")
+        if b:
+            ln.append(" spanning-tree bpduguard enable")
+        if e and p.mode == "trunk":
+            ln.append(" spanning-tree portfast trunk")
+        elif e and p.members:
+            ln.append(" spanning-tree portfast")
         ln += [" shutdown" if p.shutdown else " no shutdown", "!"]
     cfg.sections.append(("ports, trunks and port-channels", ln))
     ln = []

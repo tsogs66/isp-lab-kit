@@ -29,7 +29,7 @@ topolab scenario  examples/isp-lab.topology.yaml          # run the file's failo
 topolab convergence examples/bgp-multihome.topology.yaml --fail-node isp-a   # how long each intent is down, from carrier / BFD / OSPF dead / BGP hold / VRRP timers (--no-carrier for virtual ports)
 topolab access    examples/isp-access.topology.yaml       # ISP plan: BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, option 82, IPv6 prefix delegation, RADIUS load (--config adds a RouterOS starting point, --limits finds the subscriber count where the first limit is hit)
 topolab firewall examples/zone-firewall.topology.yaml    # zone matrix: what each zone may send to each other zone (the intents in the file prove it)
-topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports (one tree per MSTP/PVST instance: examples/stp-instances.topology.yaml)
+topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports (one tree per MSTP/PVST instance: examples/stp-instances.topology.yaml; port cost, root guard, BPDU guard: examples/stp-guards.topology.yaml)
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
 topolab routes    examples/bgp-policy.topology.yaml --node upstream   # BGP policy: community-triggered prepend, private-AS removal, community scrub, blackhole community
 topolab trace     examples/ibgp-loopback.topology.yaml pc1 pc2 --explain   # iBGP between loopbacks, route reflector with a cluster id, an NSSA area
