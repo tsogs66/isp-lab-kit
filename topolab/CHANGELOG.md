@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- BGP lint: `BGP-DUP-PEER` (error: the same neighbour twice on one router) and `BGP-COMMUNITY-UNUSED` (warning: a `community_local_pref` community that no neighbour in the topology attaches).
 - Reference checks: `REF-DUP-NAME` (two `ha_groups` or two `scenarios` with one name) and `REF-HA-DUP-MEMBER` (a node listed twice in one HA group).
 - SVI lint: `L3-SVI-NO-PORT` (warning: an SVI whose VLAN no access or trunk port of the node carries) and `L3-SVI-DUP` (error: two SVIs for one VLAN).
 - Static route lint: `ROUTE-DUP` (the same prefix, next hop, distance and metric twice) and `ROUTE-SHADOWED` (a static route for a directly connected network, which always wins).
