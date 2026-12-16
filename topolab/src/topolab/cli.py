@@ -163,7 +163,7 @@ def cmd_routes(a) -> int:
             for p in b["peers"]:
                 print(f"    neighbor {p['peer']:<16} remote AS {p['remote_as']:<6} {p['state']}")
             for pfx, v in sorted(b["prefixes"].items()):
-                print(f"    {pfx:<20} path {' '.join(map(str, v['as_path'])) or 'local'}")
+                print(f"    {pfx:<20} path {' '.join(map(str, v['as_path'])) or 'local'}" + (f"  communities {' '.join(v['communities'])}" if v.get("communities") else ""))
         print()
     return 0
 

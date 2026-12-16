@@ -320,6 +320,20 @@
           "title": "Community Local Pref",
           "type": "object"
         },
+        "community_prepend": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "service communities this AS offers: routes that arrive carrying the key are sent to eBGP neighbours with our AS prepended this many extra times, e.g. {\"65001:3\": 3}. A customer tags a prefix to steer traffic away without asking for a config change",
+          "title": "Community Prepend",
+          "type": "object"
+        },
+        "accept_blackhole": {
+          "default": false,
+          "description": "remote-triggered blackhole: a route that carries the well-known blackhole community 65535:666 is installed as a discard route here, so a customer under attack can ask its provider to drop traffic to one prefix",
+          "title": "Accept Blackhole",
+          "type": "boolean"
+        },
         "always_compare_med": {
           "default": false,
           "description": "compare MED between routes from different neighbouring ASes too (default: only within one AS)",
@@ -524,6 +538,42 @@
           },
           "title": "Community",
           "type": "array"
+        },
+        "remove_private_as": {
+          "default": false,
+          "description": "eBGP: when what we send carries only private AS numbers (64512-65534, 4200000000-4294967294), strip them before adding our own AS: a provider hides its customers' private ASNs from the Internet",
+          "title": "Remove Private As",
+          "type": "boolean"
+        },
+        "allow_as_in": {
+          "default": 0,
+          "description": "accept routes that already contain our own AS up to this many times (0 = reject, the loop check). Needed by sites of one customer that share an AS number across a provider (hub and spoke over a VPN)",
+          "maximum": 10,
+          "minimum": 0,
+          "title": "Allow As In",
+          "type": "integer"
+        },
+        "import_deny_communities": {
+          "description": "refuse routes from this neighbour that carry any of these communities",
+          "items": {
+            "type": "string"
+          },
+          "title": "Import Deny Communities",
+          "type": "array"
+        },
+        "export_deny_communities": {
+          "description": "never send this neighbour routes that carry any of these communities",
+          "items": {
+            "type": "string"
+          },
+          "title": "Export Deny Communities",
+          "type": "array"
+        },
+        "community_scrub": {
+          "default": false,
+          "description": "remove every community from routes sent to this neighbour (then add `community`): ISPs scrub customer tags so they do not leak to peers",
+          "title": "Community Scrub",
+          "type": "boolean"
         },
         "weight": {
           "default": 0,

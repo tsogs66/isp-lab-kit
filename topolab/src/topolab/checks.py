@@ -611,6 +611,15 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
     for c in b.community_local_pref:
         if c not in sent:
             out.append(D("warning", "BGP-COMMUNITY-UNUSED", f"{n.name}: community_local_pref {c} matches nothing: no neighbor in the topology attaches the community {c}", n.name))
+    for c in b.community_prepend:
+        if c not in sent:
+            out.append(D("warning", "BGP-COMMUNITY-UNUSED", f"{n.name}: community_prepend {c} matches nothing: no neighbor in the topology attaches the community {c}", n.name))
+    if "65535:666" in sent and not any(x.bgp and x.bgp.accept_blackhole for x in net.nodes.values()):
+        out.append(D("warning", "BGP-BLACKHOLE-NOT-ACCEPTED", "a neighbor attaches the blackhole community 65535:666 but no router has accept_blackhole: nothing will drop that traffic", n.name))
+    for nb in b.neighbors:
+        if nb.remote_as == b.asn and (nb.remove_private_as or nb.allow_as_in):
+            what = "remove_private_as" if nb.remove_private_as else "allow_as_in"
+            out.append(D("warning", "BGP-EBGP-ONLY-OPTION", f"{n.name}: {what} on iBGP neighbor {nb.peer} does nothing: the AS path is not changed or checked inside an AS", n.name))
     if b.cluster_id is not None and not any(x.route_reflector_client for x in b.neighbors):
         out.append(D("warning", "BGP-CLUSTER-NO-RR", f"{n.name}: cluster_id is set but no neighbor is a route_reflector_client, so this router is not a reflector", n.name))
     for nb in b.neighbors:

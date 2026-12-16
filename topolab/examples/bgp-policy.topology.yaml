@@ -1,0 +1,52 @@
+# BGP policy: a customer in a private AS buys transit from a provider (AS 100), which sells upstream via AS 200.
+#  - the customer tags 100:3 on what it sends: the provider's community_prepend then lengthens the path it announces upstream
+#  - the provider hides the customer's private AS (remove_private_as) and scrubs its communities before the upstream sees them
+#  - the provider accepts remote-triggered blackholes (65535:666) from the customer
+meta:
+  name: bgp-policy
+  description: customer / provider / upstream with community-driven prepend, private-AS removal and RTBH
+
+nodes:
+  - name: cust
+    role: router
+    interfaces:
+      - {name: lan, addresses: [10.1.0.1/24]}
+      - {name: isp, addresses: [10.0.1.2/30]}
+    bgp:
+      asn: 65001
+      networks: [10.1.0.0/24]
+      neighbors:
+        - {peer: 10.0.1.1, remote_as: 100, community: ["100:3"]}
+  - name: provider
+    role: router
+    interfaces:
+      - {name: cust, addresses: [10.0.1.1/30]}
+      - {name: up, addresses: [10.0.2.1/30]}
+    bgp:
+      asn: 100
+      community_prepend: {"100:3": 3}
+      accept_blackhole: true
+      neighbors:
+        - {peer: 10.0.1.2, remote_as: 65001, relationship: customer}
+        - {peer: 10.0.2.2, remote_as: 200, relationship: provider, remove_private_as: true, community_scrub: true}
+  - name: upstream
+    role: router
+    interfaces:
+      - {name: down, addresses: [10.0.2.2/30]}
+      - {name: srv, addresses: [10.9.0.1/24]}
+    bgp:
+      asn: 200
+      networks: [10.9.0.0/24]
+      neighbors:
+        - {peer: 10.0.2.1, remote_as: 100, relationship: customer}
+  - {name: pc, role: host, gateway: 10.1.0.1, interfaces: [{name: eth0, addresses: [10.1.0.2/24]}]}
+  - {name: web, role: server, gateway: 10.9.0.1, interfaces: [{name: eth0, addresses: [10.9.0.2/24]}]}
+
+links:
+  - {id: LAN, a: "cust:lan", b: "pc:eth0"}
+  - {id: T1, a: "cust:isp", b: "provider:cust"}
+  - {id: T2, a: "provider:up", b: "upstream:down"}
+  - {id: SRV, a: "upstream:srv", b: "web:eth0"}
+
+intents:
+  - {name: pc-web, from: pc, to: web, expect: reachable}

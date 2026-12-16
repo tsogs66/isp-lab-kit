@@ -274,7 +274,31 @@ def _bgp_plists(b):
     return out
 
 
+_WELL_KNOWN = {"no-export": "65535:65281", "no-advertise": "65535:65282"}
+
+
+def _vyos_deny_lists(ln, tag, comms, kind, rm):
+    """VyOS: one community-list per denied community and a deny rule for each, ahead of the permit rule 10 of route-map `rm`."""
+    for k, c in enumerate(comms, 1):
+        ln += [f"set policy community-list DC{kind}-{tag}-{k} rule 10 action permit", f"set policy community-list DC{kind}-{tag}-{k} rule 10 regex '{_WELL_KNOWN.get(c, c)}'",
+               f"set policy route-map {rm} rule {k} action deny", f"set policy route-map {rm} rule {k} match community community-list DC{kind}-{tag}-{k}"]
+
+
+def _frr_deny_lists(ln, tag, comms, kind, rm):
+    for k, c in enumerate(comms, 1):
+        ln += [f"bgp community-list standard DC{kind}-{tag}-{k} permit {c}", f"route-map {rm} deny {k}", f" match community DC{kind}-{tag}-{k}"]
+
+
 def _bgp_notes(cx, b):
+    if b.community_prepend:
+        cx.notes.append("BGP community_prepend " + ", ".join(f"{c} x{n}" for c, n in sorted(b.community_prepend.items()))
+                        + ": not generated. Add an outbound route-map that matches the community and sets as-path prepend, and attach it to the eBGP neighbours")
+    if b.accept_blackhole:
+        cx.notes.append("BGP accept_blackhole (65535:666): not generated. Match the community on routes received, set their next hop to a blackhole address "
+                        "and add a static blackhole route for that address (RFC 7999), or install the matched prefixes as blackhole routes")
+    if any(nb.remove_private_as or nb.allow_as_in or nb.import_deny_communities or nb.export_deny_communities or nb.community_scrub for nb in b.neighbors):
+        cx.notes.append("BGP remove_private_as, allow_as_in, community deny lists and community_scrub: VyOS and FRR get them; RouterOS 7: use the "
+                        "connection's remove-private-as / input.allow-as-in options and a routing filter for communities; pfSense: set them in the FRR package")
     if b.community_local_pref:
         cx.notes.append("BGP community_local_pref: generated for VyOS only; elsewhere match the community in an inbound route map and set local-preference")
     if b.aggregates:
@@ -490,7 +514,12 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast nexthop-self")
             if nb.route_reflector_client:
                 ln.append(f"{t} address-family ipv4-unicast route-reflector-client")
-            if nb.local_pref != 100 or nb.weight:
+            if nb.remove_private_as:
+                ln.append(f"{t} address-family ipv4-unicast remove-private-as")
+            if nb.allow_as_in:
+                ln.append(f"{t} address-family ipv4-unicast allowas-in number {nb.allow_as_in}")
+            if nb.local_pref != 100 or nb.weight or nb.import_deny_communities:
+                _vyos_deny_lists(ln, tag, nb.import_deny_communities, "I", f"LP-{tag}")
                 ln += [f"set policy route-map LP-{tag} rule 10 action permit"]
                 if nb.local_pref != 100:
                     ln.append(f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}")
@@ -499,10 +528,13 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast route-map import LP-{tag}")
             if nb.max_prefix:
                 ln.append(f"{t} address-family ipv4-unicast maximum-prefix {nb.max_prefix}")
-            if nb.prepend or nb.med or nb.community:
+            if nb.prepend or nb.med or nb.community or nb.export_deny_communities or nb.community_scrub:
+                _vyos_deny_lists(ln, tag, nb.export_deny_communities, "O", f"PP-{tag}")
                 ln.append(f"set policy route-map PP-{tag} rule 10 action permit")
                 if nb.community:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set community '{' '.join(nb.community)}'")
+                elif nb.community_scrub:
+                    ln.append(f"set policy route-map PP-{tag} rule 10 set community none")
                 if nb.prepend:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set as-path prepend '{' '.join([str(b.asn)] * nb.prepend)}'")
                 if nb.med:
@@ -910,12 +942,16 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(f"ip prefix-list {pl} seq 999 permit 0.0.0.0/0 le 32")
         for nb in b.neighbors:
             tag = nb.peer.replace(".", "_")
-            if nb.local_pref != 100:
-                ln += [f"route-map LP-{tag} permit 10", f" set local-preference {nb.local_pref}"]
-            if nb.prepend or nb.med or nb.community:
+            if nb.local_pref != 100 or nb.import_deny_communities:
+                _frr_deny_lists(ln, tag, nb.import_deny_communities, "I", f"LP-{tag}")
+                ln += [f"route-map LP-{tag} permit 10"] + ([f" set local-preference {nb.local_pref}"] if nb.local_pref != 100 else [])
+            if nb.prepend or nb.med or nb.community or nb.export_deny_communities or nb.community_scrub:
+                _frr_deny_lists(ln, tag, nb.export_deny_communities, "O", f"PP-{tag}")
                 ln.append(f"route-map PP-{tag} permit 10")
                 if nb.community:
                     ln.append(f" set community {' '.join(nb.community)}")
+                elif nb.community_scrub:
+                    ln.append(" set community none")
                 if nb.prepend:
                     ln.append(f" set as-path prepend {' '.join([str(b.asn)] * nb.prepend)}")
                 if nb.med:
@@ -961,13 +997,17 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} next-hop-self")
             if nb.route_reflector_client:
                 ln.append(f"  neighbor {nb.peer} route-reflector-client")
-            if nb.local_pref != 100:
+            if nb.remove_private_as:
+                ln.append(f"  neighbor {nb.peer} remove-private-AS")
+            if nb.allow_as_in:
+                ln.append(f"  neighbor {nb.peer} allowas-in {nb.allow_as_in}")
+            if nb.local_pref != 100 or nb.import_deny_communities:
                 ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
             if nb.weight:
                 ln.append(f"  neighbor {nb.peer} weight {nb.weight}")
             if nb.max_prefix:
                 ln.append(f"  neighbor {nb.peer} maximum-prefix {nb.max_prefix}")
-            if nb.prepend or nb.med or nb.community:
+            if nb.prepend or nb.med or nb.community or nb.export_deny_communities or nb.community_scrub:
                 if nb.community:
                     ln.append(f"  neighbor {nb.peer} send-community")
                 ln.append(f"  neighbor {nb.peer} route-map PP-{tag} out")
