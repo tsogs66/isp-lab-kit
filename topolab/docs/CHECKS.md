@@ -122,12 +122,17 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |
 | `OSPF-AUTH-MISMATCH` | warning | … has … and … has …… on a shared network: OSPF authentication must match, so they never become neighbours |
+| `OSPF-DR` | info | …: DR …… (priority, then router id, among …). The DR carries the flooding load: pick a stable router with a high priority |
+| `OSPF-NETWORK-MISMATCH` | warning | …: …: the ends disagree on the OSPF network type. A point-to-point end sends no DR and a broadcast end waits for one, so adjacencies can stall or flap; set the same type on every router |
+| `OSPF-NO-DR` | error | …: every OSPF router on it (…) has priority 0, so nobody can become DR: they stay 2-way and exchange no routes. Give at least one interface a priority above 0 |
 | `OSPF-NO-SUMMARY-MIXED` | warning | OSPF area …: … send only a default route (no-summary) but … still send inter-area routes, so the routers inside learn them anyway. Set it on every ABR of the area |
 | `OSPF-NO-SUMMARY-NOT-ABR` | warning | …: no_summary_areas lists area … but … is not an ABR for it (it needs interfaces in area … and in area 0): nothing happens |
 | `OSPF-NOIF` | warning | …: OSPF enabled but the node has no live L3 interface |
 | `OSPF-NSSA-NO-DEFAULT` | info | OSPF area … is an NSSA and no ABR sets nssa_default_originate: routers inside know only the area's own routes and the inter-area routes, nothing for the rest of the world |
 | `OSPF-NSSA-NO-TRANSLATOR` | warning | every ABR of NSSA … has nssa_translator: never: the area's external routes (type-7) are never turned into type-5, so the rest of the network never sees them |
 | `OSPF-NSSA-TRANSLATOR` | info | NSSA … has … ABRs; … translate… its external routes (type-7 to type-5), so they leave the area through … only. If it fails, another ABR is elected after the dead interval. Set router_id or nssa_translator to choose |
+| `OSPF-P2P-HINT` | info | … joins exactly two OSPF routers (…) as broadcast: point-to-point skips the DR election and the 40 s wait timer, so it comes up and converges faster (`ospf_network: point-to-point` on both ends) |
+| `OSPF-P2P-MULTIACCESS` | warning | … has … OSPF routers (…) but is configured point-to-point: that type supports one neighbour per interface, so use broadcast on a shared subnet |
 | `OSPF-PASSIVE-NEIGHBOR` | warning | …: … is passive but … runs OSPF on …: they will not form an adjacency (fine for a user LAN, a break on a link between routers) |
 | `OSPF-PASSIVE-UNKNOWN` | warning | …: passive interface … does not exist |
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |

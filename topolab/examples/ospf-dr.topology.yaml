@@ -1,0 +1,41 @@
+# Three OSPF routers on one office subnet through a switch: core1 (priority 200) is the DR, core2 (100) the BDR, edge never takes part
+# in the election (priority 0). The two-router uplink is point-to-point, so it has no election and comes up faster.
+meta:
+  name: ospf-dr
+  description: OSPF DR/BDR election and network types; try `topolab validate` and `topolab config core1 --vendor vyos`
+
+nodes:
+  - name: sw
+    role: switch
+    interfaces:
+      - {name: p1, mode: access, vlan: 1}
+      - {name: p2, mode: access, vlan: 1}
+      - {name: p3, mode: access, vlan: 1}
+  - name: core1
+    role: router
+    ospf: {enabled: true, router_id: 1.1.1.1}
+    interfaces:
+      - {name: lan, addresses: [10.0.0.1/24], ospf_priority: 200}
+      - {name: up, addresses: [172.16.0.1/30], ospf_network: point-to-point}
+  - name: core2
+    role: router
+    ospf: {enabled: true, router_id: 2.2.2.2}
+    interfaces:
+      - {name: lan, addresses: [10.0.0.2/24], ospf_priority: 100}
+  - name: edge
+    role: router
+    ospf: {enabled: true, router_id: 3.3.3.3}
+    interfaces:
+      - {name: lan, addresses: [10.0.0.3/24], ospf_priority: 0}
+  - name: isp
+    role: router
+    ospf: {enabled: true, router_id: 9.9.9.9}
+    interfaces:
+      - {name: down, addresses: [172.16.0.2/30], ospf_network: point-to-point}
+      - {name: out, addresses: [198.51.100.1/24]}
+
+links:
+  - {id: l1, a: "core1:lan", b: "sw:p1"}
+  - {id: l2, a: "core2:lan", b: "sw:p2"}
+  - {id: l3, a: "edge:lan", b: "sw:p3"}
+  - {id: up, a: "core1:up", b: "isp:down"}

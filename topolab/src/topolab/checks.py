@@ -684,6 +684,35 @@ def check_routes(net: Net) -> list[D]:
     return out
 
 
+def _check_ospf_network_types(net: Net, rt: Router) -> list[D]:
+    """DR/BDR election and network types on the subnets where OSPF routers meet."""
+    out = []
+    for s in rt.ospf_segments():
+        rs, names = s["routers"], ", ".join(r["node"] for r in s["routers"])
+        where = ",".join(r["node"] for r in rs)
+        kinds = {r["network"] for r in rs}
+        if len(kinds) > 1:
+            out.append(D("warning", "OSPF-NETWORK-MISMATCH", f"{s['net']}: {', '.join(r['node'] + ' ' + r['network'] for r in rs)}: the ends disagree on the OSPF network type. "
+                         "A point-to-point end sends no DR and a broadcast end waits for one, so adjacencies can stall or flap; set the same type on every router", where))
+            continue
+        if kinds == {"point-to-point"}:
+            if len(rs) > 2:
+                out.append(D("warning", "OSPF-P2P-MULTIACCESS", f"{s['net']} has {len(rs)} OSPF routers ({names}) but is configured point-to-point: that type supports one neighbour per interface, "
+                             "so use broadcast on a shared subnet", where))
+            continue
+        dr, bdr = rt.ospf_election(rs)
+        if dr is None:
+            out.append(D("error", "OSPF-NO-DR", f"{s['net']}: every OSPF router on it ({names}) has priority 0, so nobody can become DR: they stay 2-way and exchange no routes. "
+                         "Give at least one interface a priority above 0", where))
+        elif len(rs) >= 3:
+            out.append(D("info", "OSPF-DR", f"{s['net']}: DR {dr}" + (f", BDR {bdr}" if bdr else ", no BDR (only one router can be DR/BDR)")
+                         + f" (priority, then router id, among {names}). The DR carries the flooding load: pick a stable router with a high priority", where))
+        elif len(rs) == 2:
+            out.append(D("info", "OSPF-P2P-HINT", f"{s['net']} joins exactly two OSPF routers ({names}) as broadcast: point-to-point skips the DR election and the 40 s wait timer, "
+                         "so it comes up and converges faster (`ospf_network: point-to-point` on both ends)", where))
+    return out
+
+
 def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
     out = []
     ospf = [n for n in net.nodes if net.nodes[n].ospf and net.nodes[n].ospf.enabled and n in rt.rib]
@@ -730,6 +759,7 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
         elif net.nodes[a_].ospf.bfd != net.nodes[b_].ospf.bfd:
             on, off = (a_, b_) if net.nodes[a_].ospf.bfd else (b_, a_)
             out.append(D("warning", "BFD-ONE-SIDED", f"{on} runs BFD for OSPF but {off} does not: no BFD session forms, so failures are still found by the dead interval", f"{a_},{b_}"))
+    out.extend(_check_ospf_network_types(net, rt))
     used = set().union(*areas.values()) if areas else set()
     for area in sorted(used):
         flags = {n: rt._ospf_flavor(n, area) for n, s in areas.items() if area in s}

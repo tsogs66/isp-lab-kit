@@ -92,6 +92,10 @@ class Svi(Base):
     addresses: list[str] = Field(default_factory=list)
     vips: list[str] = Field(default_factory=list)
     ospf_cost: int = Field(10, ge=1, le=65535, description="OSPF cost of sending out of this interface (subinterfaces use their parent's)")
+    ospf_network: Literal["broadcast", "point-to-point"] = Field("broadcast", description="OSPF network type of this interface. broadcast elects a DR/BDR on the subnet; "
+                                                                  "point-to-point has no election and suits a link with exactly two routers. Both ends should agree")
+    ospf_priority: int = Field(1, ge=0, le=255, description="OSPF router priority for the DR/BDR election on a broadcast subnet: the highest wins, ties go to the highest router id; "
+                               "0 means this interface never becomes DR or BDR")
 
     _v_vlan = field_validator("vlan")(_vid)
     _v_addr = field_validator("addresses")(lambda v: [_ip_iface(x) for x in v])
@@ -112,6 +116,10 @@ class Interface(Base):
     addresses: list[str] = Field(default_factory=list)
     vips: list[str] = Field(default_factory=list)
     ospf_cost: int = Field(10, ge=1, le=65535, description="OSPF cost of sending out of this interface (subinterfaces use their parent's)")
+    ospf_network: Literal["broadcast", "point-to-point"] = Field("broadcast", description="OSPF network type of this interface. broadcast elects a DR/BDR on the subnet; "
+                                                                  "point-to-point has no election and suits a link with exactly two routers. Both ends should agree")
+    ospf_priority: int = Field(1, ge=0, le=255, description="OSPF router priority for the DR/BDR election on a broadcast subnet: the highest wins, ties go to the highest router id; "
+                               "0 means this interface never becomes DR or BDR")
     subinterfaces: list[SubInterface] = Field(default_factory=list)
     # LAG
     lag: Optional[str] = Field(None, description="physical port: name of the LAG interface it belongs to")
