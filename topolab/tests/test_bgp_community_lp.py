@@ -51,7 +51,7 @@ def test_without_the_policy_both_links_tie_and_the_lower_address_wins():
 
 
 def test_community_syntax_is_validated():
-    for bad in ("65001", "x:1", "65001:80:1"):
+    for bad in ("65001", "x:1", "65001:80:1:2", "65001:x:1"):
         nodes, links = dual_homed()
         next(n for n in nodes if n["name"] == "c")["bgp"]["neighbors"][1]["community"] = [bad]
         with pytest.raises(Exception):

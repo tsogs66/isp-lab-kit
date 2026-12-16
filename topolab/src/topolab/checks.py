@@ -722,9 +722,16 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
     if "65535:666" in sent and not any(x.bgp and x.bgp.accept_blackhole for x in net.nodes.values()):
         out.append(D("warning", "BGP-BLACKHOLE-NOT-ACCEPTED", "a neighbor attaches the blackhole community 65535:666 but no router has accept_blackhole: nothing will drop that traffic", n.name))
     for nb in b.neighbors:
-        if nb.remote_as == b.asn and (nb.remove_private_as or nb.allow_as_in):
-            what = "remove_private_as" if nb.remove_private_as else "allow_as_in"
+        if nb.remote_as == b.asn and (nb.remove_private_as or nb.allow_as_in or nb.as_override):
+            what = "remove_private_as" if nb.remove_private_as else "allow_as_in" if nb.allow_as_in else "as_override"
             out.append(D("warning", "BGP-EBGP-ONLY-OPTION", f"{n.name}: {what} on iBGP neighbor {nb.peer} does nothing: the AS path is not changed or checked inside an AS", n.name))
+    for nb in b.neighbors:
+        if nb.local_as and nb.remote_as == b.asn:
+            out.append(D("warning", "BGP-LOCAL-AS-IBGP", f"{n.name}: local_as {nb.local_as} on neighbor {nb.peer}, which is in our own AS{b.asn}: local_as only applies to eBGP and the session is not paired", n.name))
+        elif nb.local_as == b.asn:
+            out.append(D("warning", "BGP-LOCAL-AS-SAME", f"{n.name}: local_as {nb.local_as} on neighbor {nb.peer} is our own AS: it changes nothing", n.name))
+        if (nb.local_as_replace or nb.local_as_no_prepend) and not nb.local_as:
+            out.append(D("warning", "BGP-LOCAL-AS-OPTION", f"{n.name}: neighbor {nb.peer} sets local_as_replace or local_as_no_prepend without local_as: they do nothing", n.name))
     if b.cluster_id is not None and not any(x.route_reflector_client for x in b.neighbors):
         out.append(D("warning", "BGP-CLUSTER-NO-RR", f"{n.name}: cluster_id is set but no neighbor is a route_reflector_client, so this router is not a reflector", n.name))
     for nb in b.neighbors:
@@ -736,7 +743,7 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
             who, _direct = rt.peer_node(n.name, nb)
         if nb.bfd and who is not None and who != n.name:
             pb_ = net.nodes[who].bgp
-            if pb_ and pb_.enabled and not any(x.bfd for x in pb_.neighbors if x.remote_as == b.asn):
+            if pb_ and pb_.enabled and not any(x.bfd for x in pb_.neighbors if x.remote_as == (nb.local_as or b.asn)):
                 out.append(D("warning", "BFD-ONE-SIDED", f"{n.name}: BGP neighbor {nb.peer} has bfd on but {who} does not: no BFD session forms, so a failure waits for the hold time", n.name))
         if who is None or who == n.name:
             far = rt.ip_owner(nb.peer)
@@ -753,10 +760,10 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
         pb = net.nodes[who].bgp
         if not pb or not pb.enabled:
             out.append(D("error", "BGP-PEER-NO-BGP", f"{n.name}: neighbor {nb.peer} is {who}, which does not run BGP", n.name))
-        elif pb.asn != nb.remote_as:
+        elif pb.asn != nb.remote_as and not any(x.local_as == nb.remote_as for x in pb.neighbors):
             out.append(D("error", "BGP-ASN-MISMATCH", f"{n.name}: neighbor {nb.peer} is configured as AS{nb.remote_as} but {who} is AS{pb.asn}", n.name))
         elif (who, nb.peer) not in sessions:
-            out.append(D("error", "BGP-ONE-SIDED", f"{n.name}: {who} has no matching neighbor back to AS{b.asn}, so the session never comes up", n.name))
+            out.append(D("error", "BGP-ONE-SIDED", f"{n.name}: {who} has no matching neighbor back to AS{nb.local_as or b.asn}, so the session never comes up", n.name))
     if len(sessions) >= 2:
         loose = [nb.peer for nb in b.neighbors if nb.relationship is None and not nb.export_deny and nb.remote_as != b.asn]
         if loose:

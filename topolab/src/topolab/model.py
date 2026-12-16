@@ -328,6 +328,8 @@ class Ospf(Base):
         return v
 
 
+_COMM_RE = r"\d{1,10}:\d{1,5}|\d{1,10}:\d{1,10}:\d{1,10}"      # ASN:value, or a large community (RFC 8092) global:local1:local2
+
 class BgpNeighbor(Base):
     """One eBGP session. It only comes up when the other node configures the matching session back."""
     peer: str = Field(description="the neighbour's address: on a shared segment, or (iBGP, or eBGP with `multihop`) a loopback reachable through the IGP, "
@@ -358,13 +360,19 @@ class BgpNeighbor(Base):
     @classmethod
     def _comm(cls, v):
         for c in v:
-            if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
+            if c not in ("no-export", "no-advertise") and not re.fullmatch(_COMM_RE, c):
                 raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
         return list(dict.fromkeys(v))
     remove_private_as: bool = Field(False, description="eBGP: when what we send carries only private AS numbers (64512-65534, 4200000000-4294967294), "
                                     "strip them before adding our own AS: a provider hides its customers' private ASNs from the Internet")
     allow_as_in: int = Field(0, ge=0, le=10, description="accept routes that already contain our own AS up to this many times (0 = reject, the loop check). "
                              "Needed by sites of one customer that share an AS number across a provider (hub and spoke over a VPN)")
+    as_override: bool = Field(False, description="eBGP: replace the neighbour's own AS in the path we send it with ours. Lets a customer site that "
+                              "reuses one AS number at several places talk through a provider without the receiver rejecting the path as a loop (the provider-side partner of allow_as_in)")
+    local_as: Optional[int] = Field(None, ge=1, le=4294967295, description="the AS number we present to this neighbour instead of ours (AS migration, or taking over "
+                                    "a network without touching its peers). We send it in front of our own AS and put it in front of what we receive, unless the options below say otherwise")
+    local_as_replace: bool = Field(False, description="with local_as: send only the local AS, not our real one as well (replace-as)")
+    local_as_no_prepend: bool = Field(False, description="with local_as: do not put the local AS in front of routes received from this neighbour (no-prepend)")
     import_deny_communities: list[str] = Field(default_factory=list, description="refuse routes from this neighbour that carry any of these communities")
     export_deny_communities: list[str] = Field(default_factory=list, description="never send this neighbour routes that carry any of these communities")
     community_scrub: bool = Field(False, description="remove every community from routes sent to this neighbour (then add `community`): ISPs "
@@ -385,7 +393,7 @@ class BgpNeighbor(Base):
     @classmethod
     def _dc(cls, v):
         for c in v:
-            if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
+            if c not in ("no-export", "no-advertise") and not re.fullmatch(_COMM_RE, c):
                 raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
         return list(dict.fromkeys(v))
 
@@ -447,8 +455,8 @@ class Bgp(Base):
     @classmethod
     def _clp(cls, v):
         for k, lp in v.items():
-            if not re.fullmatch(r"\d{1,10}:\d{1,5}", k):
-                raise ValueError(f"community_local_pref key {k!r}: use ASN:value like 65001:80")
+            if not re.fullmatch(_COMM_RE, k):
+                raise ValueError(f"community_local_pref key {k!r}: use ASN:value like 65001:80, or a large community like 65001:1:2")
             if not 0 <= lp <= 4294967295:
                 raise ValueError("local-pref must be 0..4294967295")
         return v
@@ -457,8 +465,8 @@ class Bgp(Base):
     @classmethod
     def _cp(cls, v):
         for k, n in v.items():
-            if not re.fullmatch(r"\d{1,10}:\d{1,5}", k):
-                raise ValueError(f"community_prepend key {k!r}: use ASN:value like 65001:3")
+            if not re.fullmatch(_COMM_RE, k):
+                raise ValueError(f"community_prepend key {k!r}: use ASN:value like 65001:3, or a large community like 65001:1:2")
             if not 1 <= n <= 10:
                 raise ValueError("community_prepend count must be 1..10")
         return v
