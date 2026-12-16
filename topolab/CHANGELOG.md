@@ -89,6 +89,10 @@ adopt and provision backends, have never been run against real devices or infras
 `BGP-IBGP-NOT-FULL-MESH`, `REDIST-NO-PROTOCOL`, `REDIST-LOOP`.
 
 ### Commands and UI
+- **Web UI and report batch.** Problems tab: filter by level, area and text, hover a code for its message shape, and a count of accepted (suppressed) findings. Routes tab: filter by protocol and prefix, and discard routes are labelled. Intents tab: "why this path" lists the route each hop used. The report dialog can save the text or a self-contained HTML page (no scripts, no network).
+- Report: a contents list, a routing-table summary per router (connected/static/OSPF/BGP/discard counts and BGP sessions up), a Redundancy section for HA groups and an Accepted findings section. `topolab report` gains `--format html`, `--section NAMES`, `--list-sections` and `--no-toc`.
+- API: diagnostics carry `area` and `help`, the analysis has `by_area` and `suppressed`, intents have `explain` and `dst_ip`, `/api/export` accepts `report-html`, and `GET /api/checks` returns the check catalog.
+- Checked in a headless browser (filters, details, downloads, no console errors) on one machine; not tested on other browsers.
 - `topolab routes`: routing table per router plus BGP sessions, with `--fail-node` / `--fail-link` / `--json`. (#42)
 - `topolab trace`: hop-by-hop path, exit 1 if unreachable; `--all` lists every equal-cost path. (#42, #49)
 - `topolab diff OLD NEW`: links, routes, intents, diagnostics and single points of failure; exit 1 on a regression. (#46)

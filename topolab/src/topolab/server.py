@@ -56,6 +56,9 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 return self._send(200, _asset("web/academy.html"), "text/html; charset=utf-8")
             if self.path in ("/labs", "/labs/"):
                 return self._send(200, _asset("web/labs.html"), "text/html; charset=utf-8")
+            if self.path == "/api/checks":
+                from .checkcatalog import catalog as _checks
+                return self._send(200, json.dumps({"checks": _checks()}).encode())
             if self.path == "/api/labs/catalog":
                 return self._send(200, json.dumps(webapi.labs_catalog()).encode())
             if self.path in _ACADEMY_JS:

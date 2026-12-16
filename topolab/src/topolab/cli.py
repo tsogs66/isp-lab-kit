@@ -234,8 +234,21 @@ def cmd_trace(a) -> int:
 
 
 def cmd_report(a) -> int:
-    from .report import build
-    text = build(_load(a))
+    from .report import build, section_names, to_html
+    net = _load(a)
+    if a.list_sections:
+        print("\n".join(section_names(net)))
+        return 0
+    only = [s.strip() for s in a.section.split(",")] if a.section else None
+    if only:
+        known = {x.lower() for x in section_names(net)}
+        bad = [s for s in only if s.lower() not in known]
+        if bad:
+            print(f"error: no section {bad[0]!r} (see --list-sections)", file=sys.stderr)
+            return 2
+    text = build(net, only, toc=not a.no_toc)
+    if a.format == "html":
+        text = to_html(text)
     if a.output:
         open(a.output, "w", encoding="utf-8").write(text)
         print(f"wrote {a.output}")
@@ -761,6 +774,10 @@ def main(argv=None) -> int:
     s = sub.add_parser("report", help="one Markdown design report: devices, VLANs, cables, address plan, routing, intents, single points of failure, problems")
     s.add_argument("file")
     s.add_argument("-o", "--output")
+    s.add_argument("--format", choices=["md", "html"], default="md", help="Markdown (default) or one self-contained HTML page")
+    s.add_argument("--section", metavar="NAMES", help="comma-separated section headings to keep (see --list-sections)")
+    s.add_argument("--list-sections", action="store_true", help="print the section headings and exit")
+    s.add_argument("--no-toc", action="store_true", help="leave out the contents list")
     s.set_defaults(fn=cmd_report)
 
     s = sub.add_parser("diff", help="compare two topology files: links, routes, intents, diagnostics, single points of failure (exit 1 on a regression)")
