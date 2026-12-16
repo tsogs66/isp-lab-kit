@@ -489,7 +489,7 @@ class Intent(Base):
     to: str
     expect: Literal["reachable", "unreachable"] = "reachable"
     proto: Optional[Literal["tcp", "udp", "icmp"]] = None
-    port: Optional[int] = Field(None, description="destination port; omit for a plain ping")
+    port: Optional[int] = Field(None, ge=1, le=65535, description="destination port (1-65535); needs proto tcp or udp; omit for a plain ping")
     max_rtt_ms: Optional[float] = Field(None, gt=0, description="a reachable intent also fails when the path's round-trip latency (twice the sum of link latency_ms) is above this")
     min_bandwidth_mbps: Optional[float] = Field(None, gt=0, description="a reachable intent also fails when the narrowest link with a set bandwidth_mbps on the path is below this")
 

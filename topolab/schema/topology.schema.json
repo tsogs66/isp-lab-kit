@@ -372,6 +372,8 @@
         "port": {
           "anyOf": [
             {
+              "maximum": 65535,
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -379,7 +381,7 @@
             }
           ],
           "default": null,
-          "description": "destination port; omit for a plain ping",
+          "description": "destination port (1-65535); needs proto tcp or udp; omit for a plain ping",
           "title": "Port"
         },
         "max_rtt_ms": {
