@@ -843,7 +843,7 @@ class Router:
                         return t
                     t.acl_nodes.add(cur)
             egress = next((o for o in self.st.owned.get(seg, ()) if o.node == cur and not o.vip), None)
-            if egress and egress.iface in self.net.nodes[cur].nat and t.src_ip != egress.ip:
+            if egress and egress.iface in self.net.nodes[cur].nat and t.src_ip != egress.ip and self._nat_applies(cur, egress.iface, t.src_ip, dst_ip):
                 t.nats.append((cur, t.src_ip))
                 t.src_ip = egress.ip
             if nxt == cur:
@@ -856,6 +856,20 @@ class Router:
         t.reason = f"TTL exceeded (routing loop?) via {' > '.join(t.hops[:8])}..."
         t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}
         return t
+
+    def _nat_applies(self, node, iface, src_ip, dst_ip) -> bool:
+        """Masquerade on `iface`: only for the `nat_sources` of that interface, and never for `nat_exempt` traffic."""
+        n = self.net.nodes[node]
+        if src_ip is None:
+            return True
+        s, d = ipaddress.ip_address(src_ip), ipaddress.ip_address(dst_ip)
+        only = n.nat_sources.get(iface)
+        if only and not any(s.version == q.version and s in q for q in (ipaddress.ip_network(x, strict=False) for x in only)):
+            return False
+        for e in n.nat_exempt:
+            if (e.src == "any" or s in ipaddress.ip_network(e.src, strict=False)) and (e.dst == "any" or d in ipaddress.ip_network(e.dst, strict=False)):
+                return False
+        return True
 
     def _dnat(self, node, dst_ip, proto, port):
         """The port-forward rule of `node` that matches a packet for dst_ip:port, if any."""

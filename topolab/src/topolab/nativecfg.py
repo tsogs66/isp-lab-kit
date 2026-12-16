@@ -231,6 +231,49 @@ def _acl_fields(r):
     return r.action, None if r.src == "any" else r.src, None if r.dst == "any" else r.dst, r.proto, (r.port if r.proto in ("tcp", "udp") else None)
 
 
+def _rule_families(r) -> set:
+    """Address families a firewall rule can match: its src/dst decide; `any` on both sides means both. A rule that mixes IPv4 and IPv6 matches nothing."""
+    fs = {ipaddress.ip_network(v, strict=False).version for v in (r.src, r.dst) if v != "any"}
+    return {4, 6} if not fs else fs if len(fs) == 1 else set()
+
+
+def _rules_fam(n, fam: int) -> list:
+    return [r for r in _fw_rules(n) if fam in _rule_families(r)]
+
+
+def _has_v6(n) -> bool:
+    for i in n.interfaces:
+        if any(ipaddress.ip_interface(a).version == 6 for a in list(i.addresses) + [x for s in i.subinterfaces for x in s.addresses]):
+            return True
+    return any(ipaddress.ip_interface(a).version == 6 for s in n.svis for a in s.addresses) or any(_rule_families(r) == {6} for r in _fw_rules(n))
+
+
+def _nat_plan(n):
+    """IPv4 NAT as ordered rows (kind, interface, src, dst): the exemptions of each interface first, then its masquerade (one row per source prefix)."""
+    rows, skipped = [], 0
+    v4 = lambda x: x is None or x == "any" or ipaddress.ip_network(x, strict=False).version == 4
+    for nm in n.nat:
+        for e in n.nat_exempt:
+            if v4(e.src) and v4(e.dst):
+                rows.append(("exempt", nm, None if e.src == "any" else e.src, None if e.dst == "any" else e.dst))
+            else:
+                skipped += 1
+        srcs = n.nat_sources.get(nm)
+        if srcs:
+            keep = [x for x in srcs if v4(x)]
+            skipped += len(srcs) - len(keep)
+            rows += [("masq", nm, x, None) for x in keep]
+        else:
+            rows.append(("masq", nm, None, None))
+    return rows, skipped
+
+
+def _nat_notes(cx):
+    n = cx.node
+    if n.nat and _nat_plan(n)[1]:
+        cx.notes.append("NAT: IPv6 prefixes in nat_sources / nat_exempt are left out: masquerade here is IPv4 only (IPv6 normally needs no NAT)")
+
+
 def _local_rules(n) -> list:
     """The local (input) policy as (what, proto, port, src, comment): replies, ping, the routing/HA protocols this node runs, then management_allow."""
     out = [("established", None, None, None, "replies"), ("icmp", "icmp", None, None, "ping")]
@@ -632,34 +675,44 @@ def _vyos(cx: _Ctx) -> Config:
         f"set nat destination rule {10 + 10 * i} translation address {pf.to}"
         + (f"\nset nat destination rule {10 + 10 * i} translation port {pf.to_port}" if pf.to_port else "")
         for i, pf in enumerate(n.port_forwards)])
-    S("NAT (masquerade out of these interfaces)",
-      [f"set nat source rule {100 + 10 * i} outbound-interface name {cx.rn(nm)}\nset nat source rule {100 + 10 * i} translation address masquerade" for i, nm in enumerate(n.nat)])
+    _nat_notes(cx)
     ln = []
-    if n.acl or n.acl_default == "deny" or n.zones:
-        ln = [f"set firewall ipv4 forward filter default-action {'drop' if n.acl_default == 'deny' else 'accept'}",
-              "set firewall ipv4 forward filter rule 5 action accept", "set firewall ipv4 forward filter rule 5 state established",
-              "set firewall ipv4 forward filter rule 5 state related"]
-        for i, r in enumerate(_fw_rules(n)):
-            act, src, dst, proto, port = _acl_fields(r)
-            b = f"set firewall ipv4 forward filter rule {10 + 10 * i}"
-            ln.append(f"{b} action {'accept' if act == 'permit' else 'drop'}")
-            if r.in_if:
-                ln.append(f"{b} inbound-interface name {cx.rn(r.in_if)}")
-            if r.out_if:
-                ln.append(f"{b} outbound-interface name {cx.rn(r.out_if)}")
-            if src:
-                ln.append(f"{b} source address {src}")
-            if dst:
-                ln.append(f"{b} destination address {dst}")
-            if proto:
-                ln.append(f"{b} protocol {proto}")
-            if port:
-                ln.append(f"{b} destination port {port}")
-            if r.comment:
-                ln.append(f"{b} description '{r.comment}'")
-            if r.log:
-                ln.append(f"{b} log")
-    S("firewall (transit traffic, first match wins, replies of allowed flows pass)", ln)
+    for i, (kind, nm, src, dst) in enumerate(_nat_plan(n)[0]):
+        b = f"set nat source rule {100 + 10 * i}"
+        ln.append(f"{b} outbound-interface name {cx.rn(nm)}")
+        if src:
+            ln.append(f"{b} source address {src}")
+        if dst:
+            ln.append(f"{b} destination address {dst}")
+        ln.append(f"{b} exclude" if kind == "exempt" else f"{b} translation address masquerade")
+    S("NAT (masquerade out of these interfaces; exemptions first)", ln)
+    for fam, fname in ((4, "ipv4"), (6, "ipv6")):
+        ln = []
+        if (n.acl or n.acl_default == "deny" or n.zones) and (fam == 4 or _has_v6(n)):
+            ln = [f"set firewall {fname} forward filter default-action {'drop' if n.acl_default == 'deny' else 'accept'}",
+                  f"set firewall {fname} forward filter rule 5 action accept", f"set firewall {fname} forward filter rule 5 state established",
+                  f"set firewall {fname} forward filter rule 5 state related"]
+            for i, r in enumerate(_rules_fam(n, fam)):
+                act, src, dst, proto, port = _acl_fields(r)
+                b = f"set firewall {fname} forward filter rule {10 + 10 * i}"
+                ln.append(f"{b} action {'accept' if act == 'permit' else 'drop'}")
+                if r.in_if:
+                    ln.append(f"{b} inbound-interface name {cx.rn(r.in_if)}")
+                if r.out_if:
+                    ln.append(f"{b} outbound-interface name {cx.rn(r.out_if)}")
+                if src:
+                    ln.append(f"{b} source address {src}")
+                if dst:
+                    ln.append(f"{b} destination address {dst}")
+                if proto:
+                    ln.append(f"{b} protocol {'icmpv6' if proto == 'icmp' and fam == 6 else proto}")
+                if port:
+                    ln.append(f"{b} destination port {port}")
+                if r.comment:
+                    ln.append(f"{b} description '{r.comment}'")
+                if r.log:
+                    ln.append(f"{b} log")
+        S("firewall (transit traffic, first match wins, replies of allowed flows pass)" if fam == 4 else "firewall, IPv6 (transit traffic)", ln)
     ln = []
     if n.management_allow:
         ln = ["set firewall ipv4 input filter default-action drop"]
@@ -795,20 +848,25 @@ def _ros(cx: _Ctx) -> Config:
     S("Port forwarding (destination NAT)", [
         f"/ip firewall nat add chain=dstnat in-interface={cx.rn(pf.iface)} protocol={pf.proto} dst-port={pf.port} action=dst-nat to-addresses={pf.to}"
         + (f" to-ports={pf.to_port}" if pf.to_port else "") for pf in n.port_forwards])
-    S("NAT (masquerade out of these interfaces)", [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)} action=masquerade" for nm in n.nat])
-    ln = []
-    if n.acl or n.acl_default == "deny" or n.zones:
-        ln = ['/ip firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
-              "/ip firewall filter add chain=forward connection-state=invalid action=drop"]
-        for r in _fw_rules(n):
-            act, src, dst, proto, port = _acl_fields(r)
-            ln.append(f"/ip firewall filter add chain=forward action={'accept' if act == 'permit' else 'drop'}"
-                      + (f" in-interface={cx.rn(r.in_if)}" if r.in_if else "") + (f" out-interface={cx.rn(r.out_if)}" if r.out_if else "")
-                      + (f" src-address={src}" if src else "") + (f" dst-address={dst}" if dst else "") + (f" protocol={proto}" if proto else "")
-                      + (f" dst-port={port}" if port else "") + (' log=yes log-prefix="acl"' if r.log else "") + (f' comment="{r.comment}"' if r.comment else ""))
-        if n.acl_default == "deny":
-            ln.append('/ip firewall filter add chain=forward action=drop comment="default deny"')
-    S("firewall (transit traffic, rules are evaluated top to bottom)", ln)
+    _nat_notes(cx)
+    S("NAT (masquerade out of these interfaces; exemptions first)",
+      [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)}" + (f" src-address={src}" if src else "") + (f" dst-address={dst}" if dst else "")
+       + (' action=accept comment="no NAT"' if kind == "exempt" else " action=masquerade") for kind, nm, src, dst in _nat_plan(n)[0]])
+    for fam, tbl in ((4, "ip"), (6, "ipv6")):
+        ln = []
+        if (n.acl or n.acl_default == "deny" or n.zones) and (fam == 4 or _has_v6(n)):
+            ln = [f'/{tbl} firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
+                  f"/{tbl} firewall filter add chain=forward connection-state=invalid action=drop"]
+            for r in _rules_fam(n, fam):
+                act, src, dst, proto, port = _acl_fields(r)
+                ln.append(f"/{tbl} firewall filter add chain=forward action={'accept' if act == 'permit' else 'drop'}"
+                          + (f" in-interface={cx.rn(r.in_if)}" if r.in_if else "") + (f" out-interface={cx.rn(r.out_if)}" if r.out_if else "")
+                          + (f" src-address={src}" if src else "") + (f" dst-address={dst}" if dst else "")
+                          + (f" protocol={'icmpv6' if proto == 'icmp' and fam == 6 else proto}" if proto else "")
+                          + (f" dst-port={port}" if port else "") + (' log=yes log-prefix="acl"' if r.log else "") + (f' comment="{r.comment}"' if r.comment else ""))
+            if n.acl_default == "deny":
+                ln.append(f'/{tbl} firewall filter add chain=forward action=drop comment="default deny"')
+        S("firewall (transit traffic, rules are evaluated top to bottom)" if fam == 4 else "firewall, IPv6 (transit traffic)", ln)
     ln = []
     if n.management_allow:
         ln = ['/ip firewall filter add chain=input connection-state=established,related action=accept comment="replies"']
@@ -913,16 +971,25 @@ def _pf(cx: _Ctx) -> Config:
     S("port forwards", [f"Firewall > NAT > Port Forward > Add: interface {cx.rn(pf.iface)}, protocol {pf.proto}, destination port {pf.port}, "
                         f"redirect target IP {pf.to}, redirect target port {pf.to_port or pf.port} (let it create the linked firewall rule)"
                         for pf in n.port_forwards])
-    S("outbound NAT", ["Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
-                          + " (source: your internal networks, translation: Interface address)"] if n.nat else [])
+    _nat_notes(cx)
+    ln = []
+    if n.nat:
+        ln.append("Firewall > NAT > Outbound: set mode Hybrid (or Manual), add a rule per interface: " + ", ".join(n.nat)
+                  + " (source: " + ("; ".join(f"{k}: {', '.join(v)}" for k, v in n.nat_sources.items()) if n.nat_sources else "your internal networks") + ", translation: Interface address)")
+        for e in n.nat_exempt:
+            ln.append(f"  above them: a rule with 'Do not NAT' ticked, source {e.src}, destination {e.dst}" + (f"   ({e.comment})" if e.comment else ""))
+    S("outbound NAT", ln)
     ln = []
     if n.acl or n.acl_default == "deny" or n.zones:
         ln.append("Firewall > Rules > Floating (or on each internal interface, direction 'in'), rules from top to bottom, state tracking 'keep state':")
         for i, r in enumerate(_fw_rules(n), 1):
             act, src, dst, proto, port = _acl_fields(r)
-            ln.append(f"  {i}. {'Pass' if act == 'permit' else 'Block'} {proto or 'any'} from {src or 'any'} to {dst or 'any'}" + (f" port {port}" if port else "")
+            fam = _rule_families(r)
+            ln.append(f"  {i}. {'Pass' if act == 'permit' else 'Block'} {'icmp' if proto == 'icmp' and fam == {6} else proto or 'any'} from {src or 'any'} to {dst or 'any'}"
+                      + (f" port {port}" if port else "")
                       + (f" [in on {r.in_if}]" if r.in_if else "") + (f" [out on {r.out_if}]" if r.out_if else "")
-                      + (f"   ({r.comment})" if r.comment else "") + ("   [tick: Log packets that are handled by this rule]" if r.log else ""))
+                      + (f"   ({r.comment})" if r.comment else "") + ("   [tick: Log packets that are handled by this rule]" if r.log else "")
+                      + ("   [Address Family: IPv6]" if fam == {6} else ""))
         ln.append("  last: " + ("Block any (default deny)" if n.acl_default == "deny" else "Pass any (default permit)"))
     S("firewall rules", ln)
     ln = []
@@ -1109,21 +1176,28 @@ def _linux(cx: _Ctx) -> Config:
     S("BGP: vtysh (FRR)", ln)
     ln = []
     if n.acl or n.acl_default == "deny" or n.nat or n.zones:
-        ln += ["nft -f - <<'EOF'", "table ip topolab {", "  chain forward {", f"    type filter hook forward priority 0; policy {'drop' if n.acl_default == 'deny' else 'accept'};",
-               "    ct state established,related accept"]
-        for r in _fw_rules(n):
-            act, src, dst, proto, port = _acl_fields(r)
-            m = (f' iifname "{r.in_if}"' if r.in_if else "") + (f' oifname "{r.out_if}"' if r.out_if else "") + (f" ip saddr {src}" if src else "") + (f" ip daddr {dst}" if dst else "")
-            if proto == "icmp":
-                m += " meta l4proto icmp"
-            elif proto:
-                m += f" {proto}" + (f" dport {port}" if port else " dport 1-65535")
-            lg = ' log prefix "acl "' if r.log else ""
-            ln.append(f"   {m}{lg} {'accept' if act == 'permit' else 'drop'}" + (f"   # {r.comment}" if r.comment else ""))
-        ln += ["  }", "}"]
+        _nat_notes(cx)
+        ln += ["nft -f - <<'EOF'"]
+        for fam, kw, tbl in ((4, "ip", "topolab"), (6, "ip6", "topolab6")):
+            if fam == 6 and not ((n.acl or n.acl_default == "deny" or n.zones) and _has_v6(n)):
+                continue
+            ln += [f"table {kw} {tbl} {{", "  chain forward {", f"    type filter hook forward priority 0; policy {'drop' if n.acl_default == 'deny' else 'accept'};",
+                   "    ct state established,related accept"]
+            for r in _rules_fam(n, fam):
+                act, src, dst, proto, port = _acl_fields(r)
+                m = (f' iifname "{r.in_if}"' if r.in_if else "") + (f' oifname "{r.out_if}"' if r.out_if else "") + (f" {kw} saddr {src}" if src else "") + (f" {kw} daddr {dst}" if dst else "")
+                if proto == "icmp":
+                    m += " meta l4proto icmp" if fam == 4 else " meta l4proto icmpv6"
+                elif proto:
+                    m += f" {proto}" + (f" dport {port}" if port else " dport 1-65535")
+                lg = ' log prefix "acl "' if r.log else ""
+                ln.append(f"   {m}{lg} {'accept' if act == 'permit' else 'drop'}" + (f"   # {r.comment}" if r.comment else ""))
+            ln += ["  }", "}"]
         if n.nat:
             ln += ["table ip topolab_nat {", "  chain post {", "    type nat hook postrouting priority 100;"]
-            ln += [f'    oifname "{nm}" masquerade' for nm in n.nat]
+            for kind, nm, src, dst in _nat_plan(n)[0]:
+                m = f'    oifname "{nm}"' + (f" ip saddr {src}" if src else "") + (f" ip daddr {dst}" if dst else "")
+                ln.append(m + (" accept   # no NAT" if kind == "exempt" else " masquerade"))
             ln += ["  }", "}"]
         ln.append("EOF")
     S("firewall and NAT (nftables)", ln)

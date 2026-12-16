@@ -561,6 +561,20 @@ class AclRule(Base):
         return v
 
 
+class NatExempt(Base):
+    """Traffic that is NOT masqueraded even though it leaves through a `nat` interface: the usual case is traffic to a VPN or a partner network."""
+    src: str = "any"
+    dst: str = "any"
+    comment: Optional[str] = None
+
+    @field_validator("src", "dst")
+    @classmethod
+    def _p(cls, v):
+        if v != "any":
+            ipaddress.ip_network(v, strict=False)
+        return v
+
+
 class Zone(Base):
     name: str = Field(pattern=NAME_RE)
     interfaces: list[str] = Field(default_factory=list, description="interfaces of this node in the zone (an SVI is `svi<vlan>`)")
@@ -641,7 +655,11 @@ class Node(Base):
     routes: list[Route] = Field(default_factory=list)
     ospf: Optional[Ospf] = None
     bgp: Optional[Bgp] = None
-    nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address")
+    nat: list[str] = Field(default_factory=list, description="interface names whose egress traffic is masqueraded to the interface address (IPv4)")
+    nat_sources: dict[str, list[str]] = Field(default_factory=dict, description="limit the masquerade of an interface in `nat` to traffic from these prefixes, "
+                                                "e.g. {wan: [10.0.1.0/24]}: other sources leave with their own address (or are dropped upstream). An interface with no entry masquerades everything")
+    nat_exempt: list[NatExempt] = Field(default_factory=list, description="traffic that is never masqueraded (matched on source and destination), checked before `nat`: "
+                                        "site-to-site VPN and partner traffic that must keep its real address")
     port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"
@@ -672,6 +690,16 @@ class Node(Base):
         if ipaddress.ip_address(s).version != 6:
             raise ValueError(f"gateway6 must be an IPv6 address, got {s}")
         return s
+
+    @field_validator("nat_sources")
+    @classmethod
+    def _natsrc(cls, v):
+        for k, prefixes in v.items():
+            if not prefixes:
+                raise ValueError(f"nat_sources[{k!r}] is empty: leave the interface out to masquerade everything")
+            for p in prefixes:
+                ipaddress.ip_network(p, strict=False)
+        return v
 
     @model_validator(mode="after")
     def _one_gw_per_family(self):

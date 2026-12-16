@@ -15,6 +15,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `ACCESS-SHARE-SUM` | warning | profile shares add up to …, not 1: they are scaled to fit |
 | `ACCESS-SUBS-MISMATCH` | error | access nodes state … subscribers but the plan has … |
 | `ACL-DEFAULT-DENY-EMPTY` | warning | …: acl_default is deny and no rule permits anything, so all transit traffic is blocked |
+| `ACL-FAMILY-MIX` | warning | …: … rule has an IPv4 and an IPv6 address (src …, dst …): no packet can match, so the rule never fires and is left out of the generated config. Write one rule per family |
 | `ACL-IF-MISSING` | error | …: acl rule … … is not an interface of the node |
 | `ACL-NOFORWARD` | warning | …: has an ACL but does not forward traffic (ACLs filter transit traffic only), so it has no effect |
 | `ACL-PERMIT-ALL` | warning | …: rule … permits all transit traffic, so the default deny never applies and the rules after it do nothing |
@@ -108,8 +109,11 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `L3-VLAN-GW` | error | VLAN … gateway … is outside … |
 | `MGMT-ANY-SOURCE` | warning | …: management port …/… is open to any source: restrict src to an admin network |
 | `MGMT-ON-HOST` | warning | …: management_allow/antispoof only produce config for a router, firewall or bng; this … gets none |
+| `NAT-EXEMPT-ALL` | warning | …: a nat_exempt entry matches all traffic, which turns the masquerade off |
+| `NAT-EXEMPT-NO-NAT` | warning | …: nat_exempt is set but nothing is masqueraded (nat is empty): the exemption does nothing |
 | `NAT-IFACE` | error | …: nat interface … does not exist |
 | `NAT-NO-ADDR` | warning | …: nat interface … has no address to masquerade to |
+| `NAT-SOURCES-NO-NAT` | warning | …: nat_sources lists …, which is not in nat: nothing is masqueraded there, so the list does nothing |
 | `OSPF-AREA-MISMATCH` | warning | … and … share … but it is area … on … and area … on …: they will not form an OSPF adjacency |
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |

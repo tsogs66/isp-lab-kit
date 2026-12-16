@@ -1306,6 +1306,36 @@
       "title": "MgmtRule",
       "type": "object"
     },
+    "NatExempt": {
+      "additionalProperties": false,
+      "description": "Traffic that is NOT masqueraded even though it leaves through a `nat` interface: the usual case is traffic to a VPN or a partner network.",
+      "properties": {
+        "src": {
+          "default": "any",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "default": "any",
+          "title": "Dst",
+          "type": "string"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        }
+      },
+      "title": "NatExempt",
+      "type": "object"
+    },
     "Node": {
       "additionalProperties": false,
       "properties": {
@@ -1482,11 +1512,30 @@
           "default": null
         },
         "nat": {
-          "description": "interface names whose egress traffic is masqueraded to the interface address",
+          "description": "interface names whose egress traffic is masqueraded to the interface address (IPv4)",
           "items": {
             "type": "string"
           },
           "title": "Nat",
+          "type": "array"
+        },
+        "nat_sources": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "description": "limit the masquerade of an interface in `nat` to traffic from these prefixes, e.g. {wan: [10.0.1.0/24]}: other sources leave with their own address (or are dropped upstream). An interface with no entry masquerades everything",
+          "title": "Nat Sources",
+          "type": "object"
+        },
+        "nat_exempt": {
+          "description": "traffic that is never masqueraded (matched on source and destination), checked before `nat`: site-to-site VPN and partner traffic that must keep its real address",
+          "items": {
+            "$ref": "#/$defs/NatExempt"
+          },
+          "title": "Nat Exempt",
           "type": "array"
         },
         "port_forwards": {
