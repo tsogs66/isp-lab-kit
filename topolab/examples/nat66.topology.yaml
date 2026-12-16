@@ -1,0 +1,27 @@
+# NPTv6: the office uses unique-local addresses (fd00:1::/64) and the firewall translates the prefix, one to one and stateless, to the
+# provider's 2001:db8:1::/64 on the way out (and back on the way in). Try `topolab trace examples/nat66.topology.yaml internet pc`.
+meta:
+  name: nat66
+  description: IPv6 prefix translation (nat66) between a unique-local LAN and a provider prefix
+
+nodes:
+  - name: fw
+    role: firewall
+    nat66:
+      - {iface: wan, inside: "fd00:1::/64", outside: "2001:db8:1::/64", comment: office prefix}
+    routes:
+      - {prefix: "::/0", via: "2001:db8:ff::2"}
+    interfaces:
+      - {name: wan, addresses: ["2001:db8:ff::1/64"]}
+      - {name: lan, addresses: ["fd00:1::1/64"]}
+  - {name: pc, role: client, gateway6: "fd00:1::1", interfaces: [{name: eth0, addresses: ["fd00:1::10/64"]}]}
+  - name: internet
+    role: internet
+    routes:
+      - {prefix: "2001:db8:1::/64", via: "2001:db8:ff::1"}
+    interfaces:
+      - {name: eth0, addresses: ["2001:db8:ff::2/64"]}
+
+links:
+  - {id: wan, a: "fw:wan", b: "internet:eth0"}
+  - {id: lan, a: "fw:lan", b: "pc:eth0"}

@@ -35,6 +35,7 @@ topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: p
 topolab routes    examples/bgp-policy.topology.yaml --node upstream   # BGP policy: community-triggered prepend, private-AS removal, community scrub, blackhole community
 topolab trace     examples/ibgp-loopback.topology.yaml pc1 pc2 --explain   # iBGP between loopbacks, route reflector with a cluster id, an NSSA area
 topolab config    examples/ipv6-management.topology.yaml --node edge --vendor linux   # the router's own input policy in IPv4 and IPv6
+topolab trace     examples/nat66.topology.yaml internet pc    # NPTv6: IPv6 prefix translation, fd00:1::/64 <-> 2001:db8:1::/64
 topolab validate  examples/dual-stack-nat.topology.yaml       # IPv4+IPv6 firewall rules, masquerade limited to one LAN, NAT exemption
 topolab trace     examples/static-nat.topology.yaml internet mail --proto tcp --port 25   # static 1:1 NAT: one public address for the mail server
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate

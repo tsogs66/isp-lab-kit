@@ -1324,6 +1324,39 @@
       "title": "MgmtRule",
       "type": "object"
     },
+    "Nat66": {
+      "additionalProperties": false,
+      "description": "IPv6 network prefix translation (NPTv6, RFC 6296): addresses of `inside` leave through `iface` as the same host in `outside`, and traffic to\n`outside` is sent back to `inside`. Stateless and one to one, so no ports or sessions are involved. Both prefixes have the same length.",
+      "properties": {
+        "iface": {
+          "description": "interface of this node that faces the outside",
+          "title": "Iface",
+          "type": "string"
+        },
+        "inside": {
+          "description": "the internal (usually unique-local, fd00::/8) prefix, e.g. fd00:1::/64",
+          "title": "Inside",
+          "type": "string"
+        },
+        "outside": {
+          "description": "the external prefix it is translated to, e.g. 2001:db8:1::/64; the upstream must route it to this node",
+          "title": "Outside",
+          "type": "string"
+        },
+        "comment": {
+          "default": "",
+          "title": "Comment",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iface",
+        "inside",
+        "outside"
+      ],
+      "title": "Nat66",
+      "type": "object"
+    },
     "NatExempt": {
       "additionalProperties": false,
       "description": "Traffic that is NOT masqueraded even though it leaves through a `nat` interface: the usual case is traffic to a VPN or a partner network.",
@@ -1554,6 +1587,14 @@
             "$ref": "#/$defs/NatExempt"
           },
           "title": "Nat Exempt",
+          "type": "array"
+        },
+        "nat66": {
+          "description": "IPv6 prefix translation (NPTv6): inside prefix <-> outside prefix, one to one, no ports (see `Nat66`)",
+          "items": {
+            "$ref": "#/$defs/Nat66"
+          },
+          "title": "Nat66",
           "type": "array"
         },
         "nat_static": {
