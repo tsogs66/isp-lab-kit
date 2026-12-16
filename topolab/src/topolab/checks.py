@@ -185,7 +185,16 @@ def check_l3(net: Net) -> list[D]:
                 for v in s.vips:
                     if not any(ipaddress.ip_address(v) in x for x in nets_):
                         out.append(D("error", "L3-VIP-SUBNET", f"{n.name}:{i.name}.{s.vlan} VIP {v} is not in any address subnet", n.name))
+        seen_svi = set()
         for s in n.svis:
+            if s.vlan in seen_svi:
+                out.append(D("error", "L3-SVI-DUP", f"{n.name}: svi for VLAN {s.vlan} is defined twice", n.name))
+            seen_svi.add(s.vlan)
+            if not any(not i.shutdown and ((i.mode == "access" and i.vlan == s.vlan)
+                                           or (i.mode == "trunk" and (i.native == s.vlan or i.allowed == "all" or s.vlan in i.allowed)))
+                       for i in n.interfaces):
+                out.append(D("warning", "L3-SVI-NO-PORT", f"{n.name}: svi {s.vlan} has no port that carries VLAN {s.vlan} (access or trunk), "
+                             "so nothing can reach its address", n.name))
             nets_ = [ipaddress.ip_interface(a).network for a in s.addresses]
             for v in s.vips:
                 if not any(ipaddress.ip_address(v) in x for x in nets_):
