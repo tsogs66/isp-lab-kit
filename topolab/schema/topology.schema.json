@@ -81,7 +81,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate).",
+      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or route reflection\n(route_reflector_client, optional cluster_id; reflectors may peer with each other), no confederations. Peering over loopbacks needs update_source (and multihop for eBGP). MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate).",
       "properties": {
         "enabled": {
           "default": true,
@@ -108,6 +108,19 @@
           },
           "title": "Neighbors",
           "type": "array"
+        },
+        "cluster_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "route-reflector cluster id (default: this node's name). Reflectors that serve the same clients share one id; a reflector drops a route that already carries its cluster id, which stops reflection loops",
+          "title": "Cluster Id"
         },
         "maximum_paths": {
           "default": 1,
@@ -223,9 +236,28 @@
       "description": "One eBGP session. It only comes up when the other node configures the matching session back.",
       "properties": {
         "peer": {
-          "description": "the neighbour's address on a shared segment (not a loopback: multihop is not modelled)",
+          "description": "the neighbour's address: on a shared segment, or (iBGP, or eBGP with `multihop`) a loopback reachable through the IGP, in which case this side needs `update_source` too",
           "title": "Peer",
           "type": "string"
+        },
+        "update_source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "interface of this node whose address the session is sourced from (a loopback, for loopback peering). The neighbour's `peer` for us must be that address",
+          "title": "Update Source"
+        },
+        "multihop": {
+          "default": false,
+          "description": "eBGP only: allow the neighbour to be more than one hop away (needed for eBGP between loopbacks)",
+          "title": "Multihop",
+          "type": "boolean"
         },
         "remote_as": {
           "maximum": 4294967295,
@@ -487,9 +519,11 @@
         },
         "type": {
           "default": "physical",
+          "description": "loopback: a virtual interface that is always up and sits on no cable (router-id, BGP/iBGP peering address); give it a /32 and put it in OSPF",
           "enum": [
             "physical",
-            "lag"
+            "lag",
+            "loopback"
           ],
           "title": "Type",
           "type": "string"
@@ -1118,6 +1152,35 @@
           "description": "area of every interface not matched by `areas` (0 = backbone)",
           "title": "Area",
           "type": "string"
+        },
+        "nssa_areas": {
+          "description": "areas this router treats as NSSA (not-so-stubby): like a stub area, but a router inside may redistribute external routes, which the rest of the network sees. Every router in the area must agree; not area 0, not also a stub",
+          "items": {
+            "type": "string"
+          },
+          "title": "Nssa Areas",
+          "type": "array"
+        },
+        "nssa_default_originate": {
+          "default": false,
+          "description": "an ABR of an NSSA sends the area a default route (OSPF `area X nssa default-information-originate`). Without it, routers inside the NSSA only know the routes of the area and the inter-area routes",
+          "title": "Nssa Default Originate",
+          "type": "boolean"
+        },
+        "redistribute_tag": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "tag stamped on every external route this router originates (overrides a static route's own tag). Carried through OSPF, so another router's `redistribute_deny_tags` can refuse it: the loop-prevention pattern for mutual redistribution",
+          "title": "Redistribute Tag"
         },
         "stub_areas": {
           "description": "areas this router treats as stub: no external routes inside them, the ABR sends a default route instead. Every router in the area must agree or they will not become neighbours",

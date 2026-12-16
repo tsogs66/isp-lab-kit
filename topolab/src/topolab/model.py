@@ -100,7 +100,8 @@ class Svi(Base):
 
 class Interface(Base):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_./-]*$")
-    type: Literal["physical", "lag"] = "physical"
+    type: Literal["physical", "lag", "loopback"] = Field("physical", description="loopback: a virtual interface that is always up and sits on no cable "
+                                                          "(router-id, BGP/iBGP peering address); give it a /32 and put it in OSPF")
     mode: Literal["access", "trunk", "routed"] = Field(
         "routed", description="access/trunk = bridged L2 port; routed = L3 port (untagged addresses and/or subinterfaces)")
     # L2
@@ -146,6 +147,9 @@ class Interface(Base):
             raise ValueError(f"{self.name}: 'vlan' is only for mode access (use native/allowed for trunks)")
         if self.type == "lag" and self.lag_mode is None:
             raise ValueError(f"{self.name}: type lag needs 'lag_mode'")
+        if self.type == "loopback" and (self.lag or self.lag_mode or self.vlan is not None or self.native is not None or self.vips or self.subinterfaces
+                                        or self.mode != "routed" or self.media or self.speed):
+            raise ValueError(f"{self.name}: a loopback has only addresses (no lag, vlan, vips, subinterfaces, media or speed)")
         if self.type == "physical" and self.lag_mode is not None:
             raise ValueError(f"{self.name}: 'lag_mode' belongs on the LAG interface, not on member ports")
         if self.type == "lag" and self.lag is not None:
@@ -244,6 +248,12 @@ class Ospf(Base):
     networks: list[str] = Field(default_factory=list, description="prefixes to advertise; empty = all connected")
     default_originate: bool = False
     area: str = Field("0", description="area of every interface not matched by `areas` (0 = backbone)")
+    nssa_areas: list[str] = Field(default_factory=list, description="areas this router treats as NSSA (not-so-stubby): like a stub area, but a router inside "
+                                  "may redistribute external routes, which the rest of the network sees. Every router in the area must agree; not area 0, not also a stub")
+    nssa_default_originate: bool = Field(False, description="an ABR of an NSSA sends the area a default route (OSPF `area X nssa default-information-originate`). "
+                                         "Without it, routers inside the NSSA only know the routes of the area and the inter-area routes")
+    redistribute_tag: Optional[int] = Field(None, ge=0, le=4294967295, description="tag stamped on every external route this router originates (overrides a static route's own tag). "
+                                            "Carried through OSPF, so another router's `redistribute_deny_tags` can refuse it: the loop-prevention pattern for mutual redistribution")
     stub_areas: list[str] = Field(default_factory=list, description="areas this router treats as stub: no external routes inside them, the ABR sends "
                                   "a default route instead. Every router in the area must agree or they will not become neighbours")
     areas: list[OspfArea] = Field(default_factory=list, description="per-prefix area assignment; a router with interfaces in two areas is an ABR")
@@ -267,13 +277,20 @@ class Ospf(Base):
     maximum_paths: Optional[int] = Field(None, ge=1, le=64, description="install at most this many equal-cost next hops per prefix (omit = all of them)")
     distance: int = Field(110, ge=1, le=255, description="administrative distance of OSPF routes (default 110): the value a floating static route has to beat or lose to")
 
-    @field_validator("stub_areas", mode="before")
+    @field_validator("stub_areas", "nssa_areas", mode="before")
     @classmethod
     def _stubs(cls, v):
         out = [_area_id(x) for x in v]
         if "0" in out:
-            raise ValueError("area 0 (the backbone) cannot be a stub area")
+            raise ValueError("area 0 (the backbone) cannot be a stub or NSSA area")
         return out
+
+    @model_validator(mode="after")
+    def _stub_nssa(self):
+        both = set(self.stub_areas) & set(self.nssa_areas)
+        if both:
+            raise ValueError(f"area {sorted(both)[0]} is listed as both stub and NSSA")
+        return self
 
     @field_validator("area", mode="before")
     @classmethod
@@ -297,7 +314,11 @@ class Ospf(Base):
 
 class BgpNeighbor(Base):
     """One eBGP session. It only comes up when the other node configures the matching session back."""
-    peer: str = Field(description="the neighbour's address on a shared segment (not a loopback: multihop is not modelled)")
+    peer: str = Field(description="the neighbour's address: on a shared segment, or (iBGP, or eBGP with `multihop`) a loopback reachable through the IGP, "
+                      "in which case this side needs `update_source` too")
+    update_source: Optional[str] = Field(None, description="interface of this node whose address the session is sourced from (a loopback, for loopback peering). "
+                                         "The neighbour's `peer` for us must be that address")
+    multihop: bool = Field(False, description="eBGP only: allow the neighbour to be more than one hop away (needed for eBGP between loopbacks)")
     remote_as: int = Field(ge=1, le=4294967295)
     relationship: Optional[Literal["customer", "provider", "peer"]] = Field(
         None, description="what the neighbour is to us. When set, standard policy applies: routes learned from a provider or peer are "
@@ -357,12 +378,14 @@ class BgpAggregate(Base):
 
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
-    AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
-    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate)."""
+    AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or route reflection
+    (route_reflector_client, optional cluster_id; reflectors may peer with each other), no confederations. Peering over loopbacks needs update_source (and multihop for eBGP). MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate)."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
+    cluster_id: Optional[str] = Field(None, description="route-reflector cluster id (default: this node's name). Reflectors that serve the same clients share "
+                                      "one id; a reflector drops a route that already carries its cluster id, which stops reflection loops")
     maximum_paths: int = Field(1, ge=1, le=16, description="install up to this many equal-cost BGP paths (same local-pref, AS-path length "
                                "and type, MED-equal within one neighbouring AS): ECMP over BGP")
     community_local_pref: dict[str, int] = Field(

@@ -76,6 +76,7 @@ class L3:
     mtu: int = 1500
     desc: Optional[str] = None
     shutdown: bool = False
+    loop: bool = False             # a loopback interface
 
 
 def _vrid(vip: str) -> int:
@@ -114,7 +115,7 @@ class _Ctx:
                 self.notes.append(f"{i.name} is a bridged ({i.mode}) port: bridge/VLAN setup is not generated here (this tool covers L3 devices)")
                 continue
             if i.addresses or i.vips or i.type == "lag":
-                self.l3.append(L3(i.name, i.name, None, i.addresses, i.vips, i.mtu, i.description, i.shutdown))
+                self.l3.append(L3(i.name, i.name, None, i.addresses, i.vips, i.mtu, i.description, i.shutdown, i.type == "loopback"))
             for s in i.subinterfaces:
                 self.l3.append(L3(f"{i.name}.{s.vlan}", i.name, s.vlan, s.addresses, s.vips, i.mtu, s.description, i.shutdown))
         hg = next((g for g in topo.ha_groups if node.name in g.members), None)
@@ -157,6 +158,14 @@ class _Ctx:
                         n += 1
                     m[name] = f"bond{n}"
                     used.add(m[name])
+        loops = [i.name for i in self.node.interfaces if i.type == "loopback"]
+        for k, name in enumerate(loops):                    # the first loopback is the device's own `lo`; more are dummy interfaces
+            if name in m:
+                continue
+            if self.vendor == "vyos":
+                m[name] = "lo" if k == 0 else f"dum{k - 1}"
+            elif self.vendor == "linux":
+                m[name] = "lo" if k == 0 else name
         return m
 
     def rn(self, name: str) -> str:
@@ -198,15 +207,17 @@ def _local_rules(n) -> list:
     return out
 
 
-def _redis_filter_frr(name, deny, tags=()):
+def _redis_filter_frr(name, deny, tags=(), set_tag=None):
     ln = [f"ip prefix-list {name} seq {5 * (i + 1)} deny {x} le 32" for i, x in enumerate(deny)]
     ln += [f"ip prefix-list {name} seq 999 permit 0.0.0.0/0 le 32"]
     ln += [f"route-map {name} deny {5 + i}\n match tag {t}" for i, t in enumerate(tags)]
     ln += [f"route-map {name} permit 10", f" match ip address prefix-list {name}"]
+    if set_tag is not None:
+        ln.append(f" set tag {set_tag}")
     return ln
 
 
-def _redis_filter_vyos(name, deny, tags=()):
+def _redis_filter_vyos(name, deny, tags=(), set_tag=None):
     ln = []
     for i, x in enumerate(deny):
         r = 10 * (i + 1)
@@ -217,6 +228,8 @@ def _redis_filter_vyos(name, deny, tags=()):
         ln += [f"set policy route-map {name} rule {1 + i} action deny", f"set policy route-map {name} rule {1 + i} match tag {t}"]
     ln += [f"set policy route-map {name} rule 10 action permit",
            f"set policy route-map {name} rule 10 match ip address prefix-list {name}"]
+    if set_tag is not None:
+        ln.append(f"set policy route-map {name} rule 10 set tag {set_tag}")
     return ln
 
 
@@ -288,13 +301,13 @@ def _bgp_notes(cx, b):
     if any(nb.route_reflector_client for nb in b.neighbors):
         cx.notes.append("BGP: route_reflector_client is set on " + ", ".join(nb.peer for nb in b.neighbors if nb.route_reflector_client)
                         + ". RouterOS 7: set the connection's route reflection option for these peers by hand (not generated)")
-    if any(nb.remote_as == b.asn for nb in b.neighbors):
-        cx.notes.append("BGP: iBGP sessions use next-hop-self and direct addresses, as modelled. Real networks usually peer iBGP between loopbacks "
-                        "(update-source) over an IGP; adapt the neighbor addresses if you do")
+    if any(nb.remote_as == b.asn and not nb.update_source for nb in b.neighbors):
+        cx.notes.append("BGP: iBGP sessions without update_source use next-hop-self and direct addresses, as modelled. Real networks usually peer iBGP between loopbacks "
+                        "(set update_source on both ends and advertise the loopbacks in the IGP)")
 
 
 def _router_id(cx: _Ctx) -> Optional[str]:
-    for x in cx.l3:
+    for x in sorted(cx.l3, key=lambda y: not y.loop):
         if x.addrs:
             return str(ipaddress.ip_interface(x.addrs[0]).ip)
     return None
@@ -320,7 +333,7 @@ def _vyos(cx: _Ctx) -> Config:
     ln = []
     for x in cx.l3:
         par = cx.map.get(x.parent, x.parent)
-        kind = "bonding" if cx.is_lag(x.parent) else "ethernet"
+        kind = ("loopback" if par == "lo" else "dummy") if x.loop else "bonding" if cx.is_lag(x.parent) else "ethernet"
         base = f"set interfaces {kind} {par}" + (f" vif {x.vlan}" if x.vlan else "")
         if x.desc:
             ln.append(f"{base} description '{x.desc}'")
@@ -356,6 +369,10 @@ def _vyos(cx: _Ctx) -> Config:
     if n.ospf and n.ospf.enabled:
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
         ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
+        ln += [f"set protocols ospf area {a} area-type nssa" for a in n.ospf.nssa_areas]
+        if n.ospf.nssa_default_originate and n.ospf.nssa_areas:
+            cx.notes.append("nssa_default_originate: VyOS has no per-area default-information-originate switch for an NSSA; an ABR of an NSSA sends type-7 default only if "
+                            "the platform does so by default. Check `show ip ospf database nssa-external`, or originate a default with a static route and `default-information originate`")
         ln += [f"set protocols ospf area {r.area} range {r.prefix}" for r in n.ospf.ranges]
         ln += [f"set protocols ospf passive-interface {cx.rn(x)}" for x in n.ospf.passive_interfaces]
         rid = _router_id(cx)
@@ -363,7 +380,7 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols ospf parameters router-id {rid}")
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
-        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
+        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None else ""
         mt = (f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else "") + (" metric-type 1" if n.ospf.redistribute_metric_type == "e1" else "")
         ln += [f"set protocols ospf redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         if n.ospf.maximum_paths is not None:
@@ -371,8 +388,8 @@ def _vyos(cx: _Ctx) -> Config:
         if n.ospf.distance != 110:
             ln.append(f"set protocols ospf distance global {n.ospf.distance}")
         ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
-        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
-            ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags)
+        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None:
+            ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags, n.ospf.redistribute_tag)
     S("OSPF", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -391,6 +408,8 @@ def _vyos(cx: _Ctx) -> Config:
         rm = " route-map REDIS-BGP" if b.redistribute_deny or b.redistribute_deny_tags else ""
         if b.always_compare_med:
             ln.append("set protocols bgp parameters always-compare-med")
+        if b.cluster_id:
+            ln.append(f"set protocols bgp parameters cluster-id {b.cluster_id}")
         if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
             ln += [f"set protocols bgp parameters distance global external {b.ebgp_distance}", f"set protocols bgp parameters distance global internal {b.ibgp_distance}"]
         ln += [f"set protocols bgp address-family ipv4-unicast redistribute {x}{rm}" for x in b.redistribute]
@@ -404,6 +423,10 @@ def _vyos(cx: _Ctx) -> Config:
             t = f"set protocols bgp neighbor {nb.peer}"
             tag = nb.peer.replace(".", "_")
             ln += [f"{t} remote-as {nb.remote_as}", f"{t} address-family ipv4-unicast"]
+            if nb.update_source:
+                ln.append(f"{t} update-source {cx.rn(nb.update_source)}")
+            if nb.multihop:
+                ln.append(f"{t} ebgp-multihop 2")
             if nb.import_deny:
                 ln.append(f"{t} address-family ipv4-unicast prefix-list import IN-{tag}")
             if nb.export_deny:
@@ -454,6 +477,7 @@ def _vyos(cx: _Ctx) -> Config:
         for i, pf in enumerate(n.port_forwards)])
     S("NAT (masquerade out of these interfaces)",
       [f"set nat source rule {100 + 10 * i} outbound-interface name {cx.rn(nm)}\nset nat source rule {100 + 10 * i} translation address masquerade" for i, nm in enumerate(n.nat)])
+    ln = []
     if n.acl or n.acl_default == "deny":
         ln = [f"set firewall ipv4 forward filter default-action {'drop' if n.acl_default == 'deny' else 'accept'}",
               "set firewall ipv4 forward filter rule 5 action accept", "set firewall ipv4 forward filter rule 5 state established",
@@ -514,6 +538,8 @@ def _ros(cx: _Ctx) -> Config:
         if i.type == "physical" and i.mtu != 1500:
             ln.append(f"/interface ethernet set [find default-name={cx.map[i.name]}] mtu={i.mtu}")
     for x in cx.l3:
+        if x.loop:
+            ln.append(f"/interface bridge add name={cx.rn(x.name)} comment=loopback")
         if x.vlan:
             ln.append(f"/interface vlan add name={cx.rn(x.name)} vlan-id={x.vlan} interface={cx.map.get(x.parent, x.parent)}")
         if x.shutdown:
@@ -555,7 +581,7 @@ def _ros(cx: _Ctx) -> Config:
         nets = n.ospf.networks or cx.networks()
         for a in sorted({_area_of(n, p) for p in nets}):
             ln.append(f"/routing ospf area add name={'backbone' if a == '0' else 'area' + a} area-id={_dotted(a)} instance=ospf1"
-                      + (" type=stub" if a in n.ospf.stub_areas else ""))
+                      + (" type=stub" if a in n.ospf.stub_areas else " type=nssa" if a in n.ospf.nssa_areas else ""))
         costs = {net: c for _d, net, c in _ospf_costs(cx)}
         ln += [f"/routing ospf interface-template add area={'backbone' if _area_of(n, p) == '0' else 'area' + _area_of(n, p)} networks={p}"
                + (f" cost={costs[p]}" if p in costs else "") for p in nets]
@@ -584,7 +610,9 @@ def _ros(cx: _Ctx) -> Config:
         for nb in b.neighbors:
             tag = nb.peer.replace(".", "_")
             ln.append(f"/routing bgp connection add name=peer-{tag} remote.address={nb.peer} remote.as={nb.remote_as} templates=ebgp local.role={'ibgp' if nb.remote_as == b.asn else 'ebgp'}"
-                      + (" output.default-originate=always" if nb.default_originate else ""))
+                      + (" output.default-originate=always" if nb.default_originate else "")
+                      + (f" local.address={next((a_.split('/')[0] for i_ in n.interfaces if i_.name == nb.update_source for a_ in i_.addresses), '')}" if nb.update_source else "")
+                      + (" multihop=yes" if nb.multihop else ""))
             for kind, pfx in (("in", nb.import_deny), ("out", nb.export_deny)):
                 for x in pfx:
                     ln.append(f"/routing filter rule add chain=bgp-{kind}-{tag} rule=\"if (dst in {x}) {{ reject }}\"")
@@ -604,6 +632,7 @@ def _ros(cx: _Ctx) -> Config:
         f"/ip firewall nat add chain=dstnat in-interface={cx.rn(pf.iface)} protocol={pf.proto} dst-port={pf.port} action=dst-nat to-addresses={pf.to}"
         + (f" to-ports={pf.to_port}" if pf.to_port else "") for pf in n.port_forwards])
     S("NAT (masquerade out of these interfaces)", [f"/ip firewall nat add chain=srcnat out-interface={cx.rn(nm)} action=masquerade" for nm in n.nat])
+    ln = []
     if n.acl or n.acl_default == "deny":
         ln = ['/ip firewall filter add chain=forward connection-state=established,related action=accept comment="replies of allowed flows"',
               "/ip firewall filter add chain=forward connection-state=invalid action=drop"]
@@ -654,6 +683,9 @@ def _pf(cx: _Ctx) -> Config:
     ln = []
     for x in cx.l3:
         for a in x.addrs:
+            if x.loop:
+                ln.append(f"Firewall > Virtual IPs > Add: type IP Alias, interface Localhost, address {a} (loopback {x.name})")
+                continue
             ln.append(f"Interfaces > {x.name}: IPv4 type Static, address {a}" + (" (interface disabled)" if x.shutdown else ""))
     S("interface addresses", ln)
     ln = []
@@ -689,6 +721,7 @@ def _pf(cx: _Ctx) -> Config:
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
                       f"{_router_id(cx)}, " + ", ".join(f"{p} in area {_dotted(_area_of(n, p))}" for p in (n.ospf.networks or cx.networks()))
                       + (f"; area type Stub for area {', '.join(_dotted(a) for a in n.ospf.stub_areas)}" if n.ospf.stub_areas else "")
+                      + (f"; area type NSSA for area {', '.join(_dotted(a) for a in n.ospf.nssa_areas)}" if n.ospf.nssa_areas else "")
                       + ("; enable 'Redistribute default'" if n.ospf.default_originate else "")
                       + (f"; redistribute {', '.join(n.ospf.redistribute)}" if n.ospf.redistribute else "")
                       + (f" (deny {', '.join(n.ospf.redistribute_deny)} with a route map)" if n.ospf.redistribute_deny else "")
@@ -752,11 +785,14 @@ def _linux(cx: _Ctx) -> Config:
             ln += [f"ip link set {m} down", f"ip link set {m} master {name}"]
         ln.append(f"ip link set {name} up")
     for x in cx.l3:
+        dev = cx.rn(x.name) if x.loop else x.name
+        if x.loop and dev != "lo":
+            ln.append(f"ip link add {dev} type dummy")
         if x.vlan:
             ln.append(f"ip link add link {x.parent} name {x.name} type vlan id {x.vlan}")
-        ln.append(f"ip link set {x.name} {'down' if x.shutdown else 'up'}" + (f" mtu {x.mtu}" if x.mtu != 1500 and not x.vlan else ""))
+        ln.append(f"ip link set {dev} {'down' if x.shutdown else 'up'}" + (f" mtu {x.mtu}" if x.mtu != 1500 and not x.vlan else ""))
     S("bonds and VLAN interfaces", ln)
-    S("addresses", [f"ip addr add {a} dev {x.name}" for x in cx.l3 for a in x.addrs])
+    S("addresses", [f"ip addr add {a} dev {cx.rn(x.name) if x.loop else x.name}" for x in cx.l3 for a in x.addrs])
     ln = []
     for r in n.routes:
         if r.discard:
@@ -785,9 +821,10 @@ def _linux(cx: _Ctx) -> Config:
         ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
         ln += [f" network {p} area {_area_of(n, p)}" for p in (n.ospf.networks or cx.networks())]
         ln += [f" area {a} stub" for a in _stub_areas(n)]
+        ln += [f" area {a} nssa" + (" default-information-originate" if n.ospf.nssa_default_originate else "") for a in n.ospf.nssa_areas]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
-        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
+        rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None else ""
         mt = (f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else "") + (" metric-type 1" if n.ospf.redistribute_metric_type == "e1" else "")
         ln += [f" redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
         if n.ospf.maximum_paths is not None:
@@ -796,8 +833,8 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(f" distance {n.ospf.distance}")
         for d, _net, c in _ospf_costs(cx):
             ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
-        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
-            ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags)
+        if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None:
+            ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags, n.ospf.redistribute_tag)
     S("OSPF: vtysh (FRR)", ln)
     ln = []
     if n.bgp and n.bgp.enabled:
@@ -823,7 +860,14 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(f" bgp router-id {rid}")
         if b.always_compare_med:
             ln.append(" bgp always-compare-med")
-        ln += [f" neighbor {nb.peer} remote-as {nb.remote_as}" for nb in b.neighbors]
+        if b.cluster_id:
+            ln.append(f" bgp cluster-id {b.cluster_id}")
+        for nb in b.neighbors:
+            ln.append(f" neighbor {nb.peer} remote-as {nb.remote_as}")
+            if nb.update_source:
+                ln.append(f" neighbor {nb.peer} update-source {cx.rn(nb.update_source)}")
+            if nb.multihop:
+                ln.append(f" neighbor {nb.peer} ebgp-multihop 2")
         ln.append(" address-family ipv4 unicast")
         if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
             ln.append(f"  distance bgp {b.ebgp_distance} {b.ibgp_distance} {b.ibgp_distance}")
