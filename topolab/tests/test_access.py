@@ -186,3 +186,138 @@ def test_report_and_web_api():
     d = data()
     del d["access"]
     assert "access" not in webapi.analyze(yaml.safe_dump(d))
+
+
+def test_ipv6_numbers_and_blocks():
+    i = access.plan(net_of(data())).ipv6
+    assert i["capacity"] == 65536 and i["subscribers"] == 4000 and i["networks_per_subscriber"] == 256
+    assert [(b["node"], b["block"]) for b in i["blocks"]] == [("olt1", "2001:db8:100::/45"), ("olt2", "2001:db8:108::/45")]
+    assert i["wan_links"] == 65536
+
+
+def test_ipv6_blocks_are_aligned_and_do_not_overlap():
+    import ipaddress
+    d = data()
+    d["access"]["subscribers"] = 5000
+    d["access"]["access_nodes"] = [{"node": "olt1", "subscribers": 3000}, {"node": "olt2", "subscribers": 2000}]
+    bl = [ipaddress.ip_network(b["block"]) for b in access.plan(net_of(d)).ipv6["blocks"]]
+    assert not bl[0].overlaps(bl[1]) and all(int(b.network_address) % b.num_addresses == 0 for b in bl)
+
+
+def test_ipv6_share_scales_the_need():
+    d = data()
+    d["access"]["ipv6"]["enabled_share"] = 0.5
+    assert access.plan(net_of(d)).ipv6["subscribers"] == 2000
+
+
+def test_ipv6_checks():
+    d = data()
+    d["access"]["ipv6"]["pool"] = "2001:db8:100::/52"
+    assert "IPV6-POOL-SMALL" in codes(d)
+    d = data()
+    d["access"]["ipv6"]["pool"] = "2001:db8:100::/48"
+    d["access"]["subscribers"] = 200
+    d["access"]["ipv6"]["pd_length"] = 56
+    d["access"]["subscribers"] = 250
+    assert "IPV6-POOL-TIGHT" in codes(d)
+    d = data()
+    d["access"]["ipv6"]["pd_length"] = 64
+    assert "IPV6-PD-64" in codes(d)
+    d["access"]["ipv6"]["pd_length"] = 58
+    assert "IPV6-PD-NIBBLE" in codes(d)
+    d = data()
+    d["access"]["ipv6"]["pool"] = "fd00:1::/40"
+    assert "IPV6-POOL-ULA" in codes(d)
+    d["access"]["ipv6"]["pool"] = "3fff::/40"
+    assert "IPV6-POOL-NOT-GLOBAL" not in codes(d)
+    d["access"]["ipv6"]["pool"] = "ff00::/40"
+    assert "IPV6-POOL-NOT-GLOBAL" in codes(d)
+    d = data()
+    d["access"]["ipv6"]["wan_pool"] = "2001:db8:200::/56"
+    assert "IPV6-WAN-POOL-SMALL" in codes(d)
+    del d["access"]["ipv6"]["wan_pool"]
+    assert "IPV6-NO-WAN-POOL" in codes(d)
+    d = data()
+    d["access"]["ipv6"]["enabled_share"] = 0.5
+    del d["access"]["cgnat"]
+    assert "IPV6-NO-CGNAT" in codes(d)
+
+
+def test_ipv6_model_rules():
+    for bad in ("10.0.0.0/8", "nope", "2001:db8::1/40"):
+        d = data()
+        d["access"]["ipv6"]["pool"] = bad
+        with pytest.raises(Exception):
+            from_dict(d)
+    d = data()
+    d["access"]["ipv6"]["pd_length"] = 40
+    with pytest.raises(Exception):
+        from_dict(d)
+
+
+def test_radius_numbers():
+    r = access.plan(net_of(data())).radius
+    assert r["sessions"] == 3600 and r["login_storm_per_s"] == 30.0 and r["accounting_per_s"] == 12.0
+    assert r["capacity_all_up"] == 400 and r["capacity_one_down"] == 200
+
+
+def test_radius_checks():
+    d = data()
+    d["access"]["radius"]["capacity_rps"] = 10
+    assert [x.level for x in validate(from_dict(d)) if x.code == "RADIUS-STORM"] == ["error"]
+    d["access"]["radius"]["capacity_rps"] = 25
+    assert [x.level for x in validate(from_dict(d)) if x.code == "RADIUS-STORM"] == ["warning"]
+    d = data()
+    d["access"]["radius"]["servers"] = ["radius1"]
+    assert "RADIUS-SINGLE" in codes(d)
+    d["access"]["radius"]["servers"] = ["ghost"]
+    assert "RADIUS-SERVER-MISSING" in codes(d)
+    d = data()
+    del d["access"]["radius"]["capacity_rps"]
+    d["access"]["radius"]["coa"] = False
+    d["access"]["radius"]["interim_update_s"] = 30
+    assert {"RADIUS-NO-CAPACITY", "RADIUS-NO-COA", "RADIUS-INTERIM-FAST"} <= codes(d)
+
+
+def test_config_has_ipv6_and_radius_lines():
+    cfg = "\n".join(access.plan(net_of(data())).config)
+    assert "/ipv6 pool add name=pd-pool prefix=2001:db8:100::/40 prefix-length=56" in cfg and "/radius incoming set accept=yes" in cfg and "interim-update=300s" in cfg
+    d = data()
+    d["access"]["radius"]["coa"] = False
+    assert "incoming" not in "\n".join(access.plan(net_of(d)).config)
+
+
+def test_report_has_ipv6_and_radius():
+    r = report_build(Net(load(str(EX))))
+    assert "2001:db8:100::/45" in r and "login storm" in r
+
+
+def test_limits_finds_the_first_wall():
+    lim = access.limits(net_of(data()))
+    assert lim["max_subscribers"] and lim["max_subscribers"] > 4000
+    n = lim["max_subscribers"]
+    from topolab.access import _errors_at
+    assert _errors_at(net_of(data()), n) == [] and _errors_at(net_of(data()), n + 1) == lim["first_limit"] and lim["first_limit"]
+
+
+def test_limits_move_with_the_plan():
+    base = access.limits(net_of(data()))["max_subscribers"]
+    d = data()
+    d["links"][0]["bandwidth_mbps"] = 400000
+    d["access"]["max_sessions"] = 600000
+    d["access"]["cgnat"]["public_pools"] = ["203.0.113.0/24", "198.51.100.0/24", "192.0.2.0/24"]
+    assert access.limits(net_of(d))["max_subscribers"] > base
+
+
+def test_limits_cli(capsys):
+    assert main(["access", str(EX), "--limits"]) == 0
+    assert "limits:" in capsys.readouterr().out
+    assert main(["access", str(EX), "--limits", "--json"]) == 0
+    assert "max_subscribers" in json.loads(capsys.readouterr().out)["limits"]
+
+
+def test_limits_when_already_over(tmp_path):
+    d = data()
+    d["access"]["max_sessions"] = 100
+    lim = access.limits(net_of(d))
+    assert lim["max_subscribers"] is None and "ACCESS-BNG-SESSIONS" in lim["first_limit"]

@@ -720,6 +720,36 @@ class Option82(Base):
     remote_id: str = Field("{node}", description="sub-option 2")
 
 
+class Ipv6Plan(Base):
+    pool: str = Field(description="the IPv6 block the ISP hands subscriber prefixes out of, e.g. 2001:db8:100::/40")
+    pd_length: int = Field(56, ge=48, le=64, description="prefix length delegated to each subscriber router (DHCPv6-PD): /56 gives 256 networks, /60 gives 16, /64 gives one and cannot be subnetted")
+    enabled_share: float = Field(1.0, gt=0, le=1, description="fraction of subscribers that get IPv6")
+    wan: Literal["slaac", "dhcpv6", "none"] = Field("slaac", description="how the subscriber router gets its own WAN address: slaac (a /64 advertised on the link), "
+                                                    "dhcpv6 (IA_NA), or none (unnumbered/link-local only)")
+    wan_pool: Optional[str] = Field(None, description="block the per-subscriber WAN /64 links are taken from (needed for wan: slaac or dhcpv6 when the WAN address is global)")
+
+    @field_validator("pool", "wan_pool")
+    @classmethod
+    def _v6(cls, v):
+        if v is None:
+            return v
+        try:
+            n = ipaddress.ip_network(v, strict=True)
+        except ValueError as e:
+            raise ValueError(f"not an IPv6 network (e.g. 2001:db8:100::/40): {v!r}") from e
+        if n.version != 6:
+            raise ValueError(f"IPv6 only: {v}")
+        return v
+
+
+class RadiusPlan(Base):
+    servers: list[str] = Field(min_length=1, description="nodes that run RADIUS (AAA) for the BNG")
+    coa: bool = Field(True, description="the BNG accepts RADIUS Change-of-Authorization / Disconnect-Message (speed changes and kicks without a re-login)")
+    interim_update_s: int = Field(300, ge=30, le=86400, description="seconds between accounting interim updates per session")
+    reconnect_window_s: int = Field(120, ge=1, le=3600, description="seconds over which every subscriber comes back after the BNG restarts (the login storm)")
+    capacity_rps: Optional[float] = Field(None, gt=0, description="authentication requests per second one RADIUS server can take; unset = not checked")
+
+
 class AccessPlan(Base):
     bng: str = Field(description="the broadband gateway node that terminates subscribers")
     subscribers: int = Field(ge=1)
@@ -732,6 +762,8 @@ class AccessPlan(Base):
     cgnat: Optional[Cgnat] = None
     qinq: Optional[QinQPlan] = None
     option82: Optional[Option82] = None
+    ipv6: Optional[Ipv6Plan] = None
+    radius: Optional[RadiusPlan] = None
 
 
 class Topology(Base):

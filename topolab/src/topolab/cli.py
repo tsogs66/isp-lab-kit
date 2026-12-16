@@ -559,13 +559,17 @@ def cmd_access(a) -> int:
         print("no `access:` section in this file (see docs/SCHEMA.md)", file=sys.stderr)
         return 2
     p = access.plan(net)
+    lim = access.limits(net) if a.limits else None
     diags = [d for d in validate(net.t) if d.where.startswith("access") or d.code.startswith(("ACCESS-", "CGNAT-", "QINQ-", "DHCP82-")) or d.where in (v["node"] for v in p.vlans)]
     if a.json:
-        print(json.dumps({**p.as_dict(), "diagnostics": [{"level": d.level, "code": d.code, "message": d.message, "where": d.where} for d in diags]}, indent=2))
+        print(json.dumps({**p.as_dict(), **({"limits": lim} if lim else {}), "diagnostics": [{"level": d.level, "code": d.code, "message": d.message, "where": d.where} for d in diags]}, indent=2))
     else:
         print(access.render(p, net))
         for d in diags:
             print(f"  {d.level.upper():7} {d.code}: {d.message}")
+        if lim:
+            print("  limits: " + (f"{lim['max_subscribers']} subscribers ({lim['headroom_pct']:g}% above the plan) before {', '.join(lim['first_limit'])}"
+                                  if lim["max_subscribers"] else lim["note"] + (": " + ", ".join(lim["first_limit"]) if lim["first_limit"] else "")))
         if a.config:
             print("\n".join(["", "RouterOS starting point:"] + ["  " + x for x in p.config]))
     return 1 if any(d.level == "error" for d in diags) else 0
@@ -926,7 +930,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("access", help="ISP access plan: subscriber profiles, BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, DHCP option 82 (from the file's `access:` section)")
     s.add_argument("file")
     s.add_argument("--json", action="store_true")
-    s.add_argument("--config", action="store_true", help="also print a RouterOS starting point (PPP profiles, PPPoE server, QinQ interfaces)")
+    s.add_argument("--config", action="store_true", help="also print a RouterOS starting point (PPP profiles, PPPoE server, QinQ interfaces, IPv6 pool, RADIUS)")
+    s.add_argument("--limits", action="store_true", help="find how many subscribers the plan can take before the first access error, and which limit is hit")
     s.set_defaults(fn=cmd_access)
 
     s = sub.add_parser("convergence", help="estimate how long each intent is down after a failure, from the timers in the topology (carrier, BFD, OSPF dead, BGP hold, VRRP/CARP)")

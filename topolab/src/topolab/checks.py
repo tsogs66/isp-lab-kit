@@ -180,6 +180,51 @@ def check_access(net: Net) -> list[D]:
         if q.c_vlan_mode == "service" and not q.services:
             out.append(D("warning", "QINQ-NO-SERVICES", "c_vlan_mode is service but no services are listed", "access"))
         out.append(D("info", "QINQ-MTU", "QinQ adds 4 bytes to every frame and PPPoE takes 8 of the payload: carry 1522-byte frames or more on the access network and use PPPoE MTU 1492", "access"))
+    if a.ipv6:
+        i = p.ipv6
+        pool = ipaddress.ip_network(a.ipv6.pool)
+        if a.ipv6.pd_length < pool.prefixlen:
+            out.append(D("error", "IPV6-PD-BIGGER-THAN-POOL", f"pd_length /{a.ipv6.pd_length} is shorter than the pool {a.ipv6.pool}", "access"))
+        elif i["capacity"] < i["subscribers"]:
+            out.append(D("error", "IPV6-POOL-SMALL", f"{a.ipv6.pool} holds {i['capacity']} /{a.ipv6.pd_length} prefixes for {i['subscribers']} subscribers", "access"))
+        elif i["used_pct"] > 80:
+            out.append(D("warning", "IPV6-POOL-TIGHT", f"{i['used_pct']:g}% of the IPv6 pool is used by delegated prefixes: no room to grow", "access"))
+        for b in i["blocks"]:
+            if b["block"] is None and i["capacity"] >= i["subscribers"]:
+                out.append(D("error", "IPV6-NODE-BLOCK", f"{b['node']}: {b['subscribers']} subscribers do not fit as an aligned block in {a.ipv6.pool}", b["node"]))
+        if a.ipv6.pd_length == 64:
+            out.append(D("warning", "IPV6-PD-64", "a /64 per subscriber cannot be subnetted: a home router with guest or IoT networks needs a /60 or /56", "access"))
+        elif a.ipv6.pd_length % 4:
+            out.append(D("info", "IPV6-PD-NIBBLE", f"/{a.ipv6.pd_length} is not on a hex-digit (4 bit) boundary: /48, /52, /56, /60 and /64 are easier to read, route and delegate in reverse DNS", "access"))
+        if pool.version == 6 and not (pool.subnet_of(ipaddress.ip_network("2000::/3")) or pool.subnet_of(ipaddress.ip_network("fc00::/7"))):
+            out.append(D("warning", "IPV6-POOL-NOT-GLOBAL", f"{a.ipv6.pool} is not global unicast (2000::/3) or ULA (fc00::/7)", "access"))
+        elif pool.subnet_of(ipaddress.ip_network("fc00::/7")):
+            out.append(D("info", "IPV6-POOL-ULA", "the pool is ULA: it is not routable on the Internet, subscribers will not reach it", "access"))
+        if a.ipv6.wan != "none" and not a.ipv6.wan_pool:
+            out.append(D("info", "IPV6-NO-WAN-POOL", "no wan_pool: the WAN link of each subscriber uses link-local addressing only", "access"))
+        if a.ipv6.wan_pool and i.get("wan_links", 0) < i["subscribers"]:
+            out.append(D("error", "IPV6-WAN-POOL-SMALL", f"wan_pool {a.ipv6.wan_pool} holds {i.get('wan_links', 0)} /64 links for {i['subscribers']} subscribers", "access"))
+        if a.ipv6.enabled_share < 1 and not a.cgnat:
+            out.append(D("info", "IPV6-NO-CGNAT", "some subscribers are IPv4-only and there is no cgnat plan: they need public IPv4 addresses", "access"))
+    if a.radius:
+        r = p.radius
+        for s in a.radius.servers:
+            if s not in net.nodes:
+                out.append(D("error", "RADIUS-SERVER-MISSING", f"radius server {s!r} is not a node", "access"))
+        if len(a.radius.servers) == 1:
+            out.append(D("warning", "RADIUS-SINGLE", "a single RADIUS server: if it is down nobody can log in, and the BNG cannot start sessions", "access"))
+        if r["capacity_rps"]:
+            if r["login_storm_per_s"] > r["capacity_all_up"]:
+                out.append(D("error", "RADIUS-STORM", f"after a BNG restart {r['sessions']} sessions return in {a.radius.reconnect_window_s} s = {r['login_storm_per_s']:g}/s, "
+                                                      f"above the {r['capacity_all_up']:g}/s the servers can take", "access"))
+            elif len(a.radius.servers) > 1 and r["login_storm_per_s"] > r["capacity_one_down"]:
+                out.append(D("warning", "RADIUS-STORM", f"the login storm of {r['login_storm_per_s']:g}/s is more than the {r['capacity_one_down']:g}/s left when one RADIUS server is down", "access"))
+        else:
+            out.append(D("info", "RADIUS-NO-CAPACITY", f"capacity_rps is not set: the login storm after a restart is {r['login_storm_per_s']:g}/s, check it against the server", "access"))
+        if not a.radius.coa:
+            out.append(D("info", "RADIUS-NO-COA", "CoA is off: a speed change, a fair-use throttle or a kick takes effect only at the next login", "access"))
+        if a.radius.interim_update_s < 60:
+            out.append(D("info", "RADIUS-INTERIM-FAST", f"interim updates every {a.radius.interim_update_s} s = {r['accounting_per_s']:g} accounting packets per second: heavy for a large base", "access"))
     if a.option82 and not any(r["auth"] == "ipoe" for r in p.rows.values()):
         out.append(D("info", "DHCP82-NO-IPOE", "option 82 is set but no profile uses ipoe; PPPoE identifies subscribers by login, not by option 82", "access"))
     return out

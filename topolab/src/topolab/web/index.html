@@ -114,6 +114,8 @@ function drawBody(){
       const c=A.cgnat;
       if(c&&c.subscribers_per_ip!=null)h+=`<p><b>CGNAT</b>: ${c.subscribers_per_ip} subscribers per public address; need ${c.addresses_needed}, have ${c.public_addresses} (${c.headroom_pct}% headroom).</p>`;
       if(A.vlans.length)h+='<table><tr><th>access node</th><th>subscribers</th><th>S-VLAN</th><th>C-VLAN</th></tr>'+A.vlans.map(v=>`<tr><td>${esc(v.node)}</td><td>${v.subscribers}</td><td>${v.s_vlan}</td><td>${v.c_vlan_first!=null?v.c_vlan_first+'-'+v.c_vlan_last:esc(Object.entries(v.services).map(e=>e.join('=')).join(', '))}</td></tr>`).join('')+'</table>';
+      if(A.ipv6&&A.ipv6.pool)h+=`<p><b>IPv6</b>: ${A.ipv6.subscribers} subscribers × /${A.ipv6.pd_length} (${A.ipv6.networks_per_subscriber} networks each) from ${esc(A.ipv6.pool)}, ${A.ipv6.used_pct}% of ${A.ipv6.capacity} prefixes. ${A.ipv6.blocks.map(b=>esc(b.node)+' '+esc(b.block||'does not fit')).join(' · ')}</p>`;
+      if(A.radius&&A.radius.servers)h+=`<p><b>RADIUS</b>: ${A.radius.servers.map(esc).join(', ')}; ${A.radius.accounting_per_s}/s accounting; login storm ${A.radius.login_storm_per_s}/s${A.radius.capacity_rps?' against '+A.radius.capacity_all_up+'/s ('+A.radius.capacity_one_down+'/s with one down)':''}; CoA ${A.radius.coa?'on':'off'}.</p>`;
       if(A.option82.length)h+='<p class="mut">option 82 examples: '+A.option82.map(o=>esc(o.circuit_id)).join(' · ')+'</p>';
       h+='<p class="mut">'+A.notes.map(esc).join('<br>')+'</p>';
     }
