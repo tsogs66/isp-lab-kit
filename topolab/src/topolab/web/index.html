@@ -129,7 +129,7 @@ function drawBody(){
       if(d.bgp&&d.bgp.asn){
         h+=`<p><b>BGP AS ${d.bgp.asn}</b></p><table><tr><th>neighbor</th><th>remote AS</th><th>state</th></tr>`+d.bgp.peers.map(p=>`<tr><td>${esc(p.peer)}</td><td>${p.remote_as}</td><td><span class="pill ${p.state=='Established'?'ok':'error'}">${esc(p.state)}</span></td></tr>`).join('')+'</table>';
         const px=Object.entries(d.bgp.prefixes);
-        if(px.length)h+='<table><tr><th>BGP prefix</th><th>AS path</th></tr>'+px.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v.as_path.join(' ')||'local')}</td></tr>`).join('')+'</table>';
+        if(px.length)h+='<table><tr><th>BGP prefix</th><th>AS path</th><th>communities</th></tr>'+px.map(([k,v])=>`<tr><td>${esc(k)}</td><td>${esc(v.as_path.join(' ')||'local')}</td><td>${esc((v.communities||[]).join(' '))}</td></tr>`).join('')+'</table>';
       }
     }
   }else if(tab=='scen'){

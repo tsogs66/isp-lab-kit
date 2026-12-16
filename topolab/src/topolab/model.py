@@ -361,6 +361,14 @@ class BgpNeighbor(Base):
             if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
                 raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
         return list(dict.fromkeys(v))
+    remove_private_as: bool = Field(False, description="eBGP: when what we send carries only private AS numbers (64512-65534, 4200000000-4294967294), "
+                                    "strip them before adding our own AS: a provider hides its customers' private ASNs from the Internet")
+    allow_as_in: int = Field(0, ge=0, le=10, description="accept routes that already contain our own AS up to this many times (0 = reject, the loop check). "
+                             "Needed by sites of one customer that share an AS number across a provider (hub and spoke over a VPN)")
+    import_deny_communities: list[str] = Field(default_factory=list, description="refuse routes from this neighbour that carry any of these communities")
+    export_deny_communities: list[str] = Field(default_factory=list, description="never send this neighbour routes that carry any of these communities")
+    community_scrub: bool = Field(False, description="remove every community from routes sent to this neighbour (then add `community`): ISPs "
+                                  "scrub customer tags so they do not leak to peers")
     weight: int = Field(0, ge=0, le=65535, description="Cisco/FRR-style weight of routes learned from this neighbour: local to this router, "
                         "higher wins and is checked before local-pref (use it for a per-router override)")
     max_prefix: Optional[int] = Field(None, ge=1, description="accept at most this many prefixes from this neighbour; past it the session is torn down "
@@ -372,6 +380,14 @@ class BgpNeighbor(Base):
     @classmethod
     def _peer(cls, v):
         return _ip_addr(v)
+
+    @field_validator("import_deny_communities", "export_deny_communities")
+    @classmethod
+    def _dc(cls, v):
+        for c in v:
+            if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
+                raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
+        return list(dict.fromkeys(v))
 
     @field_validator("import_deny", "export_deny")
     @classmethod
@@ -411,6 +427,11 @@ class Bgp(Base):
     community_local_pref: dict[str, int] = Field(
         default_factory=dict, description="set local-pref on routes that carry a community, e.g. {\"65001:80\": 80}: a customer tags its backup link "
         "and the provider ranks it lower. Overrides the neighbour's local_pref; on iBGP each router applies its own table")
+    community_prepend: dict[str, int] = Field(
+        default_factory=dict, description="service communities this AS offers: routes that arrive carrying the key are sent to eBGP neighbours with our AS "
+        "prepended this many extra times, e.g. {\"65001:3\": 3}. A customer tags a prefix to steer traffic away without asking for a config change")
+    accept_blackhole: bool = Field(False, description="remote-triggered blackhole: a route that carries the well-known blackhole community 65535:666 "
+                                   "is installed as a discard route here, so a customer under attack can ask its provider to drop traffic to one prefix")
     always_compare_med: bool = Field(False, description="compare MED between routes from different neighbouring ASes too (default: only within one AS)")
     ebgp_distance: int = Field(20, ge=1, le=255, description="administrative distance of eBGP routes (default 20)")
     ibgp_distance: int = Field(200, ge=1, le=255, description="administrative distance of iBGP routes (default 200)")
@@ -430,6 +451,16 @@ class Bgp(Base):
                 raise ValueError(f"community_local_pref key {k!r}: use ASN:value like 65001:80")
             if not 0 <= lp <= 4294967295:
                 raise ValueError("local-pref must be 0..4294967295")
+        return v
+
+    @field_validator("community_prepend")
+    @classmethod
+    def _cp(cls, v):
+        for k, n in v.items():
+            if not re.fullmatch(r"\d{1,10}:\d{1,5}", k):
+                raise ValueError(f"community_prepend key {k!r}: use ASN:value like 65001:3")
+            if not 1 <= n <= 10:
+                raise ValueError("community_prepend count must be 1..10")
         return v
 
     @field_validator("redistribute_deny")

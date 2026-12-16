@@ -23,9 +23,11 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `BGP-AGGREGATE-DUP` | warning | …: bgp aggregate … is listed more than once |
 | `BGP-AGGREGATE-INACTIVE` | warning | …: aggregate … is not originated: no more-specific route is in its BGP table |
 | `BGP-ASN-MISMATCH` | error | …: neighbor … is configured as AS… but … is AS… |
+| `BGP-BLACKHOLE-NOT-ACCEPTED` | warning | a neighbor attaches the blackhole community 65535:666 but no router has accept_blackhole: nothing will drop that traffic |
 | `BGP-CLUSTER-NO-RR` | warning | …: cluster_id is set but no neighbor is a route_reflector_client, so this router is not a reflector |
 | `BGP-COMMUNITY-UNUSED` | warning | …: community_local_pref … matches nothing: no neighbor in the topology attaches the community … |
 | `BGP-DUP-PEER` | error | …: neighbor … is configured more than once |
+| `BGP-EBGP-ONLY-OPTION` | warning | …: … on iBGP neighbor … does nothing: the AS path is not changed or checked inside an AS |
 | `BGP-IBGP-NOT-FULL-MESH` | warning | … and … are in the same iBGP group (AS…) but have no session between them: routes one learns over iBGP are not passed to the other. Peer them directly (full mesh) or make a router between them a route reflector |
 | `BGP-LEAK-RISK` | warning | … has … BGP sessions and no relationship or export filter on …: it may re-advertise one neighbour's routes to another and become an unintended transit |
 | `BGP-LOOPBACK-DOWN` | error | …: neighbor … is …, not on a shared segment: … |

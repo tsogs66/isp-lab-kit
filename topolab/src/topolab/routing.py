@@ -38,6 +38,9 @@ class Rt:
     tag: Optional[int] = None           # static routes: the route tag
 
 
+BLACKHOLE = "65535:666"        # RFC 7999
+
+
 @dataclass
 class Trace:
     ok: bool
@@ -458,6 +461,10 @@ class Router:
                                             ("intra", "inter", "external1", "external")[cls], btag.get(pfx)))
 
     @staticmethod
+    def _private_as(asn: int) -> bool:
+        return 64512 <= asn <= 65534 or 4200000000 <= asn <= 4294967294
+
+    @staticmethod
     def _bgp_better(k, cur, always_med=False):
         """Weight, local-pref, AS-path length, then MED (only between routes from the same neighbouring AS, or always with always_compare_med),
         then eBGP over iBGP, then lowest address. k = (-weight, -local_pref, path length, internal, address, med, neighbouring AS)."""
@@ -532,18 +539,24 @@ class Router:
                         newcl = (clist | {cid_a}) if internal and from_ibgp else (clist if internal else frozenset())
                         if internal and cid_b in newcl:
                             continue                     # reflection loop: this route already passed through our cluster
-                        if covered(pfx, nb_a.export_deny):
+                        if covered(pfx, nb_a.export_deny) or (comms & set(nb_a.export_deny_communities)):
                             continue
                         if any(ag.summary_only and pfx != ipaddress.ip_network(ag.prefix) and pfx.version == ipaddress.ip_network(ag.prefix).version
                                and pfx.subnet_of(ipaddress.ip_network(ag.prefix)) for ag in cfg[a].aggregates):
                             continue                     # summary-only: the more-specifics stay inside
                         if rel_from in ("provider", "peer") and nb_a.relationship in ("provider", "peer"):
                             continue
-                        newpath = path if internal else (cfg[a].asn,) * (1 + nb_a.prepend) + path
-                        if (not internal and cfg[b].asn in newpath) or covered(pfx, nb_b.import_deny):
+                        if internal:
+                            newpath = path
+                        else:
+                            base = () if (nb_a.remove_private_as and path and all(self._private_as(x) for x in path)) else path
+                            extra = max((cfg[a].community_prepend.get(c, 0) for c in comms), default=0)
+                            newpath = (cfg[a].asn,) * (1 + nb_a.prepend + extra) + base
+                        newcomms = (frozenset() if nb_a.community_scrub else comms) | frozenset(nb_a.community)
+                        if (not internal and newpath.count(cfg[b].asn) > nb_b.allow_as_in) or covered(pfx, nb_b.import_deny) \
+                                or (newcomms & set(nb_b.import_deny_communities)):
                             continue
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
-                        newcomms = comms | frozenset(nb_a.community)
                         lp = next((cfg[b].community_local_pref[c] for c in sorted(newcomms) if c in cfg[b].community_local_pref), nb_b.local_pref)
                         k = (-nb_b.weight, -lp, len(newpath), int(internal), ipaddress.ip_address(via),
                              0 if internal else nb_a.med, None if internal else newpath[0])
@@ -576,10 +589,13 @@ class Router:
                 break
         self.bgp_best = best
         for n in nodes:
-            for pfx, (path, via, _rel, _frm, ib, _fc, _cm, _cl) in best[n].items():
+            for pfx, (path, via, _rel, _frm, ib, _fc, cm, _cl) in best[n].items():
                 if via is None:
                     continue
                 dist = self.net.nodes[n].bgp.ibgp_distance if ib else self.net.nodes[n].bgp.ebgp_distance
+                if self.net.nodes[n].bgp.accept_blackhole and BLACKHOLE in cm:
+                    self.rib[n].append(Rt(pfx, None, None, dist, len(path), "bgp", None, "discard"))      # remote-triggered blackhole
+                    continue
                 self.rib[n].append(Rt(pfx, via, None, dist, len(path), "bgp"))
                 extra = self.net.nodes[n].bgp.maximum_paths - 1
                 if extra > 0:
@@ -801,7 +817,7 @@ class Router:
         peers = [{"peer": nb.peer, "remote_as": nb.remote_as,
                   "state": "Idle (max-prefix exceeded)" if (node, nb.peer) in self.bgp_maxprefix else "Established" if nb.peer in up else "Idle"}
                  for nb in n.bgp.neighbors]
-        paths = {str(p): {"as_path": list(v[0]), "via": v[1]} for p, v in self.bgp_best.get(node, {}).items()}
+        paths = {str(p): {"as_path": list(v[0]), "via": v[1], "communities": sorted(v[6])} for p, v in self.bgp_best.get(node, {}).items()}
         return {"asn": n.bgp.asn, "peers": peers, "prefixes": paths}
 
     # ------------------------------------------------------------ end to end

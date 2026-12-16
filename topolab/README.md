@@ -30,6 +30,7 @@ topolab convergence examples/bgp-multihome.topology.yaml --fail-node isp-a   # h
 topolab access    examples/isp-access.topology.yaml       # ISP plan: BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, option 82 (--config adds a RouterOS starting point)
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
+topolab routes    examples/bgp-policy.topology.yaml --node upstream   # BGP policy: community-triggered prepend, private-AS removal, community scrub, blackhole community
 topolab trace     examples/ibgp-loopback.topology.yaml pc1 pc2 --explain   # iBGP between loopbacks, route reflector with a cluster id, an NSSA area
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents (incl. latency and bandwidth targets and round-trip changes), diagnostics, SPOFs (exit 1 on a regression; good for review)
