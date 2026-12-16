@@ -474,6 +474,13 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
         if not any(p != agn and p.version == agn.version and p.subnet_of(agn) for p in held):
             out.append(D("warning", "BGP-AGGREGATE-INACTIVE", f"{n.name}: aggregate {ag.prefix} is not originated: no more-specific route is in its BGP table", n.name))
     sessions = rt.bgp_sessions.get(n.name, [])
+    peers = [nb.peer for nb in b.neighbors]
+    for p_ in sorted({x for x in peers if peers.count(x) > 1}):
+        out.append(D("error", "BGP-DUP-PEER", f"{n.name}: neighbor {p_} is configured more than once", n.name))
+    sent = {c for x in net.nodes.values() if x.bgp for nb in x.bgp.neighbors for c in nb.community}
+    for c in b.community_local_pref:
+        if c not in sent:
+            out.append(D("warning", "BGP-COMMUNITY-UNUSED", f"{n.name}: community_local_pref {c} matches nothing: no neighbor in the topology attaches the community {c}", n.name))
     for nb in b.neighbors:
         if nb.route_reflector_client and nb.remote_as != b.asn:
             out.append(D("warning", "BGP-RR-EBGP", f"{n.name}: neighbor {nb.peer} is AS{nb.remote_as}, a different AS from AS{b.asn}: route_reflector_client "

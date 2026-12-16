@@ -82,3 +82,17 @@ def test_parallel_sessions_between_two_routers_keep_their_own_settings():
     p = next(n for n in nodes if n["name"] == "p")
     p["bgp"]["neighbors"][1]["local_pref"] = 200                     # prefer the second link
     assert via(build(nodes, links)) == {"10.0.2.1"}
+
+
+def test_a_community_nobody_attaches_is_flagged():
+    assert "BGP-COMMUNITY-UNUSED" in codes(*dual_homed(tag_backup=False))
+    assert "BGP-COMMUNITY-UNUSED" not in codes(*dual_homed())
+
+
+def test_the_same_bgp_peer_twice_is_an_error():
+    nodes, links = dual_homed()
+    p = next(n for n in nodes if n["name"] == "p")
+    p["bgp"]["neighbors"].append(dict(p["bgp"]["neighbors"][0]))
+    from topolab.checks import validate
+    assert [d.code for d in validate(from_dict({"nodes": nodes, "links": links}))].count("BGP-DUP-PEER") == 1
+    assert "BGP-DUP-PEER" not in codes(*dual_homed())
