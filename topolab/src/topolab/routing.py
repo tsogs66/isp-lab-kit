@@ -109,6 +109,11 @@ class Router:
                     for o in state.owned.get(seg, ()):
                         if o.node == n and o.iface == pf.iface:
                             self.published.setdefault(tgt, []).append((o.ip, pf.proto, pf.port))
+        for n, nd in self.net.nodes.items():
+            for sn in nd.nat_static:
+                tgt = next((m for m, ips in self.ips.items() if sn.inside in ips), None)
+                if tgt is not None and self._static_in(n, sn.outside) is not None:
+                    self.published.setdefault(tgt, []).append((sn.outside, None, None))
         base = {n: self._base_rib(n) for n in self.alive}
         self.bgp_sessions, self.bgp_best, self.bgp_maxprefix = {}, {}, {}
         self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
@@ -804,7 +809,7 @@ class Router:
         return n.acl_default == "permit"
 
     # ------------------------------------------------------------ forwarding
-    def forward(self, node, src_ip, dst_ip, proto=None, port=None, skip_acl=frozenset()) -> Trace:
+    def forward(self, node, src_ip, dst_ip, proto=None, port=None, skip_acl=frozenset(), reply=False) -> Trace:
         t = Trace(False, hops=[node], src_ip=src_ip)
         cur = node
         in_seg = None
@@ -813,6 +818,9 @@ class Router:
             if pf is not None:
                 t.dnats.append((cur, dst_ip, pf.to))
                 dst_ip, port = pf.to, pf.to_port or port
+            elif cur != node and not reply and (sn := self._static_in(cur, dst_ip)) is not None:
+                t.dnats.append((cur, dst_ip, sn.inside))
+                dst_ip = sn.inside
             if dst_ip in self.ips.get(cur, ()) and (cur == node or self._is_master(cur, dst_ip)):
                 t.ok, t.delivered_to = True, cur
                 return t
@@ -843,7 +851,11 @@ class Router:
                         return t
                     t.acl_nodes.add(cur)
             egress = next((o for o in self.st.owned.get(seg, ()) if o.node == cur and not o.vip), None)
-            if egress and egress.iface in self.net.nodes[cur].nat and t.src_ip != egress.ip and self._nat_applies(cur, egress.iface, t.src_ip, dst_ip):
+            sn = next((x for x in self.net.nodes[cur].nat_static if egress and x.iface == egress.iface and x.inside == t.src_ip), None) if cur != node else None
+            if sn is not None and self._static_in(cur, sn.outside) is not None:
+                t.nats.append((cur, t.src_ip))
+                t.src_ip = sn.outside
+            elif egress and egress.iface in self.net.nodes[cur].nat and t.src_ip != egress.ip and self._nat_applies(cur, egress.iface, t.src_ip, dst_ip):
                 t.nats.append((cur, t.src_ip))
                 t.src_ip = egress.ip
             if nxt == cur:
@@ -870,6 +882,14 @@ class Router:
             if (e.src == "any" or s in ipaddress.ip_network(e.src, strict=False)) and (e.dst == "any" or d in ipaddress.ip_network(e.dst, strict=False)):
                 return False
         return True
+
+    def _static_in(self, node, dst_ip):
+        """The static 1:1 NAT entry of `node` whose public address is `dst_ip` (and is really one of its addresses on that interface), if any."""
+        for sn in self.net.nodes[node].nat_static:
+            if sn.outside == dst_ip and any(o.node == node and o.iface == sn.iface and o.ip == dst_ip
+                                            for seg in self.st.attach.get(node, ()) for o in self.st.owned.get(seg, ())):
+                return sn
+        return None
 
     def _dnat(self, node, dst_ip, proto, port):
         """The port-forward rule of `node` that matches a packet for dst_ip:port, if any."""
@@ -933,7 +953,7 @@ class Router:
         if not self.ips.get(dst):
             return Verdict(False, f"{dst} has no L3 address attached to any live link")
         reason, fail = "", None
-        pub = [ip for ip, p, pt in self.published.get(dst, ()) if port == pt and (proto or "tcp") == p]
+        pub = [ip for ip, p, pt in self.published.get(dst, ()) if p is None or (port == pt and (proto or "tcp") == p)]
         for dst_ip in sorted(self.ips[dst]) + sorted(set(pub)):
             f = self.forward(src, None, dst_ip, proto, port)
             if not f.ok or f.delivered_to != dst:
@@ -954,7 +974,7 @@ class Router:
         for _ in range(len(nats) + 1):
             if target is None:
                 return False, "source has no address on the egress interface", [], None
-            t = self.forward(cur_node, dst_ip, target, skip_acl=frozenset(fwd.acl_nodes))
+            t = self.forward(cur_node, dst_ip, target, skip_acl=frozenset(fwd.acl_nodes), reply=True)
             if not t.ok:
                 return False, f"reply path: {t.reason}", t.hops, (dict(t.fail, leg="reply") if t.fail else None)
             if nats and t.delivered_to == nats[-1][0]:

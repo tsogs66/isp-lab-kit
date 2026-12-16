@@ -1,0 +1,25 @@
+# Static 1:1 NAT: the mail server owns the public address 203.0.113.60 (both directions), every other inside host shares the firewall's
+# masquerade address. Try `topolab trace examples/static-nat.topology.yaml internet mail` and `topolab config fw --vendor vyos`.
+meta:
+  name: static-nat
+  description: one public address per inside server (nat_static) next to ordinary masquerade
+
+nodes:
+  - name: fw
+    role: firewall
+    nat: [wan]
+    nat_static:
+      - {iface: wan, outside: 203.0.113.60, inside: 10.0.0.10, comment: mail server}
+    acl_default: deny
+    acl:
+      - {action: permit, dst: 10.0.0.10, proto: tcp, port: 25, comment: SMTP to the mail server}
+      - {action: permit, src: 10.0.0.0/24}
+    interfaces:
+      - {name: wan, addresses: [203.0.113.1/24, 203.0.113.60/24]}
+      - {name: lan, addresses: [10.0.0.1/24]}
+  - {name: mail, role: server, gateway: 10.0.0.1, interfaces: [{name: eth0, addresses: [10.0.0.10/24]}]}
+  - {name: internet, role: client, gateway: 203.0.113.1, interfaces: [{name: eth0, addresses: [203.0.113.50/24]}]}
+
+links:
+  - {id: wan, a: "internet:eth0", b: "fw:wan"}
+  - {id: lan, a: "fw:lan", b: "mail:eth0"}

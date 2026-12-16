@@ -1538,6 +1538,14 @@
           "title": "Nat Exempt",
           "type": "array"
         },
+        "nat_static": {
+          "description": "static 1:1 NAT: one public address per inside host, in both directions (see `StaticNat`)",
+          "items": {
+            "$ref": "#/$defs/StaticNat"
+          },
+          "title": "Nat Static",
+          "type": "array"
+        },
         "port_forwards": {
           "description": "destination NAT: publish an inside server on one of this node's addresses",
           "items": {
@@ -2307,6 +2315,39 @@
         "port"
       ],
       "title": "Service",
+      "type": "object"
+    },
+    "StaticNat": {
+      "additionalProperties": false,
+      "description": "Static 1:1 NAT: `outside` (an address on `iface`) and `inside` stand for each other. Anything sent to `outside` reaches `inside` on every port,\nand `inside` is seen as `outside` when it talks out through `iface`. It is used instead of masquerade for that host.",
+      "properties": {
+        "iface": {
+          "description": "interface of this node that faces the outside; `outside` must be one of its addresses",
+          "title": "Iface",
+          "type": "string"
+        },
+        "outside": {
+          "description": "the public address of the inside host (IPv4)",
+          "title": "Outside",
+          "type": "string"
+        },
+        "inside": {
+          "description": "the inside host's real address (IPv4)",
+          "title": "Inside",
+          "type": "string"
+        },
+        "comment": {
+          "default": "",
+          "title": "Comment",
+          "type": "string"
+        }
+      },
+      "required": [
+        "iface",
+        "outside",
+        "inside"
+      ],
+      "title": "StaticNat",
       "type": "object"
     },
     "StpConfig": {

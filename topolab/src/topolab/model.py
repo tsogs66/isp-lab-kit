@@ -646,6 +646,28 @@ class PortForward(Base):
     _v_to = field_validator("to")(_ip_addr)
 
 
+class StaticNat(Base):
+    """Static 1:1 NAT: `outside` (an address on `iface`) and `inside` stand for each other. Anything sent to `outside` reaches `inside` on every port,
+    and `inside` is seen as `outside` when it talks out through `iface`. It is used instead of masquerade for that host."""
+    iface: str = Field(description="interface of this node that faces the outside; `outside` must be one of its addresses")
+    outside: str = Field(description="the public address of the inside host (IPv4)")
+    inside: str = Field(description="the inside host's real address (IPv4)")
+    comment: str = ""
+
+    @model_validator(mode="after")
+    def _v4(self):
+        for k in ("outside", "inside"):
+            try:
+                a = ipaddress.ip_address(getattr(self, k))
+            except ValueError as e:
+                raise ValueError(f"nat_static {k}: not an IP address: {getattr(self, k)!r}") from e
+            if a.version != 4:
+                raise ValueError(f"nat_static {k}: {a} is IPv6; static NAT is IPv4 only (IPv6 normally needs no NAT)")
+        if self.outside == self.inside:
+            raise ValueError("nat_static: outside and inside are the same address, so nothing is translated")
+        return self
+
+
 class BfdConfig(Base):
     """BFD timers of this node, used by every BFD session (OSPF `bfd`, BGP neighbour `bfd`). The pair negotiates the slower interval."""
     interval_ms: int = Field(300, ge=10, le=60000, description="transmit interval; detection time = the slower of the two ends' intervals x the multiplier")
@@ -674,6 +696,7 @@ class Node(Base):
                                                 "e.g. {wan: [10.0.1.0/24]}: other sources leave with their own address (or are dropped upstream). An interface with no entry masquerades everything")
     nat_exempt: list[NatExempt] = Field(default_factory=list, description="traffic that is never masqueraded (matched on source and destination), checked before `nat`: "
                                         "site-to-site VPN and partner traffic that must keep its real address")
+    nat_static: list[StaticNat] = Field(default_factory=list, description="static 1:1 NAT: one public address per inside host, in both directions (see `StaticNat`)")
     port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"
