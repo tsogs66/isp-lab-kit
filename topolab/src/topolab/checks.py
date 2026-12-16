@@ -45,7 +45,13 @@ def check_refs(net: Net) -> list[D]:
                 used_ends[(node, ifn)] = li.id
         if li.a_node == li.b_node and li.a_if == li.b_if:
             out.append(D("error", "REF-SELF-LINK", f"link {li.id} connects a port to itself", li.id))
+    for kind, items in (("ha_group", net.t.ha_groups), ("scenario", net.t.scenarios)):
+        names = [x.name for x in items]
+        for d in sorted({x for x in names if names.count(x) > 1}):
+            out.append(D("error", "REF-DUP-NAME", f"{kind} name {d!r} is used more than once", d))
     for g in net.t.ha_groups:
+        for m in sorted({x for x in g.members if g.members.count(x) > 1}):
+            out.append(D("error", "REF-HA-DUP-MEMBER", f"ha_group {g.name}: {m} is listed more than once", g.name))
         for m in g.members:
             if m not in net.nodes:
                 out.append(D("error", "REF-HA-MEMBER", f"ha_group {g.name}: unknown node {m!r}", g.name))
