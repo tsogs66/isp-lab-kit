@@ -54,6 +54,15 @@ def auto_ospf_cost(topo, node, iface):
     return None
 
 
+def ospf_iface(node, iface):
+    """(network type, DR priority) of an interface of `node` (a Node object): an SVI is `svi<vlan>`, a subinterface uses its parent's settings."""
+    if iface.startswith("svi") and iface[3:].isdigit():
+        s = next((x for x in node.svis if x.vlan == int(iface[3:])), None)
+    else:
+        s = next((x for x in node.interfaces if x.name == iface or x.name == iface.rsplit(".", 1)[0]), None)
+    return (s.ospf_network, s.ospf_priority) if s is not None else ("broadcast", 1)
+
+
 def ospf_cost(topo, node, iface, obj):
     """Effective cost of an interface object: what the user set, else the auto-cost, else 10."""
     if obj is None:

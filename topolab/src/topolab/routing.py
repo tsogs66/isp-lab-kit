@@ -309,6 +309,48 @@ class Router:
     def _ospf_stub(self, node, area):
         return area in self.net.nodes[node].ospf.stub_areas
 
+    def _ospf_if(self, node, iface):
+        """(network type, priority) of `iface` on `node`."""
+        from .pathmetrics import ospf_iface
+        return ospf_iface(self.net.nodes[node], iface)
+
+    def ospf_segments(self):
+        """Every IPv4 subnet where two or more live OSPF routers meet, with each router's interface, network type, priority and router id."""
+        out = []
+        ospf = {n for n in self.alive if self.net.nodes[n].ospf and self.net.nodes[n].ospf.enabled}
+        for seg, members in self.st.members.items():
+            nets = {}
+            for o in self.st.owned.get(seg, ()):
+                if o.node in ospf and o.net and not o.vip and ipaddress.ip_network(o.net).version == 4:
+                    nets.setdefault(o.net, {})[o.node] = o.iface
+            for net, who in sorted(nets.items()):
+                if len(who) < 2:
+                    continue
+                rows = []
+                for node, iface in sorted(who.items()):
+                    kind, prio = self._ospf_if(node, iface)
+                    rows.append({"node": node, "iface": iface, "network": kind, "priority": prio, "router_id": str(self.ospf_router_id(node))})
+                out.append({"net": net, "routers": rows})
+        return out
+
+    @staticmethod
+    def ospf_election(routers):
+        """(DR, BDR) node names among the broadcast routers of one subnet: highest priority, then highest router id; priority 0 never qualifies."""
+        cand = sorted((r for r in routers if r["network"] == "broadcast" and r["priority"] > 0),
+                      key=lambda r: (-r["priority"], [-int(x) for x in r["router_id"].split(".")]))
+        return (cand[0]["node"] if cand else None, cand[1]["node"] if len(cand) > 1 else None)
+
+    def _dr_possible(self, seg, net) -> bool:
+        """On a broadcast subnet at least one router must be eligible for DR, or the routers stay at 2-way and never exchange routes."""
+        key = (seg, net)
+        memo = self.__dict__.setdefault("_dr_memo", {})
+        if key not in memo:
+            rs = [(o.node, o.iface) for o in self.st.owned.get(seg, ()) if o.net == net and not o.vip and o.node in self.net.nodes
+                  and self.net.nodes[o.node].ospf and self.net.nodes[o.node].ospf.enabled]
+            kinds = [self._ospf_if(n, i) for n, i in rs]
+            memo[key] = len(rs) < 2 or any(k == "point-to-point" for k, _ in kinds) or any(p > 0 for _, p in kinds)
+        return memo[key]
+
     def _ospf_timers(self, node):
         cfg = self.net.nodes[node].ospf
         return cfg.hello_interval, cfg.dead_interval
@@ -340,7 +382,8 @@ class Router:
                                 and nets_a[o.net] not in self.net.nodes[a].ospf.passive_interfaces and o.iface not in self.net.nodes[b].ospf.passive_interfaces \
                                 and self._ospf_flavor(a, self._ospf_area(a, o.net)) == self._ospf_flavor(b, self._ospf_area(a, o.net)) \
                                 and self._ospf_timers(a) == self._ospf_timers(b) \
-                                and self.net.nodes[a].ospf.auth_key == self.net.nodes[b].ospf.auth_key:
+                                and self.net.nodes[a].ospf.auth_key == self.net.nodes[b].ospf.auth_key \
+                                and self._dr_possible(seg, o.net):
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         if not adj:

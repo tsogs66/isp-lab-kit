@@ -971,6 +971,24 @@
           "title": "Ospf Cost",
           "type": "integer"
         },
+        "ospf_network": {
+          "default": "broadcast",
+          "description": "OSPF network type of this interface. broadcast elects a DR/BDR on the subnet; point-to-point has no election and suits a link with exactly two routers. Both ends should agree",
+          "enum": [
+            "broadcast",
+            "point-to-point"
+          ],
+          "title": "Ospf Network",
+          "type": "string"
+        },
+        "ospf_priority": {
+          "default": 1,
+          "description": "OSPF router priority for the DR/BDR election on a broadcast subnet: the highest wins, ties go to the highest router id; 0 means this interface never becomes DR or BDR",
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Ospf Priority",
+          "type": "integer"
+        },
         "subinterfaces": {
           "items": {
             "$ref": "#/$defs/SubInterface"
@@ -2624,6 +2642,24 @@
           "maximum": 65535,
           "minimum": 1,
           "title": "Ospf Cost",
+          "type": "integer"
+        },
+        "ospf_network": {
+          "default": "broadcast",
+          "description": "OSPF network type of this interface. broadcast elects a DR/BDR on the subnet; point-to-point has no election and suits a link with exactly two routers. Both ends should agree",
+          "enum": [
+            "broadcast",
+            "point-to-point"
+          ],
+          "title": "Ospf Network",
+          "type": "string"
+        },
+        "ospf_priority": {
+          "default": 1,
+          "description": "OSPF router priority for the DR/BDR election on a broadcast subnet: the highest wins, ties go to the highest router id; 0 means this interface never becomes DR or BDR",
+          "maximum": 255,
+          "minimum": 0,
+          "title": "Ospf Priority",
           "type": "integer"
         }
       },

@@ -35,6 +35,7 @@ vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (defau
 | `type: loopback` | a virtual interface on no cable, always up: only `addresses` (use a /32). It is a connected route, goes into OSPF like any network, and is what iBGP sessions peer between (`update_source`) |
 | `lag: <name>` on a physical port | makes it a member; its own L2/L3 config is ignored |
 | `ospf_cost` (default 10; also on `svis`) | OSPF cost of sending out of this interface; subinterfaces use their parent's. Costs add up along a path and the cheapest total wins |
+| `ospf_network` (`broadcast` default, `point-to-point`; also on `svis`), `ospf_priority` (default 1, 0-255) | OSPF network type and DR priority. On a broadcast subnet the DR is the highest priority, then the highest router id; the next one is the BDR; priority 0 never qualifies. If every router on a subnet has priority 0 there is no DR and they exchange no routes (also in the simulation). Point-to-point suits a link of exactly two routers and has no election. Ends should agree on the type; checks report mismatches, point-to-point on a shared subnet and the election result |
 | `speed` (Mbit/s), `mtu`, `media` (rj45 sfp sfp+ sfp28 qsfp pon), `shutdown` | physical attributes, compared across each cable |
 
 Bridged ports carry no L3; put the management/SVI address in node `svis[{vlan, addresses, vips}]`.

@@ -453,6 +453,12 @@ def _ospf_ifaces(cx) -> dict:
             s["auth"] = n.ospf.auth_key
         if n.ospf.bfd:
             s["bfd"] = True
+        from .pathmetrics import ospf_iface
+        kind, prio = ospf_iface(n, x.parent)
+        if kind != "broadcast":
+            s["network"] = kind
+        if prio != 1:
+            s["priority"] = prio
         if s:
             out[d] = s
     return out
@@ -560,6 +566,10 @@ def _vyos(cx: _Ctx) -> Config:
         for d, s in _ospf_ifaces(cx).items():
             if "cost" in s:
                 ln.append(f"set protocols ospf interface {d} cost {s['cost']}")
+            if "network" in s:
+                ln.append(f"set protocols ospf interface {d} network point-to-point")
+            if "priority" in s:
+                ln.append(f"set protocols ospf interface {d} priority {s['priority']}")
             if "hello" in s:
                 ln.append(f"set protocols ospf interface {d} hello-interval {s['hello']}")
             if "dead" in s:
@@ -807,8 +817,17 @@ def _ros(cx: _Ctx) -> Config:
             ln.append(f"/routing ospf area add name={'backbone' if a == '0' else 'area' + a} area-id={_dotted(a)} instance=ospf1"
                       + (" type=stub" if a in n.ospf.stub_areas else " type=nssa" if a in n.ospf.nssa_areas else ""))
         costs = {net: c for _d, net, c in _ospf_costs(cx)}
+        from .pathmetrics import ospf_iface
+        types = {}
+        for x in cx.l3:
+            if x.addrs:
+                kind, prio = ospf_iface(n, x.parent)
+                if (kind, prio) != ("broadcast", 1):
+                    types[str(ipaddress.ip_interface(x.addrs[0]).network)] = (kind, prio)
         ln += [f"/routing ospf interface-template add area={'backbone' if _area_of(n, p) == '0' else 'area' + _area_of(n, p)} networks={p}"
                + (f" cost={costs[p]}" if p in costs else "")
+               + (" type=ptp" if types.get(p, ("",))[0] == "point-to-point" else "")
+               + (f" priority={types[p][1]}" if p in types and types[p][1] != 1 else "")
                + (f" auth=md5 auth-id=1 auth-key={n.ospf.auth_key}" if n.ospf.auth_key else "") for p in nets]
     if n.ospf and n.ospf.enabled and n.ospf.redistribute_deny:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
@@ -1088,6 +1107,10 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(f"interface {d}")
             if "cost" in s:
                 ln.append(f" ip ospf cost {s['cost']}")
+            if "network" in s:
+                ln.append(" ip ospf network point-to-point")
+            if "priority" in s:
+                ln.append(f" ip ospf priority {s['priority']}")
             if "hello" in s:
                 ln.append(f" ip ospf hello-interval {s['hello']}")
             if "dead" in s:
