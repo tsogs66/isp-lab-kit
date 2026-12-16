@@ -10,8 +10,8 @@ import yaml
 from . import __version__
 from .checks import validate
 from .export import dump_containerlab, to_mermaid
-from .importers import vlans_from_ipplan
-from .loader import TopologyError, load
+from .importers import from_cml, from_containerlab, from_netbox, vlans_from_ipplan
+from .loader import TopologyError, from_dict, load
 from .model import json_schema
 from .net import Net
 from .reach import blast, run_scenarios
@@ -819,6 +819,41 @@ def cmd_schema(a) -> int:
     return 0
 
 
+def cmd_import_lab(a) -> int:
+    """import-clab / import-cml / import-netbox: write a topology.yaml skeleton and say what could not be mapped."""
+    import json as _json
+    try:
+        if a.cmd == "import-clab":
+            res = from_containerlab(open(a.path).read())
+        elif a.cmd == "import-cml":
+            res = from_cml(open(a.path).read())
+        else:
+            def load_json(p):
+                return _json.load(open(p)) if p else None
+            res = from_netbox(load_json(a.devices), load_json(a.interfaces), load_json(a.cables), load_json(a.ip_addresses), load_json(a.vlans))
+    except (OSError, ValueError, KeyError) as e:
+        print(f"import failed: {e}", file=sys.stderr)
+        return 2
+    text = res.yaml()
+    if a.output:
+        open(a.output, "w").write(text)
+    else:
+        print(text)
+    for n in res.notes:
+        print(f"note: {n}", file=sys.stderr)
+    try:
+        topo = from_dict(res.topology)
+    except TopologyError as e:
+        print(f"the imported skeleton does not load as a topology: {e}", file=sys.stderr)
+        return 1
+    if a.check:
+        ds = validate(topo)
+        for d in ds:
+            print(f"{d.level.upper():5} {d.code}: {d.message}", file=sys.stderr)
+        return 1 if any(d.level == "error" for d in ds) else 0
+    return 0
+
+
 def cmd_import_ipplan(a) -> int:
     print(yaml.safe_dump({"vlans": vlans_from_ipplan(a.path)}, sort_keys=False))
     return 0
@@ -1026,6 +1061,22 @@ def main(argv=None) -> int:
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_schema)
+
+    for cmd, h in (("import-clab", "Containerlab .clab.yml -> topology.yaml skeleton"), ("import-cml", "CML 2 lab YAML -> topology.yaml skeleton")):
+        s = sub.add_parser(cmd, help=h)
+        s.add_argument("path")
+        s.add_argument("-o", "--output")
+        s.add_argument("--check", action="store_true", help="run validate on the result")
+        s.set_defaults(fn=cmd_import_lab)
+    s = sub.add_parser("import-netbox", help="NetBox REST API dumps (JSON) -> topology.yaml skeleton")
+    s.add_argument("--devices", required=True)
+    s.add_argument("--interfaces", required=True)
+    s.add_argument("--cables", required=True)
+    s.add_argument("--ip-addresses")
+    s.add_argument("--vlans")
+    s.add_argument("-o", "--output")
+    s.add_argument("--check", action="store_true", help="run validate on the result")
+    s.set_defaults(fn=cmd_import_lab)
 
     s = sub.add_parser("import-ipplan", help="reference/ipplan.json -> vlans: block")
     s.add_argument("path")
