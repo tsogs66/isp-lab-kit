@@ -1441,6 +1441,43 @@
       "title": "SubInterface",
       "type": "object"
     },
+    "Suppress": {
+      "additionalProperties": false,
+      "description": "Acknowledge a known finding so it stops showing up: only warnings and info can be suppressed, and a reason is required.",
+      "properties": {
+        "code": {
+          "description": "check code, e.g. ROUTE-NO-DEFAULT",
+          "pattern": "^[A-Z0-9]+(-[A-Z0-9]+)+$",
+          "title": "Code",
+          "type": "string"
+        },
+        "where": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "only findings whose location contains this text (a node, link id or interface); omit for every location",
+          "title": "Where"
+        },
+        "reason": {
+          "description": "why this is accepted",
+          "minLength": 1,
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "reason"
+      ],
+      "title": "Suppress",
+      "type": "object"
+    },
     "Svi": {
       "additionalProperties": false,
       "description": "A switched virtual interface: an L3 address of a bridging node inside one VLAN.",
@@ -1587,6 +1624,14 @@
         "$ref": "#/$defs/Scenario"
       },
       "title": "Scenarios",
+      "type": "array"
+    },
+    "suppress": {
+      "description": "accepted findings that validate no longer reports",
+      "items": {
+        "$ref": "#/$defs/Suppress"
+      },
+      "title": "Suppress",
       "type": "array"
     }
   },

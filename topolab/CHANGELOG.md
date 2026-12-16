@@ -78,6 +78,10 @@ adopt and provision backends, have never been run against real devices or infras
 - **OSPF**: every equal-cost next hop is installed (ECMP), and `ospf_cost` per interface (default 10). (#49, #50)
 
 ### Checks
+- Batch of 20 design-quality improvements (one PR): second-line lint in `lint.py` with `REDIST-DENY-UNUSED`, `REDIST-EMPTY`, `OSPF-AREA-NO-IF`, `BGP-NO-NEIGHBORS`, `BGP-NETWORK-DUP`, `BGP-AGGREGATE-DUP`, `ACL-NOFORWARD`, `ACL-DEFAULT-DENY-EMPTY`, `NAT-NO-ADDR`, `ROUTE-DEFAULT-TIE`, `VLAN-UNUSED`, `INT-SELF`, `INT-DUP-PAIR`, `SCENARIO-NO-EXPECT`.
+- A topology can accept known findings with `suppress: [{code, where, reason}]` (warnings and info only; a stale entry is reported as `SUPPRESS-UNUSED`, and an entry that matches an error as `SUPPRESS-ERROR`).
+- `topolab validate --ignore CODE` (repeatable) and `--group` (findings grouped by area); `topolab checks [--prefix X] [--json|--markdown]` lists every check code, and `docs/CHECKS.md` is generated from it and kept in sync by a test.
+- `topolab report` shows a per-area count above the problems table.
 `BGP-PEER-DOWN`, `BGP-PEER-NO-BGP`, `BGP-ASN-MISMATCH`, `BGP-ONE-SIDED`, `BGP-NET-NOT-IN-RIB`, `BGP-LEAK-RISK`,
 `BGP-IBGP-NOT-FULL-MESH`, `REDIST-NO-PROTOCOL`, `REDIST-LOOP`.
 

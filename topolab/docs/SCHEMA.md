@@ -13,6 +13,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 | `ha_groups[]` | `name`, `protocol` (carp, vrrp, mlag, stack, none), `members[]` (order = priority), `track_links` |
 | `intents[]` | `name`, `from`, `to`, `expect` (reachable/unreachable), `proto`, `port`, `max_rtt_ms`, `min_bandwidth_mbps` (a reachable intent also fails when the path is slower or narrower; links without `latency_ms` / `bandwidth_mbps` are not counted). Default: every server/host/client/cpe must reach every `internet` node |
 | `scenarios[]` | `name`, `fail: [node:x, link:ID]`, `expect: [{intent|from+to, reachable}]` |
+| `suppress[]` | `code`, `where` (optional: only findings whose location contains this), `reason` (required): accept a warning or info finding so `validate` stops reporting it. Errors cannot be suppressed, and a suppress that matches nothing is reported (`SUPPRESS-UNUSED`). The full list of check codes is in [CHECKS.md](CHECKS.md) |
 
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr

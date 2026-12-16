@@ -11,16 +11,25 @@ from .diag import Diagnostic as D
 from .net import Net, split_end
 from .stp import find_loops, run_stp
 from .routing import Router
+from .lint import check_lint
 from .model import Topology
 
 
 def validate(topo: Topology) -> list[D]:
     net = Net(topo)
     out: list[D] = []
-    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents):
+    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents, check_lint):
         out.extend(fn(net))
     order = {"error": 0, "warning": 1, "info": 2}
     out = list(dict.fromkeys(out))   # a LAG with 2 members would report the same finding twice
+    for sp in topo.suppress:
+        hit = [d for d in out if d.code == sp.code and (sp.where is None or sp.where in d.where)]
+        gone = [d for d in hit if d.level != "error"]
+        if not hit:
+            out.append(D("warning", "SUPPRESS-UNUSED", f"suppress {sp.code}{' at ' + sp.where if sp.where else ''} matched no finding: remove it", sp.code))
+        elif len(gone) < len(hit):
+            out.append(D("warning", "SUPPRESS-ERROR", f"suppress {sp.code}: errors cannot be suppressed, fix the cause", sp.code))
+        out = [d for d in out if d not in gone]
     return sorted(out, key=lambda d: (order[d.level], d.code, d.where))
 
 
