@@ -676,6 +676,31 @@ class StaticNat(Base):
         return self
 
 
+class Nat66(Base):
+    """IPv6 network prefix translation (NPTv6, RFC 6296): addresses of `inside` leave through `iface` as the same host in `outside`, and traffic to
+    `outside` is sent back to `inside`. Stateless and one to one, so no ports or sessions are involved. Both prefixes have the same length."""
+    iface: str = Field(description="interface of this node that faces the outside")
+    inside: str = Field(description="the internal (usually unique-local, fd00::/8) prefix, e.g. fd00:1::/64")
+    outside: str = Field(description="the external prefix it is translated to, e.g. 2001:db8:1::/64; the upstream must route it to this node")
+    comment: str = ""
+
+    @model_validator(mode="after")
+    def _p(self):
+        try:
+            a, b = ipaddress.ip_network(self.inside, strict=False), ipaddress.ip_network(self.outside, strict=False)
+        except ValueError as e:
+            raise ValueError(f"nat66: not an IP prefix: {e}") from e
+        if a.version != 6 or b.version != 6:
+            raise ValueError("nat66: both prefixes must be IPv6")
+        if a.prefixlen != b.prefixlen:
+            raise ValueError(f"nat66: inside /{a.prefixlen} and outside /{b.prefixlen} must have the same length (NPTv6 maps one to one)")
+        if a.prefixlen > 64:
+            raise ValueError("nat66: prefixes longer than /64 would overlap the interface identifier; use /64 or shorter")
+        if a == b:
+            raise ValueError("nat66: inside and outside are the same prefix, so nothing is translated")
+        return self
+
+
 class BfdConfig(Base):
     """BFD timers of this node, used by every BFD session (OSPF `bfd`, BGP neighbour `bfd`). The pair negotiates the slower interval."""
     interval_ms: int = Field(300, ge=10, le=60000, description="transmit interval; detection time = the slower of the two ends' intervals x the multiplier")
@@ -704,6 +729,7 @@ class Node(Base):
                                                 "e.g. {wan: [10.0.1.0/24]}: other sources leave with their own address (or are dropped upstream). An interface with no entry masquerades everything")
     nat_exempt: list[NatExempt] = Field(default_factory=list, description="traffic that is never masqueraded (matched on source and destination), checked before `nat`: "
                                         "site-to-site VPN and partner traffic that must keep its real address")
+    nat66: list[Nat66] = Field(default_factory=list, description="IPv6 prefix translation (NPTv6): inside prefix <-> outside prefix, one to one, no ports (see `Nat66`)")
     nat_static: list[StaticNat] = Field(default_factory=list, description="static 1:1 NAT: one public address per inside host, in both directions (see `StaticNat`)")
     port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)

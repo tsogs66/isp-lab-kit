@@ -114,6 +114,13 @@ class Router:
                 tgt = next((m for m, ips in self.ips.items() if sn.inside in ips), None)
                 if tgt is not None and self._static_in(n, sn.outside) is not None:
                     self.published.setdefault(tgt, []).append((sn.outside, None, None))
+        for n, nd in self.net.nodes.items():
+            for x in nd.nat66:
+                for m, ips in self.ips.items():
+                    for ip in ips:
+                        out = self._nat66_map(ip, x.inside, x.outside)
+                        if out is not None and m != n:
+                            self.published.setdefault(m, []).append((out, None, None))
         base = {n: self._base_rib(n) for n in self.alive}
         self.bgp_sessions, self.bgp_best, self.bgp_maxprefix = {}, {}, {}
         self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
@@ -864,6 +871,13 @@ class Router:
             elif cur != node and not reply and (sn := self._static_in(cur, dst_ip)) is not None:
                 t.dnats.append((cur, dst_ip, sn.inside))
                 dst_ip = sn.inside
+            elif cur != node and (n66 := self._nat66_in(cur, dst_ip)) is not None:
+                if reply:                              # the reply of a translated flow reaches the translator, which then restores the inside address
+                    t.ok, t.delivered_to = True, cur
+                    return t
+                new = self._nat66_map(dst_ip, n66.outside, n66.inside)
+                t.dnats.append((cur, dst_ip, new))
+                dst_ip = new
             if dst_ip in self.ips.get(cur, ()) and (cur == node or self._is_master(cur, dst_ip)):
                 t.ok, t.delivered_to = True, cur
                 return t
@@ -898,6 +912,10 @@ class Router:
             if sn is not None and self._static_in(cur, sn.outside) is not None:
                 t.nats.append((cur, t.src_ip))
                 t.src_ip = sn.outside
+            elif (n66o := next((x for x in self.net.nodes[cur].nat66 if cur != node and egress and x.iface == egress.iface and t.src_ip
+                                and self._nat66_map(t.src_ip, x.inside, x.outside) is not None), None)) is not None:
+                t.nats.append((cur, t.src_ip))
+                t.src_ip = self._nat66_map(t.src_ip, n66o.inside, n66o.outside)
             elif egress and egress.iface in self.net.nodes[cur].nat and t.src_ip != egress.ip and self._nat_applies(cur, egress.iface, t.src_ip, dst_ip):
                 t.nats.append((cur, t.src_ip))
                 t.src_ip = egress.ip
@@ -925,6 +943,24 @@ class Router:
             if (e.src == "any" or s in ipaddress.ip_network(e.src, strict=False)) and (e.dst == "any" or d in ipaddress.ip_network(e.dst, strict=False)):
                 return False
         return True
+
+    @staticmethod
+    def _nat66_map(ip, src_prefix, dst_prefix):
+        """`ip` moved from `src_prefix` to `dst_prefix` with the host bits kept (stateless NPTv6), or None when `ip` is not in `src_prefix`."""
+        a, b = ipaddress.ip_network(src_prefix, strict=False), ipaddress.ip_network(dst_prefix, strict=False)
+        try:
+            x = ipaddress.ip_address(ip)
+        except ValueError:
+            return None
+        if x.version != 6 or x not in a:
+            return None
+        return str(ipaddress.IPv6Address(int(b.network_address) + (int(x) - int(a.network_address))))
+
+    def _nat66_in(self, node, dst_ip):
+        """The nat66 entry of `node` whose outside prefix holds `dst_ip` (and which is not one of the node's own addresses), if any."""
+        if dst_ip in self.ips.get(node, ()):
+            return None
+        return next((x for x in self.net.nodes[node].nat66 if self._nat66_map(dst_ip, x.outside, x.inside) is not None), None)
 
     def _static_in(self, node, dst_ip):
         """The static 1:1 NAT entry of `node` whose public address is `dst_ip` (and is really one of its addresses on that interface), if any."""

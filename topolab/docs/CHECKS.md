@@ -119,6 +119,9 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `NAT-STATIC-IFACE` | error | …: static NAT … <-> …: interface … does not exist |
 | `NAT-STATIC-INSIDE` | warning | …: static NAT inside address … is not owned by any node |
 | `NAT-STATIC-OUTSIDE` | error | …: static NAT public address … is not an address of …: add it there (a second address is fine), or nothing answers for it |
+| `NAT66-DUP` | error | …: nat66 … prefix … overlaps another entry: a translation must map each prefix once |
+| `NAT66-IFACE` | error | …: nat66 interface … does not exist |
+| `NAT66-NO-ROUTE` | warning | …: no other router has a route for the outside prefix …: inbound traffic and replies cannot find their way back to …. The upstream must route … to it |
 | `OSPF-AREA-MISMATCH` | warning | … and … share … but it is area … on … and area … on …: they will not form an OSPF adjacency |
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |

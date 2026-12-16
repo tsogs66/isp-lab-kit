@@ -682,6 +682,14 @@ def _vyos(cx: _Ctx) -> Config:
                                 "merge its rules into LP-<peer> for the others")
         _bgp_notes(cx, b)
     S("BGP (VyOS 1.4)", ln)
+    S("NPTv6 (IPv6 prefix translation)", [
+        f"set nat66 source rule {10 + 10 * i} outbound-interface name {cx.rn(x.iface)}\n"
+        f"set nat66 source rule {10 + 10 * i} source prefix {x.inside}\n"
+        f"set nat66 source rule {10 + 10 * i} translation address {x.outside}\n"
+        f"set nat66 destination rule {10 + 10 * i} inbound-interface name {cx.rn(x.iface)}\n"
+        f"set nat66 destination rule {10 + 10 * i} destination address {x.outside}\n"
+        f"set nat66 destination rule {10 + 10 * i} translation address {x.inside}"
+        for i, x in enumerate(n.nat66)])
     S("Static 1:1 NAT", [
         f"set nat destination rule {200 + 10 * i} inbound-interface name {cx.rn(sn.iface)}\n"
         f"set nat destination rule {200 + 10 * i} destination address {sn.outside}\n"
@@ -878,6 +886,10 @@ def _ros(cx: _Ctx) -> Config:
                 ln.append(f"# then set output.filter-chain=bgp-out-{tag} on connection peer-{tag}, ending the chain with an accept rule")
         _bgp_notes(cx, b)
     S("BGP (RouterOS 7 syntax)", ln)
+    S("NPTv6 (IPv6 prefix translation, netmap)", [
+        f"/ipv6 firewall nat add chain=srcnat src-address={x.inside} out-interface={cx.rn(x.iface)} action=netmap to-address={x.outside}\n"
+        f"/ipv6 firewall nat add chain=dstnat dst-address={x.outside} in-interface={cx.rn(x.iface)} action=netmap to-address={x.inside}"
+        for x in n.nat66])
     S("Static 1:1 NAT (first, so it wins over masquerade)", [
         f"/ip firewall nat add chain=dstnat in-interface={cx.rn(sn.iface)} dst-address={sn.outside} action=dst-nat to-addresses={sn.inside}\n"
         f"/ip firewall nat add chain=srcnat out-interface={cx.rn(sn.iface)} src-address={sn.inside} action=src-nat to-addresses={sn.outside}"
@@ -1007,6 +1019,7 @@ def _pf(cx: _Ctx) -> Config:
                          + (f"; route-map out: set community {' '.join(nb.community)} (send community)" if nb.community else ""))
         _bgp_notes(cx, b)
         S("BGP", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); " + "; ".join(lines)])
+    S("NPTv6", [f"Firewall > NAT > NPt > Add: interface {cx.rn(x.iface)}, internal IPv6 prefix {x.inside}, destination (external) IPv6 prefix {x.outside}" for x in n.nat66])
     S("static 1:1 NAT", [f"Firewall > NAT > 1:1 > Add: interface {cx.rn(sn.iface)}, external subnet IP {sn.outside}, internal IP {sn.inside}, "
                          f"NAT reflection per your need (let it create the linked firewall rule)" for sn in n.nat_static])
     S("port forwards", [f"Firewall > NAT > Port Forward > Add: interface {cx.rn(pf.iface)}, protocol {pf.proto}, destination port {pf.port}, "
@@ -1269,6 +1282,15 @@ def _linux(cx: _Ctx) -> Config:
         S("local firewall (traffic to this host, default drop)", ln)
     if n.antispoof:
         S("anti-spoofing (reverse-path filter)", ["sysctl -w net.ipv4.conf.all.rp_filter=1", "sysctl -w net.ipv4.conf.default.rp_filter=1"])
+    if n.nat66:
+        ln = ["nft -f - <<'EOF'", "table ip6 topolab_nptv6 {", "  chain pre {", "    type nat hook prerouting priority -100;"]
+        ln += [f'    iifname "{cx.rn(x.iface)}" ip6 daddr {x.outside} dnat ip6 prefix to ip6 daddr map {{ {x.outside} : {x.inside} }}' for x in n.nat66]
+        ln += ["  }", "  chain post {", "    type nat hook postrouting priority 100;"]
+        ln += [f'    oifname "{cx.rn(x.iface)}" ip6 saddr {x.inside} snat ip6 prefix to ip6 saddr map {{ {x.inside} : {x.outside} }}' for x in n.nat66]
+        ln += ["  }", "}", "EOF"]
+        cx.notes.append("nat66: stateless prefix translation uses nftables 'ip6 prefix to ... map' (needs a recent nft); check the syntax on your version, "
+                        "and the forward chain must allow the translated traffic")
+        S("NPTv6 (nftables)", ln)
     if n.nat_static:
         ln = ["nft -f - <<'EOF'", "table ip topolab_static {", "  chain pre {", "    type nat hook prerouting priority -100;"]
         ln += [f'    iifname "{cx.rn(sn.iface)}" ip daddr {sn.outside} dnat to {sn.inside}' for sn in n.nat_static]

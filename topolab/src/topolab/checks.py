@@ -642,6 +642,20 @@ def check_routes(net: Net) -> list[D]:
                 where = f"{r.from_}->{r.to}" if hasattr(r, "from_") else "acl"
                 out.append(D("warning", "ACL-FAMILY-MIX", f"{n.name}: {where} rule has an IPv4 and an IPv6 address (src {r.src}, dst {r.dst}): "
                              "no packet can match, so the rule never fires and is left out of the generated config. Write one rule per family", n.name))
+        seen66 = []
+        for x in n.nat66:
+            if not any(i.name == x.iface for i in n.interfaces):
+                out.append(D("error", "NAT66-IFACE", f"{n.name}: nat66 interface {x.iface!r} does not exist", n.name))
+            for k in ("inside", "outside"):
+                p = ipaddress.ip_network(getattr(x, k), strict=False)
+                if any(p.overlaps(q) for kk, q in seen66 if kk == k):
+                    out.append(D("error", "NAT66-DUP", f"{n.name}: nat66 {k} prefix {p} overlaps another entry: a translation must map each prefix once", n.name))
+                seen66.append((k, p))
+            op = ipaddress.ip_network(x.outside, strict=False)
+            if not any(m != n.name and any(r.net.version == 6 and r.net.prefixlen > 0 and op.subnet_of(r.net) for r in rows)
+                       for m, rows in rt.rib.items()):
+                out.append(D("warning", "NAT66-NO-ROUTE", f"{n.name}: no other router has a route for the outside prefix {op}: inbound traffic and replies cannot find their way "
+                             f"back to {n.name}. The upstream must route {op} to it", n.name))
         seen_sn = set()
         for sn in n.nat_static:
             i = next((x for x in n.interfaces if x.name == sn.iface), None)
