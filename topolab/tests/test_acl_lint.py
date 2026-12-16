@@ -47,3 +47,19 @@ def test_clean_acl_has_no_findings_and_example_is_unchanged():
     assert not found([{"action": "permit", "src": "10.0.0.0/24", "dst": "10.1.0.0/24", "proto": "tcp", "port": 443}])
     from topolab.loader import load
     assert not [x for x in validate(load("examples/isp-lab.topology.yaml")) if x.code.startswith("ACL-")]
+
+
+def test_a_port_needs_tcp_or_udp():
+    d = found([{"action": "permit", "port": 22}])
+    assert [x.code for x in d] == ["ACL-PORT-PROTO"] and "no proto" in d[0].message
+    d = found([{"action": "permit", "proto": "icmp", "port": 8}])
+    assert [x.code for x in d] == ["ACL-PORT-PROTO"] and "icmp" in d[0].message
+    assert not found([{"action": "permit", "proto": "tcp", "port": 22}, {"action": "permit", "proto": "udp", "port": 53}])
+
+
+def test_an_out_of_range_port_is_refused_when_loading():
+    import pytest
+    with pytest.raises(Exception):
+        from_dict(fw([{"action": "permit", "proto": "tcp", "port": 70000}]))
+    with pytest.raises(Exception):
+        from_dict(fw([{"action": "permit", "proto": "tcp", "port": 0}]))

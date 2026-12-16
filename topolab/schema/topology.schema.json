@@ -42,6 +42,8 @@
         "port": {
           "anyOf": [
             {
+              "maximum": 65535,
+              "minimum": 1,
               "type": "integer"
             },
             {
@@ -49,7 +51,7 @@
             }
           ],
           "default": null,
-          "description": "destination port; a rule with a port never matches a plain ping",
+          "description": "destination port (1-65535); needs proto tcp or udp, and a rule with a port never matches a plain ping",
           "title": "Port"
         },
         "comment": {
