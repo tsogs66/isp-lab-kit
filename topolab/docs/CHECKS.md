@@ -64,6 +64,17 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `INT-PORT-PROTO` | warning | intent …: has a port but …: set proto tcp or udp, otherwise the port is not what is tested |
 | `INT-SELF` | error | intent …: from and to are the same node (…) |
 | `INT-SLA` | error | intent '…' (… -> …) is reachable but misses its target: … |
+| `IPV6-NO-CGNAT` | info | some subscribers are IPv4-only and there is no cgnat plan: they need public IPv4 addresses |
+| `IPV6-NO-WAN-POOL` | info | no wan_pool: the WAN link of each subscriber uses link-local addressing only |
+| `IPV6-NODE-BLOCK` | error | …: … subscribers do not fit as an aligned block in … |
+| `IPV6-PD-64` | warning | a /64 per subscriber cannot be subnetted: a home router with guest or IoT networks needs a /60 or /56 |
+| `IPV6-PD-BIGGER-THAN-POOL` | error | pd_length /… is shorter than the pool … |
+| `IPV6-PD-NIBBLE` | info | /… is not on a hex-digit (4 bit) boundary: /48, /52, /56, /60 and /64 are easier to read, route and delegate in reverse DNS |
+| `IPV6-POOL-NOT-GLOBAL` | warning | … is not global unicast (2000::/3) or ULA (fc00::/7) |
+| `IPV6-POOL-SMALL` | error | … holds … /… prefixes for … subscribers |
+| `IPV6-POOL-TIGHT` | warning | …% of the IPv6 pool is used by delegated prefixes: no room to grow |
+| `IPV6-POOL-ULA` | info | the pool is ULA: it is not routable on the Internet, subscribers will not reach it |
+| `IPV6-WAN-POOL-SMALL` | error | wan_pool … holds … /64 links for … subscribers |
 | `L2-BW-SPEED` | warning | link bandwidth_mbps … is above the … Mbit/s speed of its slower port: the cable cannot carry more than its ports run at, so the bottleneck and OSPF auto-cost use too high a figure |
 | `L2-LAG-EMPTY` | warning | …:… has no member ports |
 | `L2-LAG-LACP-RATE` | warning | …:… sends LACPDUs … but …:… sends them …: the bond works, but each end times the other out at a different speed. Set the same rate on both |
@@ -110,6 +121,12 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `QINQ-NO-SERVICES` | warning | c_vlan_mode is service but no services are listed |
 | `QINQ-SVLAN-RANGE` | error | S-VLAN … for … is above 4094: lower s_vlan_start or use fewer access nodes |
 | `QINQ-VLAN-CLASH` | warning | S-VLAN … is also a VLAN defined under vlans |
+| `RADIUS-INTERIM-FAST` | info | interim updates every … s = … accounting packets per second: heavy for a large base |
+| `RADIUS-NO-CAPACITY` | info | capacity_rps is not set: the login storm after a restart is …/s, check it against the server |
+| `RADIUS-NO-COA` | info | CoA is off: a speed change, a fair-use throttle or a kick takes effect only at the next login |
+| `RADIUS-SERVER-MISSING` | error | radius server … is not a node |
+| `RADIUS-SINGLE` | warning | a single RADIUS server: if it is down nobody can log in, and the BNG cannot start sessions |
+| `RADIUS-STORM` | error/warning | after a BNG restart … sessions return in … s = …/s, above the …/s the servers can take |
 | `REDIST-DENY-UNUSED` | warning | …: … redistribute_deny … overlaps no route anywhere in the topology (a typo?) |
 | `REDIST-EMPTY` | warning | …: … redistributes static routes but the node has none |
 | `REDIST-LOOP` | warning | … redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides (deny what came from the other protocol) |

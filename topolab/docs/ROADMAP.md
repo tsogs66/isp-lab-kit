@@ -14,7 +14,7 @@ command (live diff). Next:
 3. **Richer firewall policy.** Import the kit's `netbuilder/backend/fwmodel.py` flow engine (zones, interface direction).
 4. **Vendor VMs on Proxmox.** Configure pfSense/RouterOS/VyOS guests (today they are wired only); libvirt backend.
 5. **UI editing.** The page edits YAML text; add drag-to-connect on the diagram, an interface editor and per-node config view.
-4. **ISP module.** Planning is in (`topolab access`: subscriber profiles, BNG sessions, oversubscription, CGNAT sizing, QinQ VLAN plan, DHCP option 82 text). Still open: QinQ in the L2 model itself (the simulator does not stack tags), RADIUS CoA, IPv6 (PD, SLAAC), generating full BNG config (pools, secrets).
+4. **ISP module.** Planning is in (`topolab access`: subscriber profiles, BNG sessions, oversubscription, CGNAT sizing, QinQ VLAN plan, DHCP option 82 text). IPv6 prefix delegation / SLAAC planning and RADIUS load and CoA planning are in too. Still open: QinQ in the L2 model itself (the simulator does not stack tags), IPv6 in the routing simulation of subscribers, generating full BNG config (pools, secrets).
 5. **Telemetry.** Prometheus + Grafana, flow export. Convergence estimates (carrier, BFD, OSPF/BGP timers, VRRP/CARP) are in (`topolab convergence`); LACP and STP (RSTP about 1 s, classic 30 s to 50 s) timing too.
 6. **Canvas UI.** Drag-and-drop editor that writes this YAML and overlays check results and blast radius.
 7. **Importers/exporters.** NetBox, Containerlab YAML (reverse), EVE-NG/CML.

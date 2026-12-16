@@ -132,6 +132,28 @@
             }
           ],
           "default": null
+        },
+        "ipv6": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Ipv6Plan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "radius": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RadiusPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1000,6 +1022,61 @@
       "title": "Interface",
       "type": "object"
     },
+    "Ipv6Plan": {
+      "additionalProperties": false,
+      "properties": {
+        "pool": {
+          "description": "the IPv6 block the ISP hands subscriber prefixes out of, e.g. 2001:db8:100::/40",
+          "title": "Pool",
+          "type": "string"
+        },
+        "pd_length": {
+          "default": 56,
+          "description": "prefix length delegated to each subscriber router (DHCPv6-PD): /56 gives 256 networks, /60 gives 16, /64 gives one and cannot be subnetted",
+          "maximum": 64,
+          "minimum": 48,
+          "title": "Pd Length",
+          "type": "integer"
+        },
+        "enabled_share": {
+          "default": 1.0,
+          "description": "fraction of subscribers that get IPv6",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Enabled Share",
+          "type": "number"
+        },
+        "wan": {
+          "default": "slaac",
+          "description": "how the subscriber router gets its own WAN address: slaac (a /64 advertised on the link), dhcpv6 (IA_NA), or none (unnumbered/link-local only)",
+          "enum": [
+            "slaac",
+            "dhcpv6",
+            "none"
+          ],
+          "title": "Wan",
+          "type": "string"
+        },
+        "wan_pool": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "block the per-subscriber WAN /64 links are taken from (needed for wan: slaac or dhcpv6 when the WAN address is global)",
+          "title": "Wan Pool"
+        }
+      },
+      "required": [
+        "pool"
+      ],
+      "title": "Ipv6Plan",
+      "type": "object"
+    },
     "Link": {
       "additionalProperties": false,
       "properties": {
@@ -1779,6 +1856,61 @@
         }
       },
       "title": "QinQPlan",
+      "type": "object"
+    },
+    "RadiusPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "servers": {
+          "description": "nodes that run RADIUS (AAA) for the BNG",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Servers",
+          "type": "array"
+        },
+        "coa": {
+          "default": true,
+          "description": "the BNG accepts RADIUS Change-of-Authorization / Disconnect-Message (speed changes and kicks without a re-login)",
+          "title": "Coa",
+          "type": "boolean"
+        },
+        "interim_update_s": {
+          "default": 300,
+          "description": "seconds between accounting interim updates per session",
+          "maximum": 86400,
+          "minimum": 30,
+          "title": "Interim Update S",
+          "type": "integer"
+        },
+        "reconnect_window_s": {
+          "default": 120,
+          "description": "seconds over which every subscriber comes back after the BNG restarts (the login storm)",
+          "maximum": 3600,
+          "minimum": 1,
+          "title": "Reconnect Window S",
+          "type": "integer"
+        },
+        "capacity_rps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "authentication requests per second one RADIUS server can take; unset = not checked",
+          "title": "Capacity Rps"
+        }
+      },
+      "required": [
+        "servers"
+      ],
+      "title": "RadiusPlan",
       "type": "object"
     },
     "Route": {

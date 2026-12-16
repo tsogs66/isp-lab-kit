@@ -224,6 +224,14 @@ def _build(net: Net) -> str:
             c = p.cgnat
             L += _table(["CGNAT", "value"], [("subscribers per public address", c["subscribers_per_ip"]), ("addresses needed / available", f"{c['addresses_needed']} / {c['public_addresses']}"),
                                              ("private pool", f"{c['private_addresses']} addresses")])
+        if p.ipv6:
+            i = p.ipv6
+            L += _table(["IPv6", "value"], [("pool", i["pool"]), ("delegated", f"/{i['pd_length']} x {i['subscribers']}"), ("used", f"{i['used_pct']}% of {i['capacity']} prefixes")]
+                        + [(f"block for {b['node']}", b["block"] or "does not fit") for b in i["blocks"]])
+        if p.radius:
+            r = p.radius
+            L += _table(["RADIUS", "value"], [("servers", ", ".join(r["servers"])), ("accounting", f"{r['accounting_per_s']}/s"), ("login storm after a restart", f"{r['login_storm_per_s']}/s"),
+                                              ("CoA", "on" if r["coa"] else "off")])
         if p.vlans:
             L += _table(["access node", "subscribers", "S-VLAN", "C-VLAN"], [(v["node"], v["subscribers"], v["s_vlan"], f"{v['c_vlan_first']}-{v['c_vlan_last']}" if "c_vlan_first" in v else ", ".join(f"{k}={x}" for k, x in v["services"].items())) for v in p.vlans])
 

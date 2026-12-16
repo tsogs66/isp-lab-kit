@@ -1,4 +1,4 @@
-# A small ISP edge with a subscriber plan: two OLTs behind a BNG, CGNAT, QinQ and option 82 (planning figures, not measurements).
+# A small ISP edge with a subscriber plan: two OLTs behind a BNG, CGNAT, QinQ, option 82, IPv6 prefix delegation and RADIUS (planning figures, not measurements).
 meta:
   name: isp-access
   description: BNG with two OLTs, 4000 subscribers, CGNAT, QinQ
@@ -15,14 +15,20 @@ nodes:
       - {name: up, addresses: [198.51.100.2/30]}
       - {name: olt1, addresses: [10.99.1.1/30]}
       - {name: olt2, addresses: [10.99.2.1/30]}
+      - {name: aaa1, addresses: [10.99.3.1/30]}
+      - {name: aaa2, addresses: [10.99.4.1/30]}
     routes:
       - {prefix: 0.0.0.0/0, via: 198.51.100.1}
+  - {name: radius1, role: server, gateway: 10.99.3.1, interfaces: [{name: eth0, addresses: [10.99.3.2/30]}]}
+  - {name: radius2, role: server, gateway: 10.99.4.1, interfaces: [{name: eth0, addresses: [10.99.4.2/30]}]}
   - {name: olt1, role: olt, interfaces: [{name: up, addresses: [10.99.1.2/30]}]}
   - {name: olt2, role: olt, interfaces: [{name: up, addresses: [10.99.2.2/30]}]}
 
 links:
   - {id: U1, a: "core:down", b: "bng:up", role: uplink, bandwidth_mbps: 40000, description: 4 x 10G}
   - {id: A1, a: "bng:olt1", b: "olt1:up", role: trunk, bandwidth_mbps: 10000}
+  - {id: R1, a: "bng:aaa1", b: "radius1:eth0"}
+  - {id: R2, a: "bng:aaa2", b: "radius2:eth0"}
   - {id: A2, a: "bng:olt2", b: "olt2:up", role: trunk, bandwidth_mbps: 10000}
 
 access:
@@ -43,3 +49,5 @@ access:
     ports_per_subscriber: 1000
   qinq: {s_vlan_start: 1000, c_vlan_start: 100}
   option82: {}
+  ipv6: {pool: "2001:db8:100::/40", pd_length: 56, wan: slaac, wan_pool: "2001:db8:200::/48"}
+  radius: {servers: [radius1, radius2], coa: true, interim_update_s: 300, reconnect_window_s: 120, capacity_rps: 200}
