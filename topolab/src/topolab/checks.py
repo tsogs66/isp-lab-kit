@@ -18,7 +18,7 @@ from .model import Topology
 def validate(topo: Topology) -> list[D]:
     net = Net(topo)
     out: list[D] = []
-    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents, check_lint):
+    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents, check_access, check_lint):
         out.extend(fn(net))
     order = {"error": 0, "warning": 1, "info": 2}
     out = list(dict.fromkeys(out))   # a LAG with 2 members would report the same finding twice
@@ -110,6 +110,78 @@ def check_links(net: Net) -> list[D]:
         for v in c.vids:
             if isinstance(v, int) and net.vlans and v not in net.vlans:
                 out.append(D("warning", "L2-VLAN-UNDEFINED", f"VLAN {v} is used but not defined under 'vlans'", where))
+    return out
+
+
+# ---------------------------------------------------------------- ISP access plan
+def check_access(net: Net) -> list[D]:
+    a = net.t.access
+    if a is None:
+        return []
+    from . import access
+    out = []
+    if a.bng not in net.nodes:
+        return [D("error", "ACCESS-BNG-MISSING", f"access.bng {a.bng!r} is not a node", "access")]
+    for an in a.access_nodes:
+        if an.node not in net.nodes:
+            out.append(D("error", "ACCESS-NODE-MISSING", f"access_nodes: {an.node!r} is not a node", "access"))
+    if abs(sum(p.share for p in a.profiles) - 1) > 0.01:
+        out.append(D("warning", "ACCESS-SHARE-SUM", f"profile shares add up to {sum(p.share for p in a.profiles):g}, not 1: they are scaled to fit", "access"))
+    stated = sum(n.subscribers for n in a.access_nodes if n.subscribers is not None)
+    if a.access_nodes and stated > a.subscribers:
+        out.append(D("error", "ACCESS-SUBS-MISMATCH", f"access nodes state {stated} subscribers but the plan has {a.subscribers}", "access"))
+    p = access.plan(net)
+    b = p.bandwidth
+    if b["uplink_mbps"] is None:
+        out.append(D("info", "ACCESS-NO-UPLINK", "the BNG's uplink capacity is unknown: set access.uplink_mbps or bandwidth_mbps on its isp/uplink links", "access"))
+    else:
+        if b["busy_hour_utilisation_pct"] > 100:
+            out.append(D("error", "ACCESS-BUSY-HOUR", f"busy-hour demand {b['busy_hour_down_mbps']:g} Mbit/s is above the {b['uplink_mbps']:g} Mbit/s uplink", "access"))
+        elif b["busy_hour_utilisation_pct"] > 70:
+            out.append(D("warning", "ACCESS-BUSY-HOUR", f"busy-hour demand fills {b['busy_hour_utilisation_pct']:g}% of the uplink: little room to grow or to lose a link", "access"))
+        if b["oversubscription"] > 20:
+            out.append(D("warning", "ACCESS-OVERSUB", f"{b['oversubscription']:g}:1 oversubscription of the uplink (committed {b['committed_down_mbps']:g} Mbit/s over {b['uplink_mbps']:g}); "
+                                                     "residential networks are usually planned at 20:1 or less", "access"))
+    s = p.sessions
+    if s["limit"]:
+        if s["total"] > s["limit"]:
+            out.append(D("error", "ACCESS-BNG-SESSIONS", f"{s['total']} sessions against a limit of {s['limit']}", "access"))
+        elif s["used_pct"] > 80:
+            out.append(D("warning", "ACCESS-BNG-SESSIONS", f"{s['used_pct']:g}% of the BNG's session limit is used; keep headroom for reconnect storms after an outage", "access"))
+    elif any(r["auth"] == "pppoe" for r in p.rows.values()):
+        out.append(D("info", "ACCESS-NO-SESSION-LIMIT", "max_sessions is not set: check the BNG's PPPoE session limit against the subscriber count", "access"))
+    if a.cgnat:
+        c = p.cgnat
+        if c["subscribers_per_ip"] == 0:
+            out.append(D("error", "CGNAT-BLOCK-TOO-BIG", "ports_per_subscriber does not fit in the usable port range", "access"))
+        else:
+            if c["subscribers_capacity"] < a.subscribers:
+                out.append(D("error", "CGNAT-POOL-SMALL", f"the public pools hold {c['public_addresses']} addresses = {c['subscribers_capacity']} subscribers at "
+                                                           f"{a.cgnat.ports_per_subscriber} ports each; {a.subscribers} need {c['addresses_needed']} addresses", "access"))
+            elif c["headroom_pct"] < 10:
+                out.append(D("warning", "CGNAT-POOL-TIGHT", f"only {c['headroom_pct']}% headroom in the CGNAT pool", "access"))
+        if a.cgnat.ports_per_subscriber < 512:
+            out.append(D("warning", "CGNAT-PORTS-LOW", f"{a.cgnat.ports_per_subscriber} ports per subscriber: a browser tab or a phone app can open dozens of flows; expect failures", "access"))
+        if c["private_addresses"] < a.subscribers:
+            out.append(D("error", "CGNAT-PRIVATE-SMALL", f"private_pool {a.cgnat.private_pool} has {c['private_addresses']} addresses for {a.subscribers} subscribers", "access"))
+        if not ipaddress.ip_network(a.cgnat.private_pool).subnet_of(ipaddress.ip_network("100.64.0.0/10")):
+            out.append(D("info", "CGNAT-NOT-SHARED-SPACE", f"{a.cgnat.private_pool} is outside 100.64.0.0/10 (RFC 6598): it can clash with subscribers' own LAN ranges", "access"))
+    if a.qinq:
+        q = a.qinq
+        used = {v.id for v in net.t.vlans}
+        for v in p.vlans:
+            if v["s_vlan"] > 4094:
+                out.append(D("error", "QINQ-SVLAN-RANGE", f"S-VLAN {v['s_vlan']} for {v['node']} is above 4094: lower s_vlan_start or use fewer access nodes", "access"))
+            if "c_vlan_last" in v and v["c_vlan_last"] > 4094:
+                out.append(D("error", "QINQ-CVLAN-EXHAUSTED", f"{v['node']} needs C-VLANs up to {v['c_vlan_last']} for {v['subscribers']} subscribers (max 4094): "
+                                                               "split the node's subscribers across more S-VLANs", v["node"]))
+            if v["s_vlan"] in used:
+                out.append(D("warning", "QINQ-VLAN-CLASH", f"S-VLAN {v['s_vlan']} is also a VLAN defined under vlans", v["node"]))
+        if q.c_vlan_mode == "service" and not q.services:
+            out.append(D("warning", "QINQ-NO-SERVICES", "c_vlan_mode is service but no services are listed", "access"))
+        out.append(D("info", "QINQ-MTU", "QinQ adds 4 bytes to every frame and PPPoE takes 8 of the payload: carry 1522-byte frames or more on the access network and use PPPoE MTU 1492", "access"))
+    if a.option82 and not any(r["auth"] == "ipoe" for r in p.rows.values()):
+        out.append(D("info", "DHCP82-NO-IPOE", "option 82 is set but no profile uses ipoe; PPPoE identifies subscribers by login, not by option 82", "access"))
     return out
 
 

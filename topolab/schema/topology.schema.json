@@ -1,5 +1,147 @@
 {
   "$defs": {
+    "AccessNode": {
+      "additionalProperties": false,
+      "properties": {
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "subscribers": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "subscribers behind this OLT/DSLAM/switch; unset = the rest split evenly",
+          "title": "Subscribers"
+        }
+      },
+      "required": [
+        "node"
+      ],
+      "title": "AccessNode",
+      "type": "object"
+    },
+    "AccessPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "bng": {
+          "description": "the broadband gateway node that terminates subscribers",
+          "title": "Bng",
+          "type": "string"
+        },
+        "subscribers": {
+          "minimum": 1,
+          "title": "Subscribers",
+          "type": "integer"
+        },
+        "profiles": {
+          "items": {
+            "$ref": "#/$defs/SubscriberProfile"
+          },
+          "minItems": 1,
+          "title": "Profiles",
+          "type": "array"
+        },
+        "access_nodes": {
+          "items": {
+            "$ref": "#/$defs/AccessNode"
+          },
+          "title": "Access Nodes",
+          "type": "array"
+        },
+        "online": {
+          "default": 1.0,
+          "description": "fraction of subscribers with a session up at once (always-on PPPoE routers: close to 1)",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Online",
+          "type": "number"
+        },
+        "busy_hour_use": {
+          "default": 0.1,
+          "description": "average busy-hour throughput as a fraction of the plan speed (5 to 15 percent is typical)",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Busy Hour Use",
+          "type": "number"
+        },
+        "uplink_mbps": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "BNG upstream capacity; unset = the sum of bandwidth_mbps on the BNG's links with role isp or uplink",
+          "title": "Uplink Mbps"
+        },
+        "max_sessions": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the BNG's PPPoE/IPoE session limit",
+          "title": "Max Sessions"
+        },
+        "cgnat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Cgnat"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "qinq": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/QinQPlan"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "option82": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Option82"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "bng",
+        "subscribers",
+        "profiles"
+      ],
+      "title": "AccessPlan",
+      "type": "object"
+    },
     "AclRule": {
       "additionalProperties": false,
       "description": "Stateless match on transit traffic, first match wins. Replies of a permitted flow pass (stateful).",
@@ -417,6 +559,46 @@
         "remote_as"
       ],
       "title": "BgpNeighbor",
+      "type": "object"
+    },
+    "Cgnat": {
+      "additionalProperties": false,
+      "properties": {
+        "public_pools": {
+          "description": "public IPv4 blocks the CGNAT translates to, e.g. [203.0.113.0/28]",
+          "items": {
+            "type": "string"
+          },
+          "title": "Public Pools",
+          "type": "array"
+        },
+        "private_pool": {
+          "default": "100.64.0.0/10",
+          "description": "address block subscribers get before translation (RFC 6598 shared space by default)",
+          "title": "Private Pool",
+          "type": "string"
+        },
+        "ports_per_subscriber": {
+          "default": 2000,
+          "description": "TCP/UDP source ports reserved per subscriber on a public address (deterministic NAT block size)",
+          "maximum": 64512,
+          "minimum": 64,
+          "title": "Ports Per Subscriber",
+          "type": "integer"
+        },
+        "port_range_start": {
+          "default": 1024,
+          "description": "lowest translated port; the ports below it are not handed out",
+          "maximum": 65000,
+          "minimum": 1,
+          "title": "Port Range Start",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "public_pools"
+      ],
+      "title": "Cgnat",
       "type": "object"
     },
     "HaGroup": {
@@ -1193,6 +1375,25 @@
       "title": "Node",
       "type": "object"
     },
+    "Option82": {
+      "additionalProperties": false,
+      "properties": {
+        "circuit_id": {
+          "default": "{node}/{port}:{svlan}.{cvlan}",
+          "description": "what the access node writes into DHCP option 82 sub-option 1; fields: node, port, svlan, cvlan, n",
+          "title": "Circuit Id",
+          "type": "string"
+        },
+        "remote_id": {
+          "default": "{node}",
+          "description": "sub-option 2",
+          "title": "Remote Id",
+          "type": "string"
+        }
+      },
+      "title": "Option82",
+      "type": "object"
+    },
     "Ospf": {
       "additionalProperties": false,
       "description": "OSPF-lite: neighbours on a shared segment (same subnet) exchange connected prefixes; hop-count SPF.",
@@ -1487,6 +1688,47 @@
         "to"
       ],
       "title": "PortForward",
+      "type": "object"
+    },
+    "QinQPlan": {
+      "additionalProperties": false,
+      "properties": {
+        "s_vlan_start": {
+          "default": 1000,
+          "description": "outer (service) VLAN of the first access node; one per node after that",
+          "maximum": 4094,
+          "minimum": 2,
+          "title": "S Vlan Start",
+          "type": "integer"
+        },
+        "c_vlan_start": {
+          "default": 100,
+          "description": "inner (customer) VLAN of the first subscriber on a node, counted up (c_vlan_mode: subscriber)",
+          "maximum": 4094,
+          "minimum": 2,
+          "title": "C Vlan Start",
+          "type": "integer"
+        },
+        "c_vlan_mode": {
+          "default": "subscriber",
+          "description": "subscriber: one inner VLAN per subscriber (per-subscriber isolation); service: the inner VLAN names the service (internet, voice, TV) and is the same on every node",
+          "enum": [
+            "subscriber",
+            "service"
+          ],
+          "title": "C Vlan Mode",
+          "type": "string"
+        },
+        "services": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "c_vlan_mode: service: service name -> inner VLAN",
+          "title": "Services",
+          "type": "object"
+        }
+      },
+      "title": "QinQPlan",
       "type": "object"
     },
     "Route": {
@@ -1793,6 +2035,53 @@
       "title": "SubInterface",
       "type": "object"
     },
+    "SubscriberProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "down_mbps": {
+          "description": "plan speed towards the subscriber",
+          "exclusiveMinimum": 0,
+          "title": "Down Mbps",
+          "type": "number"
+        },
+        "up_mbps": {
+          "description": "plan speed from the subscriber",
+          "exclusiveMinimum": 0,
+          "title": "Up Mbps",
+          "type": "number"
+        },
+        "auth": {
+          "default": "pppoe",
+          "description": "pppoe: a session per subscriber, counted against the BNG's session limit; ipoe: DHCP, identified by option 82 / VLAN",
+          "enum": [
+            "pppoe",
+            "ipoe"
+          ],
+          "title": "Auth",
+          "type": "string"
+        },
+        "share": {
+          "default": 1.0,
+          "description": "fraction of all subscribers on this plan (the shares should add up to 1)",
+          "exclusiveMinimum": 0,
+          "maximum": 1,
+          "title": "Share",
+          "type": "number"
+        }
+      },
+      "required": [
+        "name",
+        "down_mbps",
+        "up_mbps"
+      ],
+      "title": "SubscriberProfile",
+      "type": "object"
+    },
     "Suppress": {
       "additionalProperties": false,
       "description": "Acknowledge a known finding so it stops showing up: only warnings and info can be suppressed, and a reason is required.",
@@ -1985,6 +2274,18 @@
       },
       "title": "Suppress",
       "type": "array"
+    },
+    "access": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AccessPlan"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "subscriber plan for an ISP edge: profiles, BNG sessions, oversubscription, CGNAT, QinQ, option 82"
     }
   },
   "required": [

@@ -27,6 +27,7 @@ topolab checks    [--prefix BGP] [--markdown]               # every check code w
 topolab blast     examples/isp-lab.topology.yaml          # single points of failure (--depth 2 = pairs)
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab convergence examples/bgp-multihome.topology.yaml --fail-node isp-a   # how long each intent is down, from carrier / BFD / OSPF dead / BGP hold / VRRP timers (--no-carrier for virtual ports)
+topolab access    examples/isp-access.topology.yaml       # ISP plan: BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, option 82 (--config adds a RouterOS starting point)
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports
 topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: primary/backup ISPs, local-pref, prepending
 topolab trace     examples/ibgp-loopback.topology.yaml pc1 pc2 --explain   # iBGP between loopbacks, route reflector with a cluster id, an NSSA area
