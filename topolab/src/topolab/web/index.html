@@ -145,7 +145,7 @@ function drawBody(){
   }else if(tab=='scen'){
     h+=data.scenarios.length?data.scenarios.map(s=>`<p><span class="pill ${s.passed?'ok':'error'}">${s.passed?'PASS':'FAIL'}</span> <b>${esc(s.name)}</b></p>`+s.checks.map(c=>`<div class="mut" style="margin-left:24px">${c.ok?'✓':'✗'} ${esc(c.text)}</div>`).join('')).join(''):'<p class="mut">No scenarios in this file.</p>';
   }else if(tab=='stp'){
-    h+=data.stp.roots.length?`<p>Root bridge(s): <b>${data.stp.roots.map(esc).join(', ')}</b></p>`+(data.stp.blocked.length?'<table><tr><th>blocked port</th><th>cable</th></tr>'+data.stp.blocked.map(x=>`<tr><td>${esc(x.node)}:${esc(x.port)}</td><td>${esc(x.links.join(','))}</td></tr>`).join('')+'</table>':'<p class="mut">No blocked ports (no redundant L2 loops).</p>'):'<p class="mut">No STP-enabled bridges.</p>';
+    h+=data.stp.roots.length?`<p>Root bridge(s): <b>${data.stp.roots.map(esc).join(', ')}</b></p>`+((data.stp.instances||[]).length?'<table><tr><th>VLANs</th><th>root</th><th>blocked ports</th></tr>'+data.stp.instances.map(i=>`<tr><td>${esc(i.vlans.join(','))}</td><td>${esc(i.roots.join(', '))}</td><td>${i.blocked.length?i.blocked.map(x=>esc(x.node+':'+x.port)).join(', '):'none'}</td></tr>`).join('')+'</table>':'')+(data.stp.blocked.length?'<table><tr><th>blocked port</th><th>cable</th></tr>'+data.stp.blocked.map(x=>`<tr><td>${esc(x.node)}:${esc(x.port)}</td><td>${esc(x.links.join(','))}</td></tr>`).join('')+'</table>':'<p class="mut">No blocked ports (no redundant L2 loops).</p>'):'<p class="mut">No STP-enabled bridges.</p>';
   }
   if(tab=='cfg'){drawCfg();return}
   $('body').innerHTML=h;

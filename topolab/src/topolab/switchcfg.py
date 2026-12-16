@@ -75,6 +75,24 @@ def _note_skipped(cx: _Ctx, n: Config, ports: list):
         n.notes.append("static routes on a switch are listed only where the vendor supports them")
 
 
+def _vlan_csv(vids) -> str:
+    v = sorted(vids)
+    out, i = [], 0
+    while i < len(v):
+        j = i
+        while j + 1 < len(v) and v[j + 1] == v[j] + 1:
+            j += 1
+        out.append(str(v[i]) if i == j else f"{v[i]}-{v[j]}")
+        i = j + 1
+    return ",".join(out)
+
+
+def _instances_note(cfg, n, what):
+    if n.stp.enabled and n.stp.mode in ("mstp", "pvst") and n.stp.instances:
+        cfg.notes.append(f"stp.instances: {what} has no per-VLAN or multiple spanning trees, so all VLANs share one tree here. "
+                         "Use a switch that runs MSTP or PVST+ if the instances matter")
+
+
 # ---------------------------------------------------------------------------- Open vSwitch
 def _ovs(cx: _Ctx, cfg: Config) -> Config:
     n, ports = cx.node, _ports(cx)
@@ -85,6 +103,7 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
         if n.stp.mode != "rstp":
             cfg.notes.append(f"stp mode {n.stp.mode}: Open vSwitch speaks RSTP only; RSTP is configured")
         ln += [f"ovs-vsctl set bridge {br} rstp_enable=true other_config:rstp-priority={n.stp.priority}"]
+        _instances_note(cfg, n, "Open vSwitch")
     cfg.sections.append(("bridge and spanning tree", ln))
     ln = []
     for p in ports:
@@ -126,6 +145,7 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
         if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):         # the kernel counts in 1/100 s
             ln.append(f"ip link set {br} type bridge hello_time {n.stp.hello_time * 100} forward_delay {n.stp.forward_delay * 100} max_age {n.stp.max_age * 100}")
         cfg.notes.append("the Linux bridge implements classic STP only (no RSTP/MSTP); use Open vSwitch for RSTP")
+        _instances_note(cfg, n, "the Linux bridge")
     cfg.sections.append(("bridge", ln))
     ln = []
     for p in ports:
@@ -165,6 +185,12 @@ def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
                                                + (f" priority=0x{n.stp.priority:x}" if n.stp.enabled else "")
                                                + (f" forward-delay={n.stp.forward_delay}s max-message-age={n.stp.max_age}s"
                                                   if n.stp.enabled and n.stp.mode == "stp" else "")]))
+    if n.stp.enabled and n.stp.mode == "mstp" and n.stp.instances:
+        cfg.sections.append(("MSTP instances", [f"/interface bridge set {br} region-name=topolab region-revision=1"] +
+                             [f"/interface bridge msti add bridge={br} identifier={k} vlan-mapping={_vlan_csv(i.vlans)} priority=0x{i.priority:x}"
+                              for k, i in enumerate(n.stp.instances, 1)]))
+    elif n.stp.enabled and n.stp.mode == "pvst" and n.stp.instances:
+        cfg.notes.append("stp.instances: RouterOS has no PVST; mode pvst is configured as RSTP with one tree. Use mode mstp for per-VLAN roots")
     ln = []
     for p in ports:
         if p.members:
@@ -212,6 +238,7 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
     ln = [f"set system host-name {_safe(n.name)}", f"set interfaces bridge {br} enable-vlan"]
     if n.stp.enabled:
         ln += [f"set interfaces bridge {br} stp", f"set interfaces bridge {br} priority {n.stp.priority}"]
+        _instances_note(cfg, n, "VyOS")
         if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):
             ln += [f"set interfaces bridge {br} hello-time {n.stp.hello_time}", f"set interfaces bridge {br} forwarding-delay {n.stp.forward_delay}",
                    f"set interfaces bridge {br} max-age {n.stp.max_age}"]
@@ -262,6 +289,12 @@ def _cisco(cx: _Ctx, cfg: Config) -> Config:
              ([f"spanning-tree vlan 1-4094 hello-time {n.stp.hello_time}", f"spanning-tree vlan 1-4094 forward-time {n.stp.forward_delay}",
                f"spanning-tree vlan 1-4094 max-age {n.stp.max_age}"] if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20) else []) if mode != "mst" else \
              ["spanning-tree mode mst", f"spanning-tree mst 0 priority {n.stp.priority}"]
+        if n.stp.instances and n.stp.mode == "pvst":
+            ln += [f"spanning-tree vlan {_vlan_csv(i.vlans)} priority {i.priority}" for i in n.stp.instances]
+        elif n.stp.instances and n.stp.mode == "mstp":
+            ln += ["spanning-tree mst configuration", " name topolab", " revision 1"] + [f" instance {k} vlan {_vlan_csv(i.vlans)}" for k, i in enumerate(n.stp.instances, 1)] + \
+                  [" exit"] + [f"spanning-tree mst {k} priority {i.priority}" for k, i in enumerate(n.stp.instances, 1)]
+            cfg.notes.append("MST: every switch of the region needs the same name, revision and instance-to-VLAN map (here: name topolab, revision 1)")
     else:
         ln = ["no spanning-tree vlan 1-4094"]
     cfg.sections.append(("spanning tree", ln))
