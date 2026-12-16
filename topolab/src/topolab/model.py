@@ -397,7 +397,7 @@ class AclRule(Base):
 
 class Service(Base):
     name: str
-    port: int
+    port: int = Field(ge=1, le=65535)
     proto: Literal["tcp", "udp"] = "tcp"
 
 
