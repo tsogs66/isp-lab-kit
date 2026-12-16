@@ -9,7 +9,7 @@ from collections import defaultdict
 
 from .diag import Diagnostic as D
 from .net import Net, split_end
-from .stp import find_loops, run_stp
+from .stp import bridge_priority, find_loops, run_stp
 from .routing import Router
 from .lint import check_lint
 from .model import Topology
@@ -463,13 +463,65 @@ def check_loops(net: Net) -> list[D]:
     return out
 
 
+def _vlan_range(vids) -> str:
+    """[10, 11, 12, 20] -> "10-12,20" (non-numeric ids are listed as they are)."""
+    nums = sorted(v for v in vids if isinstance(v, int))
+    out, i = [], 0
+    while i < len(nums):
+        j = i
+        while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+            j += 1
+        out.append(str(nums[i]) if i == j else f"{nums[i]}-{nums[j]}")
+        i = j + 1
+    return ",".join(out + [str(v) for v in vids if not isinstance(v, int)])
+
+
+def _check_stp_instances(net: Net, res) -> list[D]:
+    """MSTP/PVST instances: ignored in the wrong mode, unused VLANs, region mismatches and instances that all share one root."""
+    out = []
+    bridges = [n for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
+    carried = {v for inst in res.instances for v in inst.vlans}
+    for n in bridges:
+        if n.stp.instances and n.stp.mode not in ("mstp", "pvst"):
+            out.append(D("warning", "STP-INSTANCE-IGNORED", f"{n.name}: stp.instances is set but the mode is {n.stp.mode}: one tree is used for every VLAN. "
+                         "Set mode: mstp or pvst", n.name))
+        if n.stp.mode in ("mstp", "pvst"):
+            for inst in n.stp.instances:
+                gone = [v for v in inst.vlans if v not in carried]
+                if gone and carried:
+                    out.append(D("warning", "STP-INSTANCE-VLAN-UNUSED", f"{n.name}: instance lists VLAN(s) {_vlan_range(gone)} that no link between STP bridges carries: "
+                                 "the instance has nothing to separate", n.name))
+    seen = set()
+    for li in net.links:
+        if not li.resolved:
+            continue
+        a, b = net.nodes[li.a_node], net.nodes[li.b_node]
+        if a in bridges and b in bridges and a.stp.mode == b.stp.mode == "mstp" and (a.name, b.name) not in seen:
+            seen.add((a.name, b.name))
+            ma = {frozenset(i.vlans) for i in a.stp.instances}
+            mb = {frozenset(i.vlans) for i in b.stp.instances}
+            if ma != mb:
+                out.append(D("warning", "STP-MST-REGION-MISMATCH", f"{a.name} and {b.name} map VLANs to MST instances differently: they are in different MST regions, "
+                             "so the link between them is a region boundary and the instances do not line up. Give every switch of the region the same VLAN-to-instance map", li.id))
+    declared = max((len(n.stp.instances) for n in bridges if n.stp.mode in ("mstp", "pvst")), default=0)
+    if declared >= 2 and (len(res.instances) == 1 or (len({tuple(i.roots) for i in res.instances}) == 1
+                                                      and all(i.blocked == res.instances[0].blocked for i in res.instances))):
+        out.append(D("info", "STP-NO-BALANCE", f"{declared} instances are configured but they all have the same root and the same blocked ports: nothing is shared "
+                     "between the redundant links. Give each instance a different root with its own priority", ""))
+    return out
+
+
 def check_stp(net: Net) -> list[D]:
     out = []
     res = run_stp(net)
-    for root in res.roots.values():
-        out.append(D("info", "STP-ROOT", f"root bridge: {root} (priority {net.nodes[root].stp.priority})", root))
+    multi = len(res.instances) > 1
+    for inst in res.instances:
+        for root in inst.roots:
+            vl = _vlan_range(inst.vlans) if multi else ""
+            out.append(D("info", "STP-ROOT", f"root bridge{' for VLANs ' + vl if vl else ''}: {root} (priority "
+                         f"{bridge_priority(net, root, next((v for v in inst.vlans if isinstance(v, int)), None))})", root))
     prios = [(n.stp.priority, n.name) for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
-    if len(prios) > 1 and len({p for p, _ in prios}) == 1:
+    if len(prios) > 1 and len({p for p, _ in prios}) == 1 and not any(n.stp.instances and n.stp.mode in ("mstp", "pvst") for n in net.nodes.values() if n.stp.enabled):
         out.append(D("warning", "STP-DEFAULT-PRIO", "all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root", ""))
     bridges = [n for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
     for n in bridges:
@@ -485,6 +537,7 @@ def check_stp(net: Net) -> list[D]:
             seen.add((a.name, b.name))
             out.append(D("warning", "STP-MODE-MISMATCH", f"{a.name} runs {a.stp.mode} and {b.name} runs {b.stp.mode}: RSTP falls back to the slow classic timers on that link "
                                                          "and MST/PVST+ regions do not interoperate cleanly. Use one mode", li.id))
+    out.extend(_check_stp_instances(net, res))
     for ids, node, port in res.blocked:
         out.append(D("info", "STP-BLOCKED", f"STP blocks {node}:{port} (link {','.join(ids)})", node))
     for v, msg in res.partitioned:

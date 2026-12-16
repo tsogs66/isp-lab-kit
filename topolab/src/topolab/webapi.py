@@ -75,7 +75,9 @@ def analyze(text: str, fail=()) -> dict:
         "links": links,
         "diagnostics": [d.as_dict() for d in diags],
         "intents": intents,
-        "stp": {"roots": list(stp.roots.values()), "blocked": [{"links": ids, "node": node, "port": port} for ids, node, port in stp.blocked]},
+        "stp": {"roots": list(stp.roots.values()), "blocked": [{"links": ids, "node": node, "port": port} for ids, node, port in stp.blocked],
+                "instances": [{"vlans": [v for v in i.vlans if isinstance(v, int)], "roots": i.roots,
+                               "blocked": [{"links": ids, "node": node, "port": port} for ids, node, port in i.blocked]} for i in stp.instances] if len(stp.instances) > 1 else []},
         "scenarios": [{"name": r.name, "passed": r.passed, "checks": [{"text": t, "ok": ok} for t, ok in r.checks]} for r in run_scenarios(net)],
         "failed": {"nodes": fn, "links": fl},
     }

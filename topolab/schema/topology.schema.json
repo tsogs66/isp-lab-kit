@@ -2264,9 +2264,43 @@
           "minimum": 6,
           "title": "Max Age",
           "type": "integer"
+        },
+        "instances": {
+          "description": "mode mstp or pvst: per-instance priorities, so different VLANs get different root bridges and use different redundant links. VLANs in no instance use `priority`. Ignored in stp and rstp mode (one tree for every VLAN)",
+          "items": {
+            "$ref": "#/$defs/StpInstance"
+          },
+          "title": "Instances",
+          "type": "array"
         }
       },
       "title": "StpConfig",
+      "type": "object"
+    },
+    "StpInstance": {
+      "additionalProperties": false,
+      "description": "One spanning-tree instance of an MSTP region, or a group of VLANs that get the same per-VLAN tree under PVST.",
+      "properties": {
+        "vlans": {
+          "description": "VLAN ids in this instance",
+          "items": {
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Vlans",
+          "type": "array"
+        },
+        "priority": {
+          "default": 32768,
+          "description": "this bridge's priority in this instance (lower wins the root election; multiples of 4096). Give each instance a different root to share the load over redundant links",
+          "title": "Priority",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "vlans"
+      ],
+      "title": "StpInstance",
       "type": "object"
     },
     "SubInterface": {

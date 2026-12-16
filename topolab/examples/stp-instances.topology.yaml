@@ -1,0 +1,64 @@
+# MSTP with two instances on a ring of three switches: sw-a is the root for VLAN 10 (users), sw-b for VLAN 20 (servers).
+# Each VLAN blocks a different cable, so both ring links carry traffic instead of one sitting idle under a single tree.
+meta:
+  name: stp-instances
+  description: two MSTP instances on a switch ring; try `topolab stp` and fail a cable in the Failover tab
+
+vlans:
+  - {id: 10, name: users, subnet: 10.10.0.0/24, gateway: 10.10.0.1}
+  - {id: 20, name: servers, subnet: 10.20.0.0/24, gateway: 10.20.0.1}
+
+nodes:
+  - name: sw-a
+    role: switch
+    forwards: true
+    stp:
+      enabled: true
+      mode: mstp
+      priority: 32768
+      instances:
+        - {vlans: [10], priority: 4096}
+        - {vlans: [20], priority: 8192}
+    svis:
+      - {vlan: 10, addresses: [10.10.0.1/24]}
+    interfaces:
+      - {name: to-b, mode: trunk, allowed: [10, 20]}
+      - {name: to-c, mode: trunk, allowed: [10, 20]}
+  - name: sw-b
+    role: switch
+    forwards: true
+    stp:
+      enabled: true
+      mode: mstp
+      priority: 32768
+      instances:
+        - {vlans: [10], priority: 8192}
+        - {vlans: [20], priority: 4096}
+    svis:
+      - {vlan: 20, addresses: [10.20.0.1/24]}
+    interfaces:
+      - {name: to-a, mode: trunk, allowed: [10, 20]}
+      - {name: to-c, mode: trunk, allowed: [10, 20]}
+  - name: sw-c
+    role: switch
+    stp:
+      enabled: true
+      mode: mstp
+      priority: 32768
+      instances:
+        - {vlans: [10], priority: 32768}
+        - {vlans: [20], priority: 32768}
+    interfaces:
+      - {name: to-a, mode: trunk, allowed: [10, 20]}
+      - {name: to-b, mode: trunk, allowed: [10, 20]}
+      - {name: pc, mode: access, vlan: 10}
+      - {name: srv, mode: access, vlan: 20}
+  - {name: pc, role: client, gateway: 10.10.0.1, interfaces: [{name: eth0, addresses: [10.10.0.10/24]}]}
+  - {name: srv, role: server, gateway: 10.20.0.1, interfaces: [{name: eth0, addresses: [10.20.0.10/24]}]}
+
+links:
+  - {id: C1, a: "sw-a:to-b", b: "sw-b:to-a", role: trunk}
+  - {id: C2, a: "sw-a:to-c", b: "sw-c:to-a", role: trunk}
+  - {id: C3, a: "sw-b:to-c", b: "sw-c:to-b", role: trunk}
+  - {id: C4, a: "sw-c:pc", b: "pc:eth0"}
+  - {id: C5, a: "sw-c:srv", b: "srv:eth0"}

@@ -114,24 +114,42 @@ def find_loops(net: Net) -> list[Loop]:
 
 
 @dataclass
+class StpInstanceResult:
+    vlans: list            # VLAN ids that share this tree
+    roots: list            # root bridges (one per connected group of bridges)
+    root_of: dict          # node -> root node
+    blocked: list          # (link ids, blocked node, blocked port)
+    forwarding: list       # Edges that carry this instance's traffic
+
+
+@dataclass
 class StpResult:
-    roots: dict        # component index -> root node
-    root_of: dict      # node -> root node
-    blocked: list      # (link ids, blocked node, blocked port)
+    roots: dict        # component index -> root node (every instance, without repeats)
+    root_of: dict      # node -> root node of the first instance
+    blocked: list      # (link ids, blocked node, blocked port): ports blocked in every instance that uses the link
     partitioned: list  # (vid, message)
-    forwarding: list = None  # Edges that carry traffic (everything except the blocked ones)
+    forwarding: list = None  # Edges that carry traffic in at least one instance
+    instances: list = None   # StpInstanceResult, one per distinct tree (a single one unless MSTP/PVST instances give VLANs different priorities)
 
 
-def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> StpResult:
-    edges = [e for e in bridge_edges(net, failed_nodes, failed_links)]
-    stp_nodes = {n for n in net.nodes if net.nodes[n].stp.enabled and net.bridging(n)}
+def bridge_priority(net: Net, node: str, vid) -> int:
+    """The priority `node` uses for VLAN `vid`: its instance's priority in mstp/pvst mode, otherwise the bridge priority."""
+    s = net.nodes[node].stp
+    if s.mode in ("mstp", "pvst") and isinstance(vid, int):
+        for inst in s.instances:
+            if vid in inst.vlans:
+                return inst.priority
+    return s.priority
+
+
+def _solve(edges, stp_nodes, bid):
+    """Spanning tree over `edges`: (roots, root_of, ids of the tree links, blocked ports)."""
     adj = defaultdict(list)
     for e in edges:
         if e.a in stp_nodes and e.b in stp_nodes:
             adj[e.a].append((e.b, e))
             adj[e.b].append((e.a, e))
-    bid = lambda n: (net.nodes[n].stp.priority, n)
-    seen, root_of, roots, tree = set(), {}, {}, set()
+    seen, root_of, roots, tree = set(), {}, [], set()
     for start in sorted(stp_nodes, key=bid):
         if start in seen:
             continue
@@ -145,7 +163,7 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
             stack.extend(y for y, _ in adj[x])
         seen |= comp
         root = min(comp, key=bid)
-        roots[len(roots)] = root
+        roots.append(root)
         dist = {root: 0}
         pq = [(0, bid(root), root, None)]
         best = {}
@@ -169,19 +187,66 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
         if e.a in stp_nodes and e.b in stp_nodes and e.link_ids not in tree:
             loser = max((e.a, e.b), key=bid)
             blocked.append((list(e.link_ids), loser, e.a_port if loser == e.a else e.b_port))
+    return roots, root_of, tree, blocked
+
+
+def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> StpResult:
+    edges = [e for e in bridge_edges(net, failed_nodes, failed_links)]
+    stp_nodes = {n for n in net.nodes if net.nodes[n].stp.enabled and net.bridging(n)}
+    order = sorted(stp_nodes)
+    all_vids = sorted({v for e in edges for v in e.vids}, key=str)
+    # VLANs whose bridges all have the same priorities share one tree; without instances that is every VLAN
+    groups: dict = defaultdict(list)
+    for v in all_vids:
+        groups[tuple(bridge_priority(net, n, v) for n in order)].append(v)
+    insts, member = [], defaultdict(int)
+    blocked_in = defaultdict(int)
+    group_blocked = {}
+    for vec, vids in groups.items():
+        prio = dict(zip(order, vec))
+        gv = set(vids)
+        ge = [e for e in edges if e.vids & gv]
+        roots, root_of, tree, blocked = _solve(ge, stp_nodes, lambda n, prio=prio: (prio[n], n))
+        bset = {tuple(b[0]) for b in blocked}
+        for e in ge:
+            member[e.link_ids] += 1
+            if e.link_ids in bset:
+                blocked_in[e.link_ids] += 1
+        for v in vids:
+            group_blocked[v] = bset
+        insts.append(StpInstanceResult(vids, roots, root_of, blocked, [e for e in ge if e.link_ids not in bset]))
+    if not insts:                      # no bridged links at all: still report the bridges that exist
+        prio = {n: net.nodes[n].stp.priority for n in order}
+        roots, root_of, _t, _b = _solve([], stp_nodes, lambda n: (prio[n], n))
+        insts.append(StpInstanceResult([], roots, root_of, [], []))
+    blocked, seen_b = [], set()
+    for inst in insts:
+        for ids, node, port in inst.blocked:
+            if blocked_in[tuple(ids)] == member[tuple(ids)] and tuple(ids) not in seen_b:
+                seen_b.add(tuple(ids))
+                blocked.append((ids, node, port))
+    roots_all = []
+    for inst in insts:
+        for r in inst.roots:
+            if r not in roots_all:
+                roots_all.append(r)
     # VLAN partition check: does blocking cut a VLAN that has no other path?
-    blocked_ids = {tuple(b[0]) for b in blocked}
     partitioned = []
-    for v in sorted({v for e in edges for v in e.vids}, key=str):
+    for v in all_vids:
         ev = [e for e in edges if v in e.vids]
         nodes = {x for e in ev for x in (e.a, e.b)}
         before = _components(ev, nodes)
-        after = _components([e for e in ev if e.link_ids not in blocked_ids], nodes)
+        after = _components([e for e in ev if e.link_ids not in group_blocked[v]], nodes)
         if after > before:
             partitioned.append((v, f"STP blocks the only VLAN {v} path between some bridges ({before} -> {after} islands); "
                                    "use MSTP/PVST or carry VLAN %s on the tree links" % v))
-    blocked_set = {tuple(b[0]) for b in blocked}
-    return StpResult(roots, root_of, blocked, partitioned, [e for e in edges if e.link_ids not in blocked_set])
+    fwd, seen_f = [], set()
+    for e in edges:
+        if blocked_in[e.link_ids] < member[e.link_ids] or member[e.link_ids] == 0:
+            if e.link_ids not in seen_f:
+                seen_f.add(e.link_ids)
+                fwd.append(e)
+    return StpResult(dict(enumerate(roots_all)), insts[0].root_of, blocked, partitioned, fwd, insts)
 
 
 def _components(edges: list[Edge], nodes: set) -> int:

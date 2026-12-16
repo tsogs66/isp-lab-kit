@@ -163,6 +163,22 @@ class Interface(Base):
         return self
 
 
+class StpInstance(Base):
+    """One spanning-tree instance of an MSTP region, or a group of VLANs that get the same per-VLAN tree under PVST."""
+    vlans: list[int] = Field(min_length=1, description="VLAN ids in this instance")
+    priority: int = Field(32768, description="this bridge's priority in this instance (lower wins the root election; multiples of 4096). "
+                          "Give each instance a different root to share the load over redundant links")
+
+    _v_vlans = field_validator("vlans")(lambda v: [_vid(x) for x in v])
+
+    @field_validator("priority")
+    @classmethod
+    def _prio(cls, v):
+        if not 0 <= v <= 61440 or v % 4096:
+            raise ValueError("priority must be a multiple of 4096 from 0 to 61440")
+        return v
+
+
 class StpConfig(Base):
     enabled: bool = False
     priority: int = Field(32768, description="lower wins root election; multiples of 4096")
@@ -170,6 +186,19 @@ class StpConfig(Base):
     hello_time: int = Field(2, ge=1, le=10, description="seconds between BPDUs")
     forward_delay: int = Field(15, ge=4, le=30, description="seconds in each of listening and learning (classic STP only)")
     max_age: int = Field(20, ge=6, le=40, description="seconds a classic bridge waits for a BPDU before it re-elects")
+    instances: list[StpInstance] = Field(default_factory=list, description="mode mstp or pvst: per-instance priorities, so different VLANs get different root "
+                                         "bridges and use different redundant links. VLANs in no instance use `priority`. Ignored in stp and rstp mode (one tree for every VLAN)")
+
+    @field_validator("instances")
+    @classmethod
+    def _inst(cls, v):
+        seen = {}
+        for k, inst in enumerate(v):
+            for vid in inst.vlans:
+                if vid in seen:
+                    raise ValueError(f"VLAN {vid} is in instances {seen[vid]} and {k}: a VLAN belongs to one instance")
+                seen[vid] = k
+        return v
 
 
 class Route(Base):

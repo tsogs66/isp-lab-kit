@@ -94,10 +94,17 @@ def cmd_stp(a) -> int:
     if not r.roots:
         print("no STP-enabled bridges")
         return 0
-    for root in r.roots.values():
-        print(f"root bridge: {root}")
-    for ids, node, port in r.blocked:
-        print(f"  blocked: {node}:{port} (link {','.join(ids)})")
+    if len(r.instances) > 1:
+        from .checks import _vlan_range
+        for inst in r.instances:
+            print(f"VLANs {_vlan_range(inst.vlans)}: root {', '.join(inst.roots)}")
+            for ids, node, port in inst.blocked:
+                print(f"  blocked: {node}:{port} (link {','.join(ids)})")
+    else:
+        for root in r.roots.values():
+            print(f"root bridge: {root}")
+        for ids, node, port in r.blocked:
+            print(f"  blocked: {node}:{port} (link {','.join(ids)})")
     for v, m in r.partitioned:
         print(f"  WARNING vlan {v}: {m}")
     return 0
