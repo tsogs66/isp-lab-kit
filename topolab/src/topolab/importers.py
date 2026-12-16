@@ -421,6 +421,8 @@ def from_cml(text: str) -> Imported:
                 node["gateway"] = m.group(1)
         for i in node["interfaces"]:
             if node["role"] == "switch" and "mode" not in i and "addresses" not in i:
-                i["mode"] = "access"
+                i.update(mode="access", vlan=1)          # an IOS switchport with no configuration is an access port in VLAN 1
+            elif i.get("mode") == "access" and "vlan" not in i:
+                i["vlan"] = 1
     return Imported(b.build({"name": _clean((doc.get("lab") or {}).get("title") or "imported-cml", re.compile(r"[^A-Za-z0-9_. -]"), "imported-cml"),
                              "description": "imported from a CML lab file"}), notes)

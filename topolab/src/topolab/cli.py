@@ -648,6 +648,14 @@ def cmd_export(a) -> int:
         else:
             print(text, end="")
         return 0
+    if a.format in ("cml", "netbox") or a.format.startswith("csv-"):
+        from .exporters import netbox_json, to_cml, to_csv
+        text = to_cml(net.t) if a.format == "cml" else netbox_json(net.t) if a.format == "netbox" else to_csv(net.t, a.format)
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+        else:
+            print(text, end="")
+        return 0
     if a.format == "containerlab":
         text, notes = dump_containerlab(net)
         for n in notes:
@@ -830,7 +838,14 @@ def cmd_import_lab(a) -> int:
         else:
             def load_json(p):
                 return _json.load(open(p)) if p else None
-            res = from_netbox(load_json(a.devices), load_json(a.interfaces), load_json(a.cables), load_json(a.ip_addresses), load_json(a.vlans))
+            if a.bundle:
+                b = load_json(a.bundle)
+                res = from_netbox(b.get("devices"), b.get("interfaces"), b.get("cables"), b.get("ip_addresses"), b.get("vlans"))
+            elif a.devices and a.interfaces and a.cables:
+                res = from_netbox(load_json(a.devices), load_json(a.interfaces), load_json(a.cables), load_json(a.ip_addresses), load_json(a.vlans))
+            else:
+                print("import-netbox needs --bundle, or --devices, --interfaces and --cables", file=sys.stderr)
+                return 2
     except (OSError, ValueError, KeyError) as e:
         print(f"import failed: {e}", file=sys.stderr)
         return 2
@@ -967,7 +982,7 @@ def main(argv=None) -> int:
 
     s = sub.add_parser("export", help="containerlab | mermaid | hosts | zone | unbound | dnsmasq | prometheus | smokeping | oxidized | librenms | ansible")
     s.add_argument("file")
-    s.add_argument("format", choices=["containerlab", "mermaid", "hosts", "zone", "unbound", "dnsmasq", "prometheus", "alerts", "smokeping", "oxidized", "librenms", "ansible"], help="hosts/zone/unbound/dnsmasq: name records; prometheus/alerts/smokeping/oxidized/librenms/ansible: config for the monitoring and automation tools")
+    s.add_argument("format", choices=["containerlab", "mermaid", "cml", "netbox", "csv-ip", "csv-vlans", "csv-cables", "csv-inventory", "hosts", "zone", "unbound", "dnsmasq", "prometheus", "alerts", "smokeping", "oxidized", "librenms", "ansible"], help="hosts/zone/unbound/dnsmasq: name records; prometheus/alerts/smokeping/oxidized/librenms/ansible: config for the monitoring and automation tools")
     s.add_argument("--domain", default="lab.test", help="hosts/zone/unbound/dnsmasq: DNS domain")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)
@@ -1069,9 +1084,10 @@ def main(argv=None) -> int:
         s.add_argument("--check", action="store_true", help="run validate on the result")
         s.set_defaults(fn=cmd_import_lab)
     s = sub.add_parser("import-netbox", help="NetBox REST API dumps (JSON) -> topology.yaml skeleton")
-    s.add_argument("--devices", required=True)
-    s.add_argument("--interfaces", required=True)
-    s.add_argument("--cables", required=True)
+    s.add_argument("--bundle", help="one JSON file with devices, interfaces, cables, ip_addresses, vlans (what `export netbox` writes)")
+    s.add_argument("--devices")
+    s.add_argument("--interfaces")
+    s.add_argument("--cables")
     s.add_argument("--ip-addresses")
     s.add_argument("--vlans")
     s.add_argument("-o", "--output")

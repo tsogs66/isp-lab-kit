@@ -49,6 +49,10 @@ topolab import-ipplan ../reference/ipplan.json            # bring in the kit's V
 topolab import-clab lab.clab.yml -o topology.yaml --check # Containerlab file -> skeleton (+ what could not be mapped)
 topolab import-cml lab.yaml -o topology.yaml              # CML 2 lab export -> skeleton (IOS-style config parsed)
 topolab import-netbox --devices d.json --interfaces i.json --cables c.json [--ip-addresses a.json] [--vlans v.json]
+topolab import-netbox --bundle netbox.json                # the single file `export netbox` writes
+topolab export FILE cml -o lab.yaml                       # CML 2 lab (IOS-style config per node; never loaded into CML)
+topolab export FILE netbox -o netbox.json                 # NetBox-shaped devices/interfaces/cables/addresses/VLANs
+topolab export FILE csv-ip|csv-vlans|csv-cables|csv-inventory   # tables for spreadsheets
 ```
 
 The web UI is a single local page with no external resources and **no login**: it binds to 127.0.0.1 and refuses foreign
