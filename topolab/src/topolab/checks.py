@@ -317,15 +317,22 @@ def check_routes(net: Net) -> list[D]:
         connected = {x.net for x in rt.rib.get(n.name, []) if x.src == "connected"}
         for r in n.routes:
             key = (ipaddress.ip_network(r.prefix, strict=False), r.via, r.distance, r.metric)
+            what = "discard" if r.discard else f"via {r.via}"
             if key in seen_r:
-                out.append(D("warning", "ROUTE-DUP", f"{n.name}: static route {r.prefix} via {r.via} is listed more than once", n.name))
+                out.append(D("warning", "ROUTE-DUP", f"{n.name}: static route {r.prefix} {what} is listed more than once", n.name))
             seen_r.add(key)
             if key[0] in connected and r.distance > 0:
-                out.append(D("warning", "ROUTE-SHADOWED", f"{n.name}: static route {r.prefix} via {r.via} is for a directly connected network, "
+                out.append(D("warning", "ROUTE-SHADOWED", f"{n.name}: static route {r.prefix} {what} is for a directly connected network, "
                              "which always wins (distance 0), so the route is never used", n.name))
-            if rt.resolve(n.name, r.via)[1] is None:
-                out.append(D("error", "ROUTE-NEXTHOP", f"{n.name}: static route {r.prefix} via {r.via}: nobody on an attached segment owns {r.via}", n.name))
-            elif rt.resolve(n.name, r.via)[1] == n.name:
+            if r.discard:
+                if key[0].prefixlen == 0:
+                    out.append(D("info", "ROUTE-DISCARD-DEFAULT", f"{n.name}: a discard route for {r.prefix} drops everything no more specific route matches", n.name))
+                continue
+            nh = rt.resolve_via(n.name, r.via)
+            if nh[1] is None:
+                out.append(D("error", "ROUTE-NEXTHOP", f"{n.name}: static route {r.prefix} via {r.via}: nobody on an attached segment owns {r.via}, "
+                             "and no other route leads to it", n.name))
+            elif nh[1] == n.name:
                 out.append(D("error", "ROUTE-SELF", f"{n.name}: route {r.prefix} points at one of its own addresses", n.name))
         for x in n.nat:
             names = {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
@@ -483,6 +490,10 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
         if not any(p != agn and p.version == agn.version and p.subnet_of(agn) for p in held):
             out.append(D("warning", "BGP-AGGREGATE-INACTIVE", f"{n.name}: aggregate {ag.prefix} is not originated: no more-specific route is in its BGP table", n.name))
     sessions = rt.bgp_sessions.get(n.name, [])
+    for (who_, peer_), got in sorted(getattr(rt, "bgp_maxprefix", {}).items()):
+        if who_ == n.name:
+            lim = next((x.max_prefix for x in b.neighbors if x.peer == peer_), None)
+            out.append(D("error", "BGP-MAXPREFIX-HIT", f"{n.name}: neighbor {peer_} offers {got} prefixes, over max_prefix {lim}: the session is torn down and none of its routes are used", n.name))
     peers = [nb.peer for nb in b.neighbors]
     for p_ in sorted({x for x in peers if peers.count(x) > 1}):
         out.append(D("error", "BGP-DUP-PEER", f"{n.name}: neighbor {p_} is configured more than once", n.name))

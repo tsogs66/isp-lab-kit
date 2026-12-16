@@ -259,6 +259,19 @@ def _bgp_notes(cx, b):
     if b.maximum_paths > 1:
         cx.notes.append(f"BGP: maximum_paths {b.maximum_paths}: VyOS and FRR get maximum-paths; on RouterOS 7 enable ECMP for BGP routes by hand; "
                         "pfSense/OPNsense FRR: set 'Maximum paths' in the BGP settings")
+    bits = []
+    if any(nb.weight for nb in b.neighbors):
+        bits.append("weight (VyOS: route-map set weight; FRR: neighbor weight; RouterOS has no weight: use local-pref)")
+    if any(nb.max_prefix for nb in b.neighbors):
+        bits.append("max_prefix (VyOS/FRR: maximum-prefix; RouterOS 7: input.limit-process-routes-ipv4)")
+    if b.always_compare_med:
+        bits.append("always_compare_med (VyOS/FRR: always-compare-med; RouterOS: not available)")
+    if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
+        bits.append(f"distance eBGP {b.ebgp_distance} / iBGP {b.ibgp_distance} (VyOS/FRR: distance bgp; RouterOS: distance on the BGP connection)")
+    if any(a.as_set for a in b.aggregates):
+        bits.append("aggregate as-set (VyOS/FRR: aggregate-address ... as-set; RouterOS: no equivalent)")
+    if bits:
+        cx.notes.append("BGP settings set in this topology: " + "; ".join(bits))
     if any(nb.route_reflector_client for nb in b.neighbors):
         cx.notes.append("BGP: route_reflector_client is set on " + ", ".join(nb.peer for nb in b.neighbors if nb.route_reflector_client)
                         + ". RouterOS 7: set the connection's route reflection option for these peers by hand (not generated)")
@@ -316,7 +329,8 @@ def _vyos(cx: _Ctx) -> Config:
     S("shared (virtual) addresses via VRRP", ln)
     ln = []
     for r in n.routes:
-        ln.append(f"set protocols static route {r.prefix} next-hop {r.via}" + (f" distance {r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else ""))
+        dist = f" distance {r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else ""
+        ln.append(f"set protocols static route {r.prefix} blackhole{dist}" if r.discard else f"set protocols static route {r.prefix} next-hop {r.via}{dist}")
         if r.tag is not None:
             ln.append(f"set protocols static route {r.prefix} tag {r.tag}")
         if r.monitor:
@@ -337,8 +351,12 @@ def _vyos(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append("set protocols ospf default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
-        mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
+        mt = (f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else "") + (" metric-type 1" if n.ospf.redistribute_metric_type == "e1" else "")
         ln += [f"set protocols ospf redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
+        if n.ospf.maximum_paths is not None:
+            ln.append(f"set protocols ospf maximum-paths {n.ospf.maximum_paths}")
+        if n.ospf.distance != 110:
+            ln.append(f"set protocols ospf distance global {n.ospf.distance}")
         ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
         if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
             ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags)
@@ -355,9 +373,13 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols bgp parameters router-id {rid}")
         for p in b.networks:
             ln.append(f"set protocols bgp address-family ipv4-unicast network {p}")
-        ln += [f"set protocols bgp address-family {'ipv6' if ':' in a.prefix else 'ipv4'}-unicast aggregate-address {a.prefix}" + (" summary-only" if a.summary_only else "")
+        ln += [f"set protocols bgp address-family {'ipv6' if ':' in a.prefix else 'ipv4'}-unicast aggregate-address {a.prefix}" + (" as-set" if a.as_set else "") + (" summary-only" if a.summary_only else "")
                for a in b.aggregates]
         rm = " route-map REDIS-BGP" if b.redistribute_deny or b.redistribute_deny_tags else ""
+        if b.always_compare_med:
+            ln.append("set protocols bgp parameters always-compare-med")
+        if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
+            ln += [f"set protocols bgp parameters distance global external {b.ebgp_distance}", f"set protocols bgp parameters distance global internal {b.ibgp_distance}"]
         ln += [f"set protocols bgp address-family ipv4-unicast redistribute {x}{rm}" for x in b.redistribute]
         if b.redistribute_deny or b.redistribute_deny_tags:
             ln += _redis_filter_vyos("REDIS-BGP", b.redistribute_deny, b.redistribute_deny_tags)
@@ -379,9 +401,15 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast nexthop-self")
             if nb.route_reflector_client:
                 ln.append(f"{t} address-family ipv4-unicast route-reflector-client")
-            if nb.local_pref != 100:
-                ln += [f"set policy route-map LP-{tag} rule 10 action permit", f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}",
-                       f"{t} address-family ipv4-unicast route-map import LP-{tag}"]
+            if nb.local_pref != 100 or nb.weight:
+                ln += [f"set policy route-map LP-{tag} rule 10 action permit"]
+                if nb.local_pref != 100:
+                    ln.append(f"set policy route-map LP-{tag} rule 10 set local-preference {nb.local_pref}")
+                if nb.weight:
+                    ln.append(f"set policy route-map LP-{tag} rule 10 set weight {nb.weight}")
+                ln.append(f"{t} address-family ipv4-unicast route-map import LP-{tag}")
+            if nb.max_prefix:
+                ln.append(f"{t} address-family ipv4-unicast maximum-prefix {nb.max_prefix}")
             if nb.prepend or nb.med or nb.community:
                 ln.append(f"set policy route-map PP-{tag} rule 10 action permit")
                 if nb.community:
@@ -471,7 +499,11 @@ def _ros(cx: _Ctx) -> Config:
     S("shared (virtual) addresses via VRRP", ln)
     ln = []
     for r in n.routes:
-        ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}" + (f" distance={r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else "") + (" check-gateway=ping" if r.monitor else ""))
+        dist = f" distance={r.distance if r.distance != 1 else r.metric}" if (r.distance != 1 or r.metric) else ""
+        if r.discard:
+            ln.append(f"/ip route add dst-address={r.prefix} blackhole{dist}")
+        else:
+            ln.append(f"/ip route add dst-address={r.prefix} gateway={r.via}{dist}" + (" check-gateway=ping" if r.monitor else ""))
         if r.tag is not None:
             cx.notes.append(f"static route {r.prefix} has tag {r.tag}: RouterOS has no route tag; match the prefix in the redistribution filter instead")
         if r.monitor:
@@ -592,14 +624,17 @@ def _pf(cx: _Ctx) -> Config:
     ln = []
     gws = {}
     for r in n.routes:
+        if r.discard:
+            cx.notes.append(f"static route {r.prefix} is a discard (blackhole) route: pfSense/OPNsense have no blackhole static route; add a floating block rule or an unused-gateway route by hand")
+            continue
         gws.setdefault(r.via, r)
     for via, r in gws.items():
         ln.append(f"System > Routing > Gateways > Add: gateway {via}" + (f", monitor IP {r.monitor}" if r.monitor else "") + f", name GW_{via.replace('.', '_')}")
     for r in n.routes:
-        if r.prefix in ("0.0.0.0/0", "::/0"):
+        if r.prefix in ("0.0.0.0/0", "::/0") or r.discard:
             continue
         ln.append(f"System > Routing > Static Routes > Add: network {r.prefix}, gateway GW_{r.via.replace('.', '_')}")
-    defaults = sorted([r for r in n.routes if r.prefix == "0.0.0.0/0"], key=lambda r: r.metric)
+    defaults = sorted([r for r in n.routes if r.prefix == "0.0.0.0/0" and not r.discard], key=lambda r: r.metric)
     if len(defaults) > 1:
         ln.append("System > Routing > Gateway Groups > Add: " + ", ".join(f"GW_{r.via.replace('.', '_')} = tier {i + 1}" for i, r in enumerate(defaults))
                   + "; trigger level 'Member Down'. Use this group as the gateway in the LAN firewall rules (policy routing) for failover")
@@ -671,6 +706,9 @@ def _linux(cx: _Ctx) -> Config:
     S("addresses", [f"ip addr add {a} dev {x.name}" for x in cx.l3 for a in x.addrs])
     ln = []
     for r in n.routes:
+        if r.discard:
+            ln.append(f"ip route replace blackhole {r.prefix}" + (f" metric {r.metric}" if r.metric else ""))
+            continue
         ln.append(f"ip route replace {r.prefix} via {r.via}" + (f" metric {r.metric}" if r.metric else ""))
         if r.distance != 1:
             cx.notes.append(f"route {r.prefix} via {r.via}: administrative distance {r.distance} is an FRR concept; configure it in vtysh as "
@@ -697,8 +735,12 @@ def _linux(cx: _Ctx) -> Config:
         if n.ospf.default_originate:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags else ""
-        mt = f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else ""
+        mt = (f" metric {n.ospf.redistribute_metric}" if n.ospf.redistribute_metric != 20 else "") + (" metric-type 1" if n.ospf.redistribute_metric_type == "e1" else "")
         ln += [f" redistribute {x}{mt}{rm}" for x in n.ospf.redistribute]
+        if n.ospf.maximum_paths is not None:
+            ln.append(f" maximum-paths {n.ospf.maximum_paths}")
+        if n.ospf.distance != 110:
+            ln.append(f" distance {n.ospf.distance}")
         for d, _net, c in _ospf_costs(cx):
             ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
         if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags:
@@ -726,8 +768,13 @@ def _linux(cx: _Ctx) -> Config:
         rid = _router_id(cx)
         if rid:
             ln.append(f" bgp router-id {rid}")
+        if b.always_compare_med:
+            ln.append(" bgp always-compare-med")
         ln += [f" neighbor {nb.peer} remote-as {nb.remote_as}" for nb in b.neighbors]
         ln.append(" address-family ipv4 unicast")
+        if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
+            ln.append(f"  distance bgp {b.ebgp_distance} {b.ibgp_distance} {b.ibgp_distance}")
+        ln += [f"  aggregate-address {a.prefix}" + (" as-set" if a.as_set else "") + (" summary-only" if a.summary_only else "") for a in b.aggregates]
         ln += [f"  network {p}" for p in b.networks]
         if b.maximum_paths > 1:
             ln += [f"  maximum-paths {b.maximum_paths}", f"  maximum-paths ibgp {b.maximum_paths}"]
@@ -749,6 +796,10 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} route-reflector-client")
             if nb.local_pref != 100:
                 ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
+            if nb.weight:
+                ln.append(f"  neighbor {nb.peer} weight {nb.weight}")
+            if nb.max_prefix:
+                ln.append(f"  neighbor {nb.peer} maximum-prefix {nb.max_prefix}")
             if nb.prepend or nb.med or nb.community:
                 if nb.community:
                     ln.append(f"  neighbor {nb.peer} send-community")

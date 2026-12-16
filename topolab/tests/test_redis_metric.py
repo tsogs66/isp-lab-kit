@@ -11,20 +11,26 @@ def metric(net, node, pfx):
     return next(r.metric for r in Router(net.state()).rib[node] if str(r.net) == pfx and r.src == "ospf")
 
 
-def with_metric(m):
+def with_metric(m, typ=None):
     nodes, links = topo(edge_ospf_redis=["bgp"])
+    edge = next(n for n in nodes if n["name"] == "edge")
     if m is not None:
-        next(n for n in nodes if n["name"] == "edge")["ospf"]["redistribute_metric"] = m
+        edge["ospf"]["redistribute_metric"] = m
+    if typ:
+        edge["ospf"]["redistribute_metric_type"] = typ
     return build(nodes, links)
 
 
-def test_default_external_metric_is_20_on_top_of_the_spf_cost():
-    # core -> edge is one hop (10) plus the default external metric (20)
-    assert metric(with_metric(None), "core", "10.9.0.0/24") == 30
+def test_default_external_metric_is_20_and_type_e2_ignores_the_spf_cost():
+    # E2 (the default): the table shows the external metric alone; the cost to the edge (10) only breaks ties
+    assert metric(with_metric(None), "core", "10.9.0.0/24") == 20
+    assert metric(with_metric(100), "core", "10.9.0.0/24") == 100
 
 
-def test_custom_external_metric_is_added():
-    assert metric(with_metric(100), "core", "10.9.0.0/24") == 110
+def test_type_e1_adds_the_spf_cost_to_the_external_metric():
+    # core -> edge is one hop (10), so E1 shows 10 + 20 and 10 + 100
+    assert metric(with_metric(None, "e1"), "core", "10.9.0.0/24") == 30
+    assert metric(with_metric(100, "e1"), "core", "10.9.0.0/24") == 110
 
 
 def test_lower_external_metric_wins_between_two_redistributors():

@@ -17,6 +17,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `BGP-DUP-PEER` | error | …: neighbor … is configured more than once |
 | `BGP-IBGP-NOT-FULL-MESH` | warning | … and … are in the same iBGP group (AS…) but have no session between them: routes one learns over iBGP are not passed to the other. Peer them directly (full mesh) or make a router between them a route reflector |
 | `BGP-LEAK-RISK` | warning | … has … BGP sessions and no relationship or export filter on …: it may re-advertise one neighbour's routes to another and become an unintended transit |
+| `BGP-MAXPREFIX-HIT` | error | …: neighbor … offers … prefixes, over max_prefix …: the session is torn down and none of its routes are used |
 | `BGP-NET-NOT-IN-RIB` | warning | …: bgp network … is not in the routing table (connected or static), so it is not originated |
 | `BGP-NETWORK-DUP` | warning | …: bgp network … is listed more than once |
 | `BGP-NO-NEIGHBORS` | warning | …: BGP is enabled but has no neighbors, so it exchanges nothing |
@@ -99,11 +100,12 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `REF-SCENARIO` | error | scenario …: unknown … … |
 | `REF-SELF-LINK` | error | link … connects a port to itself |
 | `ROUTE-DEFAULT-TIE` | warning | …: … … default routes tie on distance … and metric …: set different metrics to make one primary and the others backups |
-| `ROUTE-DUP` | warning | …: static route … via … is listed more than once |
-| `ROUTE-NEXTHOP` | error | …: static route … via …: nobody on an attached segment owns … |
+| `ROUTE-DISCARD-DEFAULT` | info | …: a discard route for … drops everything no more specific route matches |
+| `ROUTE-DUP` | warning | …: static route … … is listed more than once |
+| `ROUTE-NEXTHOP` | error | …: static route … via …: nobody on an attached segment owns …, and no other route leads to it |
 | `ROUTE-NO-DEFAULT` | info | … has no default route (only its connected/static/OSPF prefixes are reachable) |
 | `ROUTE-SELF` | error | …: route … points at one of its own addresses |
-| `ROUTE-SHADOWED` | warning | …: static route … via … is for a directly connected network, which always wins (distance 0), so the route is never used |
+| `ROUTE-SHADOWED` | warning | …: static route … … is for a directly connected network, which always wins (distance 0), so the route is never used |
 | `SCENARIO-NO-EXPECT` | warning | scenario … fails … but has no expect: it tests nothing |
 | `STP-BLOCKED` | info | STP blocks …:… (link …) |
 | `STP-DEFAULT-PRIO` | warning | all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root |

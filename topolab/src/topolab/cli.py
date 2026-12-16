@@ -126,9 +126,24 @@ def cmd_routes(a) -> int:
     if a.node and a.node not in net.nodes:
         print(f"error: no node {a.node!r}", file=sys.stderr)
         return 2
+    pref = None
+    if a.prefix:
+        import ipaddress
+        try:
+            pref = ipaddress.ip_network(a.prefix, strict=False)
+        except ValueError:
+            print(f"error: {a.prefix!r} is not a prefix", file=sys.stderr)
+            return 2
     out = {}
     for n in names:
-        out[n] = {"routes": rt.table(n), "bgp": rt.bgp_summary(n)}
+        rows = rt.table(n)
+        if a.protocol:
+            rows = [r for r in rows if r["protocol"] == a.protocol]
+        if pref is not None:
+            import ipaddress as _ip
+            rows = [r for r in rows if _ip.ip_network(r["prefix"]).version == pref.version
+                    and (_ip.ip_network(r["prefix"]).subnet_of(pref) or pref.subnet_of(_ip.ip_network(r["prefix"])))]
+        out[n] = {"routes": rows, "bgp": rt.bgp_summary(n)}
     if a.json:
         print(json.dumps(out, indent=2))
         return 0
@@ -140,7 +155,7 @@ def cmd_routes(a) -> int:
             if r["protocol"] == "connected":
                 tail = f"is directly connected, {r['interface']}"
             else:
-                tail = f"[{r['distance']}/{r['metric']}] via {r['via']}" + ("" if r["usable"] else "  (next hop unreachable)")
+                tail = f"[{r['distance']}/{r['metric']}] " + ("is a discard (blackhole) route" if r["via"] == "discard" else f"via {r['via']}") + ("" if r["usable"] else "  (next hop unreachable)")
             print(f"  {r['code']:<4} {r['prefix']:<20} {tail}")
         b = d["bgp"]
         if b:
@@ -151,6 +166,23 @@ def cmd_routes(a) -> int:
                 print(f"    {pfx:<20} path {' '.join(map(str, v['as_path'])) or 'local'}")
         print()
     return 0
+
+
+def _explain(rt, path, dst_ip) -> list[str]:
+    """One line per hop: the route that node used for dst_ip."""
+    out = []
+    for hop in path[:-1]:
+        found, why, _ = rt.lookup(hop, dst_ip)
+        if found is None:
+            out.append(f"{hop}: {why}")
+            continue
+        r = found[0]
+        if r.src == "connected":
+            out.append(f"{hop}: {r.net} connected: delivers directly")
+        else:
+            tag = {"external": " E2", "external1": " E1", "inter": " IA"}.get(r.kind, "")
+            out.append(f"{hop}: {r.net} {r.src}{tag} [{r.distance}/{r.metric}] via {r.via} -> {found[2]}")
+    return out
 
 
 def cmd_trace(a) -> int:
@@ -193,6 +225,9 @@ def cmd_trace(a) -> int:
     elif v.ok:
         print(f"OK  {a.src} -> {a.dst} ({v.dst_ip}): " + " > ".join(v.path))
         print("  " + pathmetrics.render(metrics(v.path)).replace("\n", "\n  "))
+        if a.explain:
+            for h in _explain(rt, v.path, v.dst_ip):
+                print("  " + h)
     else:
         print(f"FAIL  {a.src} -> {a.dst}: {v.reason}")
     return 0 if v.ok else 1
@@ -702,6 +737,8 @@ def main(argv=None) -> int:
     s = sub.add_parser("routes", help="routing table of each router, like `show ip route`, plus BGP sessions (optionally with failures)")
     s.add_argument("file")
     s.add_argument("--node", help="one node only")
+    s.add_argument("--protocol", choices=["connected", "static", "ospf", "bgp"], help="only routes learned this way")
+    s.add_argument("--prefix", metavar="CIDR", help="only routes that contain, or are inside, this prefix")
     s.add_argument("--fail-node", action="append", help="treat this node as down (repeatable)")
     s.add_argument("--fail-link", action="append", help="treat this link id as down (repeatable)")
     s.add_argument("--json", action="store_true")
@@ -714,6 +751,7 @@ def main(argv=None) -> int:
     s.add_argument("--proto", choices=["tcp", "udp", "icmp"])
     s.add_argument("--port", type=int)
     s.add_argument("--all", action="store_true", help="list every equal-cost path (ECMP), not just the first")
+    s.add_argument("--explain", action="store_true", help="show, for each hop, the route it used to forward (protocol, distance, metric, next hop)")
     s.add_argument("--flows", type=int, metavar="N", help="send N distinct flows, each hashed over the equal-cost paths, and count the path each takes")
     s.add_argument("--fail-node", action="append")
     s.add_argument("--fail-link", action="append")

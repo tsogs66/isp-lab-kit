@@ -79,7 +79,7 @@ def check_lint(net: Net) -> list:
             if i is not None and not i.addresses and not any(s.addresses for s in i.subinterfaces):
                 out.append(D("warning", "NAT-NO-ADDR", f"{n.name}: nat interface {x} has no address to masquerade to", n.name))
         for fam, net0 in (("IPv4", "0.0.0.0/0"), ("IPv6", "::/0")):
-            d = [r for r in n.routes if ipaddress.ip_network(r.prefix, strict=False) == ipaddress.ip_network(net0)]
+            d = [r for r in n.routes if not r.discard and ipaddress.ip_network(r.prefix, strict=False) == ipaddress.ip_network(net0)]
             for k in {(r.distance, r.metric) for r in d}:
                 vias = {r.via for r in d if (r.distance, r.metric) == k}
                 if len(vias) > 1:
