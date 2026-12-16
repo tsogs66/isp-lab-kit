@@ -1657,6 +1657,51 @@
           "title": "Nssa Default Originate",
           "type": "boolean"
         },
+        "no_summary_areas": {
+          "description": "stub or NSSA areas this ABR makes totally stubby (`no-summary`): it sends the area only a default route, no inter-area routes, so the routers inside keep the smallest possible table. Applies on the ABR; internal routers need nothing",
+          "items": {
+            "type": "string"
+          },
+          "title": "No Summary Areas",
+          "type": "array"
+        },
+        "nssa_translator": {
+          "default": "candidate",
+          "description": "ABR of an NSSA: whether it may translate the area's type-7 external routes into type-5 for the rest of the network. With several ABRs one is elected (the highest router id among the candidates; `always` ones always translate). `never` on every ABR keeps the area's externals inside it",
+          "enum": [
+            "candidate",
+            "always",
+            "never"
+          ],
+          "title": "Nssa Translator",
+          "type": "string"
+        },
+        "router_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "OSPF router id (an IPv4 address). Default: the highest loopback address, else the highest interface address. It decides which ABR translates an NSSA's external routes",
+          "title": "Router Id"
+        },
+        "auth_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "MD5 authentication key (1 to 16 characters) used on every OSPF interface. Neighbours must use the same key or they never form an adjacency. It is stored in the file in clear text: keep real keys out of version control",
+          "title": "Auth Key"
+        },
         "redistribute_tag": {
           "anyOf": [
             {

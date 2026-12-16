@@ -1,0 +1,68 @@
+# A branch in a totally-NSSA area behind two ABRs, with OSPF MD5 authentication.
+# The branch gets only a default route from the ABRs (no-summary), redistributes a partner network (an NSSA external, type-7),
+# and exactly one ABR translates it for the core: the highest router id, here abr2. `topolab routes` on core shows the single next hop.
+meta:
+  name: ospf-nssa
+  description: totally-NSSA branch with two ABRs, translator election and OSPF authentication
+
+nodes:
+  - name: core
+    role: router
+    ospf: {auth_key: lab-key-1}
+    interfaces:
+      - {name: to-abr1, addresses: [10.0.1.1/30]}
+      - {name: to-abr2, addresses: [10.0.2.1/30]}
+      - {name: lan, addresses: [10.9.0.1/24]}
+  - name: abr1
+    role: router
+    ospf:
+      auth_key: lab-key-1
+      router_id: 1.1.1.1
+      areas:
+        - {id: "0", networks: [10.0.1.0/30]}
+        - {id: "1", networks: [10.1.1.0/30]}
+      nssa_areas: ["1"]
+      no_summary_areas: ["1"]
+    interfaces:
+      - {name: to-core, addresses: [10.0.1.2/30]}
+      - {name: to-branch, addresses: [10.1.1.1/30]}
+  - name: abr2
+    role: router
+    ospf:
+      auth_key: lab-key-1
+      router_id: 2.2.2.2
+      areas:
+        - {id: "0", networks: [10.0.2.0/30]}
+        - {id: "1", networks: [10.1.2.0/30]}
+      nssa_areas: ["1"]
+      no_summary_areas: ["1"]
+    interfaces:
+      - {name: to-core, addresses: [10.0.2.2/30]}
+      - {name: to-branch, addresses: [10.1.2.1/30]}
+  - name: branch
+    role: router
+    ospf:
+      auth_key: lab-key-1
+      area: "1"
+      nssa_areas: ["1"]
+      redistribute: [static]
+    routes:
+      - {prefix: 192.168.50.0/24, discard: true}
+    interfaces:
+      - {name: to-abr1, addresses: [10.1.1.2/30]}
+      - {name: to-abr2, addresses: [10.1.2.2/30]}
+      - {name: lan, addresses: [10.1.0.1/24]}
+  - {name: pc, role: client, gateway: 10.9.0.1, interfaces: [{name: eth0, addresses: [10.9.0.10/24]}]}
+  - {name: branch-pc, role: client, gateway: 10.1.0.1, interfaces: [{name: eth0, addresses: [10.1.0.10/24]}]}
+
+links:
+  - {id: N1, a: "core:to-abr1", b: "abr1:to-core"}
+  - {id: N2, a: "core:to-abr2", b: "abr2:to-core"}
+  - {id: N3, a: "abr1:to-branch", b: "branch:to-abr1"}
+  - {id: N4, a: "abr2:to-branch", b: "branch:to-abr2"}
+  - {id: N5, a: "core:lan", b: "pc:eth0"}
+  - {id: N6, a: "branch:lan", b: "branch-pc:eth0"}
+
+intents:
+  - {name: branch reaches the core, from: branch-pc, to: pc, expect: reachable}
+  - {name: core reaches the branch, from: pc, to: branch-pc, expect: reachable}

@@ -273,6 +273,34 @@ class Router:
                 return a.id
         return cfg.area
 
+    def ospf_router_id(self, node):
+        """The router id of `node`: the configured one, else the highest loopback address, else the highest interface address."""
+        n = self.net.nodes[node]
+        if n.ospf and n.ospf.router_id:
+            return ipaddress.IPv4Address(n.ospf.router_id)
+        loop, anyx = [], []
+        for i in n.interfaces:
+            for a in list(i.addresses) + [x for s in i.subinterfaces for x in s.addresses]:
+                ip = ipaddress.ip_interface(a)
+                if ip.version == 4:
+                    (loop if i.type == "loopback" else anyx).append(ip.ip)
+        for s in n.svis:
+            anyx += [ipaddress.ip_interface(a).ip for a in s.addresses if ipaddress.ip_interface(a).version == 4]
+        pool = loop or anyx
+        return max(pool) if pool else ipaddress.IPv4Address(0)
+
+    def nssa_translators(self, areas_of):
+        """NSSA area -> the set of its ABRs that translate type-7 to type-5: the `always` ones, else the candidate with the highest router id."""
+        out = {}
+        for a in {x for s in areas_of.values() for x in s} - {"0"}:
+            abrs = [n for n, s in areas_of.items() if "0" in s and a in s and a in self.net.nodes[n].ospf.nssa_areas]
+            if not abrs:
+                continue
+            always = {n for n in abrs if self.net.nodes[n].ospf.nssa_translator == "always"}
+            cand = [n for n in abrs if self.net.nodes[n].ospf.nssa_translator != "never"]
+            out[a] = always or ({max(cand, key=lambda n: (self.ospf_router_id(n), n))} if cand else set())
+        return out
+
     def _ospf_stub(self, node, area):
         return area in self.net.nodes[node].ospf.stub_areas
 
@@ -306,7 +334,8 @@ class Router:
                         if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net) \
                                 and nets_a[o.net] not in self.net.nodes[a].ospf.passive_interfaces and o.iface not in self.net.nodes[b].ospf.passive_interfaces \
                                 and self._ospf_flavor(a, self._ospf_area(a, o.net)) == self._ospf_flavor(b, self._ospf_area(a, o.net)) \
-                                and self._ospf_timers(a) == self._ospf_timers(b):
+                                and self._ospf_timers(a) == self._ospf_timers(b) \
+                                and self.net.nodes[a].ospf.auth_key == self.net.nodes[b].ospf.auth_key:
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         if not adj:
@@ -333,7 +362,7 @@ class Router:
             if "0" in areas_of[n]:                       # an ABR of a stub area sends it a default route instead of the externals
                 dflt = ipaddress.ip_network("0.0.0.0/0" if ver == 4 else "::/0")
                 for s in sorted(areas_of[n] - {"0"}):
-                    if self._ospf_stub(n, s) or (s in cfg.nssa_areas and cfg.nssa_default_originate):
+                    if self._ospf_stub(n, s) or (s in cfg.nssa_areas and (cfg.nssa_default_originate or s in cfg.no_summary_areas)):
                         origins.append((n, dflt, s, 1, True, None))
 
         # inter-area summaries: an ABR with `ranges` advertises one prefix for an area's routes inside the range, at the highest component cost
@@ -361,7 +390,12 @@ class Router:
                     covered[(a, p)] = bool(group) and all(any(r.area == a and p.subnet_of(ipaddress.ip_network(r.prefix))
                                                               for r in self.net.nodes[g].ospf.ranges) for g in group)
 
-        def spf(src, starts, switch):
+        nosum = {a: bool(g) and all(a in self.net.nodes[x].ospf.no_summary_areas for x in g) for a, g in abrs.items()}
+        nssa_tr = self.nssa_translators(areas_of)
+        deny = {(n, a) for a, trs in nssa_tr.items() for n in nodes if "0" in areas_of[n] and a in areas_of[n]
+                and a in self.net.nodes[n].ospf.nssa_areas and n not in trs}       # an ABR that does not translate cannot carry the area's externals out
+
+        def spf(src, starts, switch, deny=frozenset()):
             """Dijkstra over (node, area) states. Area switches happen only at an ABR and only into or out of area 0."""
             dist, fh = {}, {}
             pq = []
@@ -377,7 +411,7 @@ class Router:
                 done.add((n, a))
                 moves = [((m, a), c, {ip} if n == src else fh[(n, a)]) for m, ip, c in adj.get(a, {}).get(n, ())]
                 if switch and len(areas_of[n]) > 1:
-                    moves += [((n, b), 0, fh[(n, a)]) for b in areas_of[n] if b != a and ("0" in (a, b))]
+                    moves += [((n, b), 0, fh[(n, a)]) for b in areas_of[n] if b != a and ("0" in (a, b)) and not (a == "0" and (n, b) in deny)]
                 for st, c, hops in moves:
                     nd = d + c
                     if st not in dist or nd < dist[st]:
@@ -391,6 +425,8 @@ class Router:
             if not areas_of[src]:
                 continue
             full = spf(src, areas_of[src], True)
+            full_ext = spf(src, areas_of[src], True, deny) if deny else full         # the view used for type-7 externals that must be translated
+            nosum_internal = "0" not in areas_of[src] and all(nosum.get(a) for a in areas_of[src])
             intra = {a: spf(src, [a], False) for a in areas_of[src]}
             have = {r.net for r in self.rib[src] if r.src == "connected"}
             best = {}                                   # prefix -> (class, cost, set of first hops); class 0 intra, 1 inter, 2 external
@@ -401,6 +437,8 @@ class Router:
             for o, pfx, area, metric, injected, sarea in origins:
                 if o == src or pfx in have or (area is None and stub_internal):
                     continue
+                if nosum_internal and (sarea is not None or (area is not None and not injected and area not in areas_of[src])):
+                    continue                           # totally stubby: only the default route comes in from the ABR
                 if area is None and nssa_internal and not (nssa_here & {a for a in areas_of[o] if a in self.net.nodes[o].ospf.nssa_areas}):
                     continue                           # a type-5 external does not enter an NSSA; only type-7 routes of this area are known here
                 if sarea is not None:                  # a summary: only routers outside the summarised area see it
@@ -433,11 +471,12 @@ class Router:
                     else:
                         continue
                 else:
-                    sts = [(o, a) for a in areas_of[o] if (o, a) in full[0]]
+                    fx = full_ext if "0" not in areas_of[o] and areas_of[o] & set(nssa_tr) else full
+                    sts = [(o, a) for a in areas_of[o] if (o, a) in fx[0]]
                     if not sts:
                         continue
-                    m = min(full[0][s] for s in sts)
-                    hops = set().union(*(full[1][s] for s in sts if full[0][s] == m))
+                    m = min(fx[0][s] for s in sts)
+                    hops = set().union(*(fx[1][s] for s in sts if fx[0][s] == m))
                     if self.net.nodes[o].ospf.redistribute_metric_type == "e1":
                         cand = (2, m + metric, hops)                    # E1: the internal cost is added to the external metric
                     else:

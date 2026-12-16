@@ -34,6 +34,7 @@ topolab trace     examples/bgp-multihome.topology.yaml pc web   # BGP example: p
 topolab routes    examples/bgp-policy.topology.yaml --node upstream   # BGP policy: community-triggered prepend, private-AS removal, community scrub, blackhole community
 topolab trace     examples/ibgp-loopback.topology.yaml pc1 pc2 --explain   # iBGP between loopbacks, route reflector with a cluster id, an NSSA area
 topolab trace     examples/ospf-areas.topology.yaml pc1 pc2     # OSPF example: backbone plus two branch areas, ABRs, default originate
+topolab routes    examples/ospf-nssa.topology.yaml --node core  # totally-NSSA branch, translator election, OSPF authentication
 topolab diff      old.topology.yaml new.topology.yaml       # what a change does: links, routes, intents (incl. latency and bandwidth targets and round-trip changes), diagnostics, SPOFs (exit 1 on a regression; good for review)
 topolab routes    examples/isp-lab.topology.yaml          # routing table per router + BGP sessions (--node, --fail-node, --fail-link, --json)
 topolab trace     examples/isp-lab.topology.yaml mt-bng internet   # hop-by-hop path, exit 1 if unreachable (same failure flags; --all lists every equal-cost path; with link latency_ms / bandwidth_mbps set it also reports round-trip time and the bottleneck)
