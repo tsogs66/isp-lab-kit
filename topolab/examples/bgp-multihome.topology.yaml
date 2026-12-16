@@ -91,7 +91,7 @@ scenarios:
   - name: isp-a-down
     description: The primary ISP dies; traffic must fail over to ISP B in both directions
     fail: [node:isp-a]
-    expect: [{intent: pc-web}, {intent: web-pc}]
+    expect: [{intent: pc-web, max_outage_ms: 2000}, {intent: web-pc, max_outage_ms: 2000}]
   - name: isp-b-down
     description: The backup ISP dies; nothing changes for the customer
     fail: [node:isp-b]

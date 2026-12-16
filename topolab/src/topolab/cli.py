@@ -535,6 +535,19 @@ def cmd_config(a) -> int:
     return 0
 
 
+def cmd_convergence(a) -> int:
+    from . import convergence
+    net = _load(a)
+    st = _state(net, a)                     # validates the --fail-* names
+    res = convergence.estimate(net, st.failed_nodes, st.failed_links, carrier=not a.no_carrier)
+    if a.json:
+        print(json.dumps([o.as_dict() for o in res], indent=2))
+    else:
+        print("failover estimate" + (f" with {', '.join(sorted(st.failed_nodes) + sorted(st.failed_links))} down" if st.failed_nodes or st.failed_links else " (nothing failed)"))
+        print(convergence.render(res, carrier=not a.no_carrier))
+    return 1 if any(o.affected and not o.recovered for o in res) else 0
+
+
 def cmd_config_diff(a) -> int:
     import difflib
     from . import nativecfg
@@ -886,6 +899,14 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
     s.add_argument("--check", action="store_true", help="check the generated text for undefined or duplicated route-maps, prefix-lists and firewall rules (exit 1 on an error)")
     s.set_defaults(fn=cmd_config)
+
+    s = sub.add_parser("convergence", help="estimate how long each intent is down after a failure, from the timers in the topology (carrier, BFD, OSPF dead, BGP hold, VRRP/CARP)")
+    s.add_argument("file")
+    s.add_argument("--fail-node", action="append", help="node that fails (repeatable)")
+    s.add_argument("--fail-link", action="append", help="link id that fails (repeatable)")
+    s.add_argument("--no-carrier", action="store_true", help="assume link-down is not detected (virtual bridges, media converters): protocol timers decide")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_convergence)
 
     s = sub.add_parser("config-diff", help="what changes in the generated device configs between two topology files (exit 1 if any differ)")
     s.add_argument("old")

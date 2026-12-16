@@ -280,6 +280,8 @@ def _bgp_notes(cx, b):
     if b.aggregates:
         cx.notes.append("BGP aggregates " + ", ".join(a.prefix + (" (summary-only)" if a.summary_only else "") for a in b.aggregates)
                         + ": generated for VyOS only; configure aggregate-address on the other platforms (RouterOS 7: a /routing bgp network entry with synchronize=no plus a blackhole route)")
+    if any(nb.bfd for nb in b.neighbors):
+        cx.notes.append("BGP bfd: VyOS and FRR get a BFD profile and `bfd profile`; RouterOS 7: add /routing bfd configuration and set use-bfd=yes on the connection by hand")
     cx.notes.append("BGP: only eBGP is modelled. 'relationship' (customer/provider/peer) has no one-line native equivalent: "
                     "implement it with communities or as-path filters on your platform")
     if b.maximum_paths > 1:
@@ -304,6 +306,36 @@ def _bgp_notes(cx, b):
     if any(nb.remote_as == b.asn and not nb.update_source for nb in b.neighbors):
         cx.notes.append("BGP: iBGP sessions without update_source use next-hop-self and direct addresses, as modelled. Real networks usually peer iBGP between loopbacks "
                         "(set update_source on both ends and advertise the loopbacks in the IGP)")
+
+
+def _ospf_ifaces(cx) -> dict:
+    """device name -> OSPF settings that differ from the defaults, for every routed interface that is in OSPF: cost, hello, dead, bfd."""
+    n = cx.node
+    nets = {ipaddress.ip_network(p, strict=False) for p in (n.ospf.networks or cx.networks())}
+    costs = {d: c for d, _net, c in _ospf_costs(cx)}
+    out = {}
+    for x in cx.l3:
+        if x.loop or not x.addrs:
+            continue
+        if not any(ipaddress.ip_interface(a).network.subnet_of(q) for a in x.addrs for q in nets if q.version == ipaddress.ip_interface(a).version):
+            continue
+        d = cx.rn(x.name)
+        s = {}
+        if d in costs:
+            s["cost"] = costs[d]
+        if n.ospf.hello_interval != 10:
+            s["hello"] = n.ospf.hello_interval
+        if n.ospf.dead_interval != 40:
+            s["dead"] = n.ospf.dead_interval
+        if n.ospf.bfd:
+            s["bfd"] = True
+        if s:
+            out[d] = s
+    return out
+
+
+def _uses_bfd(n) -> bool:
+    return bool((n.ospf and n.ospf.enabled and n.ospf.bfd) or (n.bgp and n.bgp.enabled and any(nb.bfd for nb in n.bgp.neighbors)))
 
 
 def _router_id(cx: _Ctx) -> Optional[str]:
@@ -352,6 +384,10 @@ def _vyos(cx: _Ctx) -> Config:
             vr = _vrid(v)
             g = f"set high-availability vrrp group {_safe(cx.rn(x.name))}_{vr}"
             ln += [f"{g} vrid {vr}", f"{g} interface {cx.rn(x.name)}", f"{g} address {v}/{_plen(v, x.addrs, cx.notes)}", f"{g} priority {cx.prio}"]
+            if cx.ha and cx.ha.advert_interval_ms != 1000:
+                ln.append(f"{g} advertise-interval {max(1, -(-cx.ha.advert_interval_ms // 1000))}")
+                if cx.ha.advert_interval_ms % 1000:
+                    cx.notes.append(f"HA group {cx.ha.name}: advert_interval_ms {cx.ha.advert_interval_ms} is rounded up to whole seconds here; sub-second VRRP needs VRRPv3 centisecond timers")
     S("shared (virtual) addresses via VRRP", ln)
     ln = []
     for r in n.routes:
@@ -366,6 +402,9 @@ def _vyos(cx: _Ctx) -> Config:
     if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):
         ln.append(f"set protocols static route6 ::/0 next-hop {n.gateway6}")
     S("static and default routes", ln)
+    if _uses_bfd(n):
+        S("BFD profile", [f"set protocols bfd profile topolab interval receive {n.bfd.interval_ms}", f"set protocols bfd profile topolab interval transmit {n.bfd.interval_ms}",
+                          f"set protocols bfd profile topolab multiplier {n.bfd.multiplier}"])
     if n.ospf and n.ospf.enabled:
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
         ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
@@ -387,7 +426,15 @@ def _vyos(cx: _Ctx) -> Config:
             ln.append(f"set protocols ospf maximum-paths {n.ospf.maximum_paths}")
         if n.ospf.distance != 110:
             ln.append(f"set protocols ospf distance global {n.ospf.distance}")
-        ln += [f"set protocols ospf interface {d} cost {c}" for d, _net, c in _ospf_costs(cx)]
+        for d, s in _ospf_ifaces(cx).items():
+            if "cost" in s:
+                ln.append(f"set protocols ospf interface {d} cost {s['cost']}")
+            if "hello" in s:
+                ln.append(f"set protocols ospf interface {d} hello-interval {s['hello']}")
+            if "dead" in s:
+                ln.append(f"set protocols ospf interface {d} dead-interval {s['dead']}")
+            if s.get("bfd"):
+                ln.append(f"set protocols ospf interface {d} bfd profile topolab")
         if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None:
             ln += _redis_filter_vyos("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags, n.ospf.redistribute_tag)
     S("OSPF", ln)
@@ -427,6 +474,10 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} update-source {cx.rn(nb.update_source)}")
             if nb.multihop:
                 ln.append(f"{t} ebgp-multihop 2")
+            if (b.keepalive, b.holdtime) != (60, 180):
+                ln += [f"{t} timers keepalive {b.keepalive}", f"{t} timers holdtime {b.holdtime}"]
+            if nb.bfd:
+                ln.append(f"{t} bfd profile topolab")
             if nb.import_deny:
                 ln.append(f"{t} address-family ipv4-unicast prefix-list import IN-{tag}")
             if nb.export_deny:
@@ -807,6 +858,9 @@ def _linux(cx: _Ctx) -> Config:
     if n.gateway6 and not any(r.prefix == "::/0" for r in n.routes):
         ln.append(f"ip -6 route replace default via {n.gateway6}")
     S("static and default routes (persist them in your network config)", ln)
+    if _uses_bfd(n):
+        S("BFD profile: vtysh (FRR, needs bfdd)", ["bfd", " profile topolab", f"  transmit-interval {n.bfd.interval_ms}", f"  receive-interval {n.bfd.interval_ms}",
+                                                    f"  detect-multiplier {n.bfd.multiplier}", " exit", "exit"])
     ln = []
     for x in cx.l3:
         if not x.vips:
@@ -814,7 +868,7 @@ def _linux(cx: _Ctx) -> Config:
         for v in x.vips:
             vr = _vrid(v)
             ln += [f"vrrp_instance VI_{_safe(x.name)}_{vr} {{", f"    state {'MASTER' if cx.prio >= 200 else 'BACKUP'}", f"    interface {x.name}",
-                   f"    virtual_router_id {vr}", f"    priority {cx.prio}", "    advert_int 1",
+                   f"    virtual_router_id {vr}", f"    priority {cx.prio}", f"    advert_int {max(1, -(-cx.ha.advert_interval_ms // 1000))}",
                    "    virtual_ipaddress {", f"        {v}/{_plen(v, x.addrs, cx.notes)}", "    }", "}"]
     S("shared (virtual) addresses: /etc/keepalived/keepalived.conf", ln)
     if n.ospf and n.ospf.enabled:
@@ -831,8 +885,17 @@ def _linux(cx: _Ctx) -> Config:
             ln.append(f" maximum-paths {n.ospf.maximum_paths}")
         if n.ospf.distance != 110:
             ln.append(f" distance {n.ospf.distance}")
-        for d, _net, c in _ospf_costs(cx):
-            ln += [f"interface {d}", f" ip ospf cost {c}", "exit"]
+        for d, s in _ospf_ifaces(cx).items():
+            ln.append(f"interface {d}")
+            if "cost" in s:
+                ln.append(f" ip ospf cost {s['cost']}")
+            if "hello" in s:
+                ln.append(f" ip ospf hello-interval {s['hello']}")
+            if "dead" in s:
+                ln.append(f" ip ospf dead-interval {s['dead']}")
+            if s.get("bfd"):
+                ln.append(" ip ospf bfd profile topolab")
+            ln.append("exit")
         if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None:
             ln += _redis_filter_frr("REDIS-OSPF", n.ospf.redistribute_deny, n.ospf.redistribute_deny_tags, n.ospf.redistribute_tag)
     S("OSPF: vtysh (FRR)", ln)
@@ -868,6 +931,10 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f" neighbor {nb.peer} update-source {cx.rn(nb.update_source)}")
             if nb.multihop:
                 ln.append(f" neighbor {nb.peer} ebgp-multihop 2")
+            if (b.keepalive, b.holdtime) != (60, 180):
+                ln.append(f" neighbor {nb.peer} timers {b.keepalive} {b.holdtime}")
+            if nb.bfd:
+                ln.append(f" neighbor {nb.peer} bfd profile topolab")
         ln.append(" address-family ipv4 unicast")
         if (b.ebgp_distance, b.ibgp_distance) != (20, 200):
             ln.append(f"  distance bgp {b.ebgp_distance} {b.ibgp_distance} {b.ibgp_distance}")

@@ -191,6 +191,24 @@ def _build(net: Net) -> str:
           "Elements whose loss alone breaks at least one intent (counting latency and bandwidth targets).", ""]
     L += _table(["if this fails", "these intents break"], spofs)
 
+    L += ["## Failover estimates", "",
+          "How long each intent is down if one cable or one router fails, from the configured timers (carrier loss, BFD, OSPF dead interval, BGP hold time, VRRP/CARP). "
+          "These are estimates from textbook figures, not measurements.", ""]
+    if len(t.nodes) + len(t.links) > 80:
+        L += ["_skipped: more than 80 elements; run `topolab convergence` with --fail-link / --fail-node_", ""]
+    else:
+        from . import convergence
+        rows = []
+        for kind, name in [("link", li.id) for li in net.links if li.resolved] + [("node", n.name) for n in t.nodes if net.forwards(n.name)]:
+            res = [o for o in convergence.estimate(net, [name] if kind == "node" else [], [name] if kind == "link" else []) if o.affected]
+            if not res:
+                continue
+            lost = [o for o in res if not o.recovered]
+            worst = max((o for o in res if o.recovered), key=lambda o: o.outage_ms, default=None)
+            rows.append((f"{kind} {name}", f"{worst.outage_ms / 1000:g} s ({worst.name})" if worst else "-", worst.mechanism if worst else "",
+                         ", ".join(o.name for o in lost) or "-"))
+        L += _table(["if this fails", "worst recovered outage", "detected by", "intents that stay down"], rows)
+
     sc = run_scenarios(net)
     if sc:
         L += ["## Scenarios", ""] + _table(["scenario", "result"], [(r.name, "pass" if r.passed else "FAIL") for r in sc])

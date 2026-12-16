@@ -74,7 +74,7 @@ function render(){
 }
 function drawTabs(){
   const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
-   ['blast','Blast radius'],['routes','Routes'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
+   ['blast','Blast radius'],['failover','Failover'],['routes','Routes'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
   $('tabs').innerHTML=t.map(([k,l])=>`<button data-t="${k}" class="${k==tab?'on':''}">${esc(l)}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;drawTabs();drawBody()});
 }
@@ -98,6 +98,10 @@ function drawBody(){
       h+=`<p>Single points of failure: ${b.spofs.length?b.spofs.map(esc).join(', '):'<span class="pill ok">none</span>'}</p>`;
       h+='<table><tr><th>if this fails…</th><th>…these intents break</th></tr>'+b.impacts.map(i=>`<tr class="click" data-f="${esc(i.failed.join(','))}"><td>${esc(i.failed.join(' + '))}</td><td>${esc(i.lost.join(', '))}</td></tr>`).join('')+'</table><p class="mut">click a row to simulate it</p>';
     }
+  }else if(tab=='failover'){
+    const F=data.failover;
+    if(!F)h+='<p class="mut">Click a node or cable in the diagram to fail it: this tab then estimates how long each intent is down, from the OSPF, BGP, BFD and VRRP/CARP timers in the topology (carrier loss counted as 50 ms). Estimates, not measurements.</p>';
+    else h+='<table><tr><th></th><th>intent</th><th>estimated outage</th><th>how it is detected / what happens</th></tr>'+F.map(f=>`<tr><td><span class="pill ${!f.affected?'ok':f.recovered?'warning':'error'}">${!f.affected?'OK':f.recovered?'RE-ROUTES':'DOWN'}</span></td><td>${esc(f.intent)}<div class="mut">${esc(f.from)} → ${esc(f.to)}</div></td><td>${!f.affected?'0':f.recovered?(f.outage_ms>=1000?(f.outage_ms/1000).toFixed(2)+' s':f.outage_ms+' ms'):'does not recover'}</td><td class="mut">${esc(f.mechanism)}${f.path_after?'<div>now '+esc(f.path_after.join(' → '))+'</div>':''}</td></tr>`).join('')+'</table><p class="mut">Estimate from configured timers; ignores STP and FIB programming.</p>';
   }else if(tab=='routes'){
     const R=data.routes||{},names=Object.keys(R);
     if(!names.length)h+='<p class="mut">No router has a live routing table.</p>';

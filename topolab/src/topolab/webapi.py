@@ -89,6 +89,9 @@ def analyze(text: str, fail=()) -> dict:
     for d_ in out["diagnostics"]:
         if d_["level"] != "info":
             out["by_area"][d_["area"]] = out["by_area"].get(d_["area"], 0) + 1
+    if fn or fl:
+        from . import convergence
+        out["failover"] = [o.as_dict() for o in convergence.estimate(net, fn, fl)]
     out["suppressed"] = [{"code": s.code, "where": s.where, "reason": s.reason} for s in net.t.suppress]
     rt = Router(st)
     for it_ in out["intents"]:
