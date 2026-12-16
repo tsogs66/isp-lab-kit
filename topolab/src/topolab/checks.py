@@ -390,6 +390,10 @@ def _check_acl(n) -> list[D]:
                 kind = "is redundant (same action)" if e.action == r.action else "never takes effect (the earlier rule has the opposite action)"
                 out.append(D("warning", "ACL-SHADOWED", f"{n.name}: rule {_rule_text(j, r)} {kind}: rule {_rule_text(i, e)} already matches everything it would", n.name))
                 break
+        if r.port is not None and r.proto not in ("tcp", "udp"):
+            out.append(D("warning", "ACL-PORT-PROTO", f"{n.name}: rule {_rule_text(j, r)} has a port but "
+                         + ("no proto" if r.proto is None else f"proto {r.proto}")
+                         + ": a port only makes sense with tcp or udp, so set proto", n.name))
         if r.action == "permit" and r.src == "any" and r.dst == "any" and r.proto is None and r.port is None and n.acl_default == "deny":
             out.append(D("warning", "ACL-PERMIT-ALL", f"{n.name}: rule {_rule_text(j, r)} permits all transit traffic, so the default deny never applies "
                          "and the rules after it do nothing", n.name))

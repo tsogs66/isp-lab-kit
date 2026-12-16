@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- ACL: check `ACL-PORT-PROTO` (a rule with a port but no tcp/udp proto), and the rule port is validated as 1-65535 when the file loads.
 - `topolab diff` now counts a missed latency or bandwidth target as a broken intent (a regression), and lists intents whose round-trip time changed (`rtt  app: 24 ms => 30 ms round trip (slower)`).
 - Check `BGP-RR-EBGP` (warning): `route_reflector_client` set on an eBGP neighbour, where it has no effect.
 - Check `REDIST-TAG-UNUSED` (warning): a `redistribute_deny_tags` entry that matches no static route on the node, or is set while static routes are not redistributed.

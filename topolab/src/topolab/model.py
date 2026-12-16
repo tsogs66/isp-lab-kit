@@ -384,7 +384,7 @@ class AclRule(Base):
     src: str = "any"
     dst: str = "any"
     proto: Optional[Literal["tcp", "udp", "icmp"]] = None
-    port: Optional[int] = Field(None, description="destination port; a rule with a port never matches a plain ping")
+    port: Optional[int] = Field(None, ge=1, le=65535, description="destination port (1-65535); needs proto tcp or udp, and a rule with a port never matches a plain ping")
     comment: Optional[str] = None
 
     @field_validator("src", "dst")
