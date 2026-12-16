@@ -209,6 +209,15 @@ def _build(net: Net) -> str:
                          ", ".join(o.name for o in lost) or "-"))
         L += _table(["if this fails", "worst recovered outage", "detected by", "intents that stay down"], rows)
 
+    zoned = [n.name for n in t.nodes if n.zones]
+    if zoned:
+        from . import firewall
+        L += ["## Firewall zones", "", "What each zone may send to each other zone, from `zones`, `zone_policy` and `zone_default`.", ""]
+        for nm in zoned:
+            m = firewall.matrix(net, nm)
+            L += [f"**{nm}**", ""] + _table(["from", "to", "policy"], [(r["from"], r["to"], r["summary"]) for r in m["rows"]])
+            if m["unzoned"]:
+                L += [f"Not in any zone: {', '.join(m['unzoned'])}.", ""]
     if t.access is not None:
         from . import access
         p = access.plan(net)

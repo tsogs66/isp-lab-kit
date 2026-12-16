@@ -235,6 +235,32 @@
           "description": "log packets that match this rule (generated config only; the simulation ignores it)",
           "title": "Log",
           "type": "boolean"
+        },
+        "in_if": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "match only traffic that arrives on this interface of the node (direction-aware rule)",
+          "title": "In If"
+        },
+        "out_if": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "match only traffic that leaves on this interface of the node",
+          "title": "Out If"
         }
       },
       "required": [
@@ -1454,6 +1480,41 @@
           "title": "Acl Default",
           "type": "string"
         },
+        "zones": {
+          "description": "zone-based policy: group this node's interfaces into zones. Traffic between two zones is decided by `zone_policy` (then `zone_default`); traffic inside a zone follows `intra_zone`; traffic touching an interface in no zone, and anything the zone policy lets through by falling off its end (zone_default: permit), is decided by `acl`",
+          "items": {
+            "$ref": "#/$defs/Zone"
+          },
+          "title": "Zones",
+          "type": "array"
+        },
+        "zone_policy": {
+          "items": {
+            "$ref": "#/$defs/ZoneRule"
+          },
+          "title": "Zone Policy",
+          "type": "array"
+        },
+        "zone_default": {
+          "default": "deny",
+          "description": "between two zones, traffic no zone_policy rule matches",
+          "enum": [
+            "deny",
+            "permit"
+          ],
+          "title": "Zone Default",
+          "type": "string"
+        },
+        "intra_zone": {
+          "default": "permit",
+          "description": "traffic that stays inside one zone",
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Intra Zone",
+          "type": "string"
+        },
         "management_allow": {
           "description": "protect the device itself: when set, the generated input firewall drops everything except replies, ping, the routing/HA protocols this node runs, and these rules. Config only: the simulation does not model traffic to a router",
           "items": {
@@ -2393,6 +2454,119 @@
         "name"
       ],
       "title": "Vlan",
+      "type": "object"
+    },
+    "Zone": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "interfaces": {
+          "description": "interfaces of this node in the zone (an SVI is `svi<vlan>`)",
+          "items": {
+            "type": "string"
+          },
+          "title": "Interfaces",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "Zone",
+      "type": "object"
+    },
+    "ZoneRule": {
+      "additionalProperties": false,
+      "description": "One rule of the policy between two zones. First match wins; no match falls to the node's `zone_default`.",
+      "properties": {
+        "from": {
+          "description": "zone the traffic comes from",
+          "title": "From",
+          "type": "string"
+        },
+        "to": {
+          "description": "zone the traffic goes to",
+          "title": "To",
+          "type": "string"
+        },
+        "action": {
+          "default": "permit",
+          "enum": [
+            "permit",
+            "deny"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "src": {
+          "default": "any",
+          "title": "Src",
+          "type": "string"
+        },
+        "dst": {
+          "default": "any",
+          "title": "Dst",
+          "type": "string"
+        },
+        "proto": {
+          "anyOf": [
+            {
+              "enum": [
+                "tcp",
+                "udp",
+                "icmp"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Proto"
+        },
+        "port": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "destination port; needs proto tcp or udp",
+          "title": "Port"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        },
+        "log": {
+          "default": false,
+          "title": "Log",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ],
+      "title": "ZoneRule",
       "type": "object"
     }
   },

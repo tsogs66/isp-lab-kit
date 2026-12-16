@@ -15,6 +15,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `ACCESS-SHARE-SUM` | warning | profile shares add up to …, not 1: they are scaled to fit |
 | `ACCESS-SUBS-MISMATCH` | error | access nodes state … subscribers but the plan has … |
 | `ACL-DEFAULT-DENY-EMPTY` | warning | …: acl_default is deny and no rule permits anything, so all transit traffic is blocked |
+| `ACL-IF-MISSING` | error | …: acl rule … … is not an interface of the node |
 | `ACL-NOFORWARD` | warning | …: has an ACL but does not forward traffic (ACLs filter transit traffic only), so it has no effect |
 | `ACL-PERMIT-ALL` | warning | …: rule … permits all transit traffic, so the default deny never applies and the rules after it do nothing |
 | `ACL-PORT-PROTO` | warning | …: rule … has a port but …: a port only makes sense with tcp or udp, so set proto |
@@ -167,3 +168,14 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `SUPPRESS-ERROR` | warning | suppress …: errors cannot be suppressed, fix the cause |
 | `SUPPRESS-UNUSED` | warning | suppress …… matched no finding: remove it |
 | `VLAN-UNUSED` | info | VLAN … (…) is defined but no port, subinterface or SVI uses it |
+| `ZONE-DUP` | error | …: zone … is defined more than once |
+| `ZONE-EMPTY` | info | …: zone … has no interfaces |
+| `ZONE-IF-DUP` | error | …: interface … is in zones … and …; an interface belongs to one zone |
+| `ZONE-IF-MISSING` | error | …: zone … lists interface …, which the node does not have |
+| `ZONE-NO-POLICY` | info | …: zones but no zone_policy and zone_default deny: all traffic between zones is dropped |
+| `ZONE-NOFORWARD` | warning | …: has zones but does not forward traffic (zones filter transit traffic only), so they have no effect |
+| `ZONE-REF-UNKNOWN` | error | …: zone_policy rule … names unknown zone … |
+| `ZONE-RULE-INTRA` | warning | …: zone_policy rule … is … -> …: use intra_zone for traffic inside a zone |
+| `ZONE-RULE-WIDE` | warning | …: zone_policy rule … permits everything from … to … |
+| `ZONE-SHADOWED` | warning | …: zone_policy rule … (… -> …) can never match: an earlier rule covers it |
+| `ZONE-UNZONED-IF` | warning | …: interface … is in no zone, so the zone policy does not apply to traffic on it |

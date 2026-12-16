@@ -18,7 +18,7 @@ from .model import Topology
 def validate(topo: Topology) -> list[D]:
     net = Net(topo)
     out: list[D] = []
-    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents, check_access, check_lint):
+    for fn in (check_refs, check_links, check_lags, check_vlans, check_l3, check_ha, check_loops, check_stp, check_routes, check_intents, check_access, check_zones, check_lint):
         out.extend(fn(net))
     order = {"error": 0, "warning": 1, "info": 2}
     out = list(dict.fromkeys(out))   # a LAG with 2 members would report the same finding twice
@@ -110,6 +110,66 @@ def check_links(net: Net) -> list[D]:
         for v in c.vids:
             if isinstance(v, int) and net.vlans and v not in net.vlans:
                 out.append(D("warning", "L2-VLAN-UNDEFINED", f"VLAN {v} is used but not defined under 'vlans'", where))
+    return out
+
+
+# ---------------------------------------------------------------- zones and direction-aware ACLs
+def _ifnames(n) -> set:
+    return {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
+
+
+def _covers(a, b) -> bool:
+    """Does match a (src, dst, proto, port) contain every packet b matches?"""
+    def net_in(x, y):                                  # x contains y
+        return x == "any" or (y != "any" and ipaddress.ip_network(y, strict=False).version == ipaddress.ip_network(x, strict=False).version
+                              and ipaddress.ip_network(y, strict=False).subnet_of(ipaddress.ip_network(x, strict=False)))
+    return net_in(a.src, b.src) and net_in(a.dst, b.dst) and (a.proto is None or a.proto == b.proto) and (a.port is None or a.port == b.port)
+
+
+def check_zones(net: Net) -> list[D]:
+    out = []
+    for n in net.nodes.values():
+        names = _ifnames(n)
+        for r in n.acl:
+            for f, v in (("in_if", r.in_if), ("out_if", r.out_if)):
+                if v is not None and v not in names:
+                    out.append(D("error", "ACL-IF-MISSING", f"{n.name}: acl rule {f} {v!r} is not an interface of the node", n.name))
+        if not (n.zones or n.zone_policy):
+            continue
+        zn = [z.name for z in n.zones]
+        for d in sorted({x for x in zn if zn.count(x) > 1}):
+            out.append(D("error", "ZONE-DUP", f"{n.name}: zone {d} is defined more than once", n.name))
+        seen = {}
+        for z in n.zones:
+            if not z.interfaces:
+                out.append(D("info", "ZONE-EMPTY", f"{n.name}: zone {z.name} has no interfaces", n.name))
+            for i in z.interfaces:
+                if i not in names:
+                    out.append(D("error", "ZONE-IF-MISSING", f"{n.name}: zone {z.name} lists interface {i!r}, which the node does not have", n.name))
+                elif i in seen and seen[i] != z.name:
+                    out.append(D("error", "ZONE-IF-DUP", f"{n.name}: interface {i} is in zones {seen[i]} and {z.name}; an interface belongs to one zone", n.name))
+                seen[i] = z.name
+        if not net.forwards(n.name):
+            out.append(D("warning", "ZONE-NOFORWARD", f"{n.name}: has zones but does not forward traffic (zones filter transit traffic only), so they have no effect", n.name))
+        for i in sorted(names - set(seen)):
+            ifc = next((x for x in n.interfaces if x.name == i), None)
+            if ifc is not None and (ifc.addresses or ifc.subinterfaces or ifc.mode != "routed") and not ifc.lag and ifc.type != "loopback":
+                out.append(D("warning", "ZONE-UNZONED-IF", f"{n.name}: interface {i} is in no zone, so the zone policy does not apply to traffic on it", n.name))
+        for k, r in enumerate(n.zone_policy):
+            bad = [z for z in (r.from_, r.to) if z not in zn]
+            if bad:
+                out.append(D("error", "ZONE-REF-UNKNOWN", f"{n.name}: zone_policy rule {k + 1} names unknown zone {', '.join(bad)}", n.name))
+                continue
+            if r.from_ == r.to:
+                out.append(D("warning", "ZONE-RULE-INTRA", f"{n.name}: zone_policy rule {k + 1} is {r.from_} -> {r.to}: use intra_zone for traffic inside a zone", n.name))
+            if r.action == "permit" and r.src == "any" and r.dst == "any" and r.proto is None:
+                out.append(D("warning", "ZONE-RULE-WIDE", f"{n.name}: zone_policy rule {k + 1} permits everything from {r.from_} to {r.to}", n.name))
+            for e in n.zone_policy[:k]:
+                if e.from_ == r.from_ and e.to == r.to and _covers(e, r):
+                    out.append(D("warning", "ZONE-SHADOWED", f"{n.name}: zone_policy rule {k + 1} ({r.from_} -> {r.to}) can never match: an earlier rule covers it", n.name))
+                    break
+        if n.zone_policy == [] and len(zn) > 1 and n.zone_default == "deny":
+            out.append(D("info", "ZONE-NO-POLICY", f"{n.name}: zones but no zone_policy and zone_default deny: all traffic between zones is dropped", n.name))
     return out
 
 

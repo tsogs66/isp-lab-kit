@@ -487,6 +487,33 @@ class AclRule(Base):
     port: Optional[int] = Field(None, ge=1, le=65535, description="destination port (1-65535); needs proto tcp or udp, and a rule with a port never matches a plain ping")
     comment: Optional[str] = None
     log: bool = Field(False, description="log packets that match this rule (generated config only; the simulation ignores it)")
+    in_if: Optional[str] = Field(None, description="match only traffic that arrives on this interface of the node (direction-aware rule)")
+    out_if: Optional[str] = Field(None, description="match only traffic that leaves on this interface of the node")
+
+    @field_validator("src", "dst")
+    @classmethod
+    def _p(cls, v):
+        if v != "any":
+            ipaddress.ip_network(v, strict=False)
+        return v
+
+
+class Zone(Base):
+    name: str = Field(pattern=NAME_RE)
+    interfaces: list[str] = Field(default_factory=list, description="interfaces of this node in the zone (an SVI is `svi<vlan>`)")
+
+
+class ZoneRule(Base):
+    """One rule of the policy between two zones. First match wins; no match falls to the node's `zone_default`."""
+    from_: str = Field(alias="from", description="zone the traffic comes from")
+    to: str = Field(description="zone the traffic goes to")
+    action: Literal["permit", "deny"] = "permit"
+    src: str = "any"
+    dst: str = "any"
+    proto: Optional[Literal["tcp", "udp", "icmp"]] = None
+    port: Optional[int] = Field(None, ge=1, le=65535, description="destination port; needs proto tcp or udp")
+    comment: Optional[str] = None
+    log: bool = False
 
     @field_validator("src", "dst")
     @classmethod
@@ -555,6 +582,12 @@ class Node(Base):
     port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"
+    zones: list[Zone] = Field(default_factory=list, description="zone-based policy: group this node's interfaces into zones. Traffic between two zones is decided by "
+                              "`zone_policy` (then `zone_default`); traffic inside a zone follows `intra_zone`; traffic touching an interface in no zone, and anything "
+                              "the zone policy lets through by falling off its end (zone_default: permit), is decided by `acl`")
+    zone_policy: list[ZoneRule] = Field(default_factory=list)
+    zone_default: Literal["deny", "permit"] = Field("deny", description="between two zones, traffic no zone_policy rule matches")
+    intra_zone: Literal["permit", "deny"] = Field("permit", description="traffic that stays inside one zone")
     management_allow: list[MgmtRule] = Field(default_factory=list, description="protect the device itself: when set, the generated input firewall drops everything "
                                              "except replies, ping, the routing/HA protocols this node runs, and these rules. Config only: the simulation does not model traffic to a router")
     antispoof: bool = Field(False, description="ask the generated config to drop packets whose source address could not arrive on that interface (reverse-path filter). Config only")

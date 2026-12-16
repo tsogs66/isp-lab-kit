@@ -706,10 +706,46 @@ class Router:
         return out
 
     # ------------------------------------------------------------ ACL
-    def acl_permits(self, node, src, dst, proto, port) -> bool:
+    def _ifaces_on(self, node, seg) -> set:
+        return {o.iface for o in self.st.owned.get(seg, ()) if o.node == node and not o.vip}
+
+    @staticmethod
+    def _match(r, s, d, proto, port) -> bool:
+        if r.src != "any" and s not in ipaddress.ip_network(r.src, strict=False):
+            return False
+        if r.dst != "any" and d not in ipaddress.ip_network(r.dst, strict=False):
+            return False
+        if r.proto and r.proto != (proto or "icmp"):
+            return False
+        return r.port is None or r.port == port
+
+    def zone_verdict(self, node, in_ifs, out_ifs, src, dst, proto, port):
+        """(decision, text): True/False when the zone policy settles it, None when the acl decides. Needs zones on the node and both interfaces in one."""
+        n = self.net.nodes[node]
+        if not n.zones or not in_ifs or not out_ifs:
+            return None, ""
+        zin = sorted(z.name for z in n.zones if in_ifs & set(z.interfaces))
+        zout = sorted(z.name for z in n.zones if out_ifs & set(z.interfaces))
+        if not zin or not zout:
+            return None, ""                                       # an interface in no zone is outside the zone policy
+        if set(zin) & set(zout):
+            return (False, f"{node}: traffic inside zone {zin[0]} is denied (intra_zone: deny)") if n.intra_zone == "deny" else (None, "")
+        s, d = ipaddress.ip_address(src), ipaddress.ip_address(dst)
+        for r in n.zone_policy:
+            if r.from_ in zin and r.to in zout and self._match(r, s, d, proto, port):
+                return r.action == "permit", f"{node}: zone policy {r.action}s {r.from_} -> {r.to}" + (f" ({r.comment})" if r.comment else "")
+        if n.zone_default == "deny":
+            return False, f"{node}: zone policy has no rule that lets {zin[0]} reach {zout[0]} (zone_default: deny)"
+        return None, ""
+
+    def acl_permits(self, node, src, dst, proto, port, in_ifs=None, out_ifs=None) -> bool:
         n = self.net.nodes[node]
         s, d = ipaddress.ip_address(src), ipaddress.ip_address(dst)
         for r in n.acl:
+            if r.in_if is not None and (in_ifs is None or r.in_if not in in_ifs):
+                continue
+            if r.out_if is not None and (out_ifs is None or r.out_if not in out_ifs):
+                continue
             if r.src != "any" and s not in ipaddress.ip_network(r.src, strict=False):
                 continue
             if r.dst != "any" and d not in ipaddress.ip_network(r.dst, strict=False):
@@ -725,6 +761,7 @@ class Router:
     def forward(self, node, src_ip, dst_ip, proto=None, port=None, skip_acl=frozenset()) -> Trace:
         t = Trace(False, hops=[node], src_ip=src_ip)
         cur = node
+        in_seg = None
         for _ in range(TTL):
             pf = self._dnat(cur, dst_ip, proto, port) if cur != node else None
             if pf is not None:
@@ -747,8 +784,14 @@ class Router:
                     t.fail = {"node": cur, "kind": "not-forwarder", "dst": dst_ip, "src": t.src_ip}
                     return t
                 nd = self.net.nodes[cur]
-                if cur not in skip_acl and (nd.acl or nd.acl_default == "deny"):
-                    if not self.acl_permits(cur, t.src_ip, dst_ip, proto, port):
+                if cur not in skip_acl and (nd.acl or nd.acl_default == "deny" or nd.zones):
+                    in_ifs, out_ifs = self._ifaces_on(cur, in_seg), self._ifaces_on(cur, seg)
+                    verdict, why = self.zone_verdict(cur, in_ifs, out_ifs, t.src_ip, dst_ip, proto, port)
+                    if verdict is False:
+                        t.reason = f"{why}: {t.src_ip} -> {dst_ip}" + (f" {proto or 'tcp'}/{port}" if port else "")
+                        t.fail = {"node": cur, "kind": "acl", "dst": dst_ip, "src": t.src_ip, "proto": proto, "port": port}
+                        return t
+                    if verdict is None and not self.acl_permits(cur, t.src_ip, dst_ip, proto, port, in_ifs, out_ifs):
                         t.reason = f"{cur}: ACL denies {t.src_ip} -> {dst_ip}" + (f" {proto or 'tcp'}/{port}" if port else "")
                         t.fail = {"node": cur, "kind": "acl", "dst": dst_ip, "src": t.src_ip, "proto": proto, "port": port}
                         return t
@@ -762,6 +805,7 @@ class Router:
                 t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}
                 return t
             cur = nxt
+            in_seg = seg
             t.hops.append(cur)
         t.reason = f"TTL exceeded (routing loop?) via {' > '.join(t.hops[:8])}..."
         t.fail = {"node": cur, "kind": "loop", "dst": dst_ip, "src": t.src_ip}

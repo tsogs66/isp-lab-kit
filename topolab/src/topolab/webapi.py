@@ -93,6 +93,10 @@ def analyze(text: str, fail=()) -> dict:
         from . import convergence
         out["failover"] = [o.as_dict() for o in convergence.estimate(net, fn, fl)]
         out["lags"] = convergence.lag_impacts(net, fn, fl)
+    zoned = [n.name for n in net.t.nodes if n.zones]
+    if zoned:
+        from . import firewall
+        out["zones"] = [firewall.matrix(net, nm) for nm in zoned]
     if net.t.access is not None:
         from . import access
         out["access"] = access.plan(net).as_dict()

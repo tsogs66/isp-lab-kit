@@ -19,7 +19,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr
 vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (default: true for router/firewall/bng/isp/internet),
-`gateway` (= default route, IPv4 or IPv6), `gateway6` (IPv6 default for a dual-stack node with an IPv4 `gateway`), `ha_group`, `stp {enabled, priority, mode, hello_time, forward_delay, max_age}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `port_forwards[]`, `acl`/`acl_default`, `services[]`, `tags`.
+`gateway` (= default route, IPv4 or IPv6), `gateway6` (IPv6 default for a dual-stack node with an IPv4 `gateway`), `ha_group`, `stp {enabled, priority, mode, hello_time, forward_delay, max_age}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `port_forwards[]`, `acl`/`acl_default` (a rule may also set `in_if` / `out_if` to match one ingress or egress interface; `log`), `zones[]` (`name`, `interfaces`), `zone_policy[]` (`from`, `to`, `action`, `src`, `dst`, `proto`, `port`, `comment`, `log`; first match decides), `zone_default` (deny: traffic between two zones that no rule matches), `intra_zone` (permit: traffic inside one zone), `services[]`, `tags`.
 
 ## Interface
 | field | meaning |

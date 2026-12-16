@@ -1,0 +1,49 @@
+# Zone-based firewall: one firewall with lan, dmz and wan zones. The policy between zones is explicit; everything else between zones is dropped.
+meta:
+  name: zone-firewall
+  description: lan / dmz / wan zones on one firewall, with intents that prove who can reach what
+
+nodes:
+  - name: fw
+    role: firewall
+    interfaces:
+      - {name: lan, addresses: [10.0.1.1/24]}
+      - {name: dmz, addresses: [10.0.2.1/24]}
+      - {name: wan, addresses: [203.0.113.2/29]}
+    routes:
+      - {prefix: 0.0.0.0/0, via: 203.0.113.1}
+    zones:
+      - {name: lan, interfaces: [lan]}
+      - {name: dmz, interfaces: [dmz]}
+      - {name: wan, interfaces: [wan]}
+    zone_policy:
+      - {from: lan, to: wan, action: permit, proto: tcp, port: 443, comment: web out}
+      - {from: lan, to: wan, action: permit, proto: tcp, port: 80, comment: web out}
+      - {from: lan, to: wan, action: permit, proto: icmp, comment: ping}
+      - {from: lan, to: dmz, action: permit, proto: tcp, port: 443, comment: reach the web server}
+      - {from: wan, to: dmz, action: permit, proto: tcp, port: 443, dst: 10.0.2.10/32, comment: published web server}
+    zone_default: deny
+  - {name: pc,   role: host,   gateway: 10.0.1.1, interfaces: [{name: eth0, addresses: [10.0.1.10/24]}]}
+  - {name: web,  role: server, gateway: 10.0.2.1, interfaces: [{name: eth0, addresses: [10.0.2.10/24]}]}
+  - name: internet
+    role: internet
+    interfaces:
+      - {name: down, addresses: [203.0.113.1/29]}
+      - {name: srv, addresses: [198.51.100.1/24]}
+    routes:
+      - {prefix: 10.0.0.0/8, via: 203.0.113.2}
+  - {name: site, role: server, gateway: 198.51.100.1, interfaces: [{name: eth0, addresses: [198.51.100.10/24]}]}
+
+links:
+  - {id: LAN, a: "fw:lan", b: "pc:eth0"}
+  - {id: DMZ, a: "fw:dmz", b: "web:eth0"}
+  - {id: WAN, a: "fw:wan", b: "internet:down"}
+  - {id: SITE, a: "internet:srv", b: "site:eth0"}
+
+intents:
+  - {name: lan-web-out,   from: pc,  to: site, proto: tcp, port: 443, expect: reachable}
+  - {name: lan-ssh-out,   from: pc,  to: site, proto: tcp, port: 22,  expect: unreachable}
+  - {name: lan-to-dmz,    from: pc,  to: web,  proto: tcp, port: 443, expect: reachable}
+  - {name: lan-dmz-ssh,   from: pc,  to: web,  proto: tcp, port: 22,  expect: unreachable}
+  - {name: dmz-to-lan,    from: web, to: pc,   proto: tcp, port: 443, expect: unreachable}
+  - {name: dmz-out,       from: web, to: site, proto: tcp, port: 443, expect: unreachable}
