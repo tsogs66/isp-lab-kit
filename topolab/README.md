@@ -54,6 +54,8 @@ topolab schema -o schema/topology.schema.json             # JSON Schema for edit
 topolab import-ipplan ../reference/ipplan.json            # bring in the kit's VLAN table
 topolab import-clab lab.clab.yml -o topology.yaml --check # Containerlab file -> skeleton (+ what could not be mapped)
 topolab import-cml lab.yaml -o topology.yaml              # CML 2 lab export -> skeleton (IOS-style config parsed)
+topolab import-eve lab.unl -o topology.yaml                 # EVE-NG lab -> skeleton (nodes, cables, shared networks as switches)
+topolab import-drawio diagram.drawio -o topology.yaml      # draw.io diagram -> skeleton (boxes, connectors, interface names from edge labels)
 topolab import-netbox --devices d.json --interfaces i.json --cables c.json [--ip-addresses a.json] [--vlans v.json]
 topolab import-netbox --bundle netbox.json                # the single file `export netbox` writes
 topolab export FILE cml -o lab.yaml                       # CML 2 lab (IOS-style config per node; never loaded into CML)

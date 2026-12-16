@@ -850,6 +850,12 @@ def cmd_import_lab(a) -> int:
             res = from_containerlab(open(a.path).read())
         elif a.cmd == "import-cml":
             res = from_cml(open(a.path).read())
+        elif a.cmd == "import-eve":
+            from .importers import from_eve
+            res = from_eve(open(a.path, encoding="utf-8").read())
+        elif a.cmd == "import-drawio":
+            from .importers import from_drawio
+            res = from_drawio(open(a.path, encoding="utf-8").read())
         else:
             def load_json(p):
                 return _json.load(open(p)) if p else None
@@ -1092,7 +1098,8 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_schema)
 
-    for cmd, h in (("import-clab", "Containerlab .clab.yml -> topology.yaml skeleton"), ("import-cml", "CML 2 lab YAML -> topology.yaml skeleton")):
+    for cmd, h in (("import-clab", "Containerlab .clab.yml -> topology.yaml skeleton"), ("import-cml", "CML 2 lab YAML -> topology.yaml skeleton"),
+                  ("import-eve", "EVE-NG lab (.unl XML) -> topology.yaml skeleton"), ("import-drawio", "draw.io diagram -> topology.yaml skeleton")):
         s = sub.add_parser(cmd, help=h)
         s.add_argument("path")
         s.add_argument("-o", "--output")
