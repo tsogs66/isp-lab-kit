@@ -22,7 +22,8 @@ pipx install "git+https://github.com/tsogs66/isp-lab-kit@topolab-hybrid#subdirec
 
 ```
 topolab serve                                              # web UI on http://127.0.0.1:8080 (editor, diagram, problems, intents, blast radius, per-router routing tables and BGP sessions, click-to-fail)
-topolab validate  examples/isp-lab.topology.yaml          # design checks (-v shows info, --strict fails on warnings)
+topolab validate  examples/isp-lab.topology.yaml          # design checks (-v shows info, --strict fails on warnings, --ignore CODE skips one, --group groups by area)
+topolab checks    [--prefix BGP] [--markdown]               # every check code with its severity and message (docs/CHECKS.md)
 topolab blast     examples/isp-lab.topology.yaml          # single points of failure (--depth 2 = pairs)
 topolab scenario  examples/isp-lab.topology.yaml          # run the file's failover scenarios against the model
 topolab stp       examples/isp-lab.topology.yaml          # root bridge, blocked ports

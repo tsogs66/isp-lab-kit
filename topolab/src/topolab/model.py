@@ -527,6 +527,13 @@ class Meta(Base):
     description: Optional[str] = None
 
 
+class Suppress(Base):
+    """Acknowledge a known finding so it stops showing up: only warnings and info can be suppressed, and a reason is required."""
+    code: str = Field(pattern=r"^[A-Z0-9]+(-[A-Z0-9]+)+$", description="check code, e.g. ROUTE-NO-DEFAULT")
+    where: Optional[str] = Field(None, description="only findings whose location contains this text (a node, link id or interface); omit for every location")
+    reason: str = Field(min_length=1, description="why this is accepted")
+
+
 class Topology(Base):
     schema_version: Literal[1] = 1
     meta: Meta = Field(default_factory=Meta)
@@ -536,6 +543,7 @@ class Topology(Base):
     ha_groups: list[HaGroup] = Field(default_factory=list)
     intents: list[Intent] = Field(default_factory=list)
     scenarios: list[Scenario] = Field(default_factory=list)
+    suppress: list[Suppress] = Field(default_factory=list, description="accepted findings that validate no longer reports")
 
 
 FORWARDING_ROLES = {"router", "firewall", "bng", "isp", "internet"}

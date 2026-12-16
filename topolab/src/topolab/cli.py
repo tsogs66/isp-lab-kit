@@ -29,20 +29,44 @@ def _load(args):
 
 def cmd_validate(a) -> int:
     net = _load(a)
-    diags = validate(net.t)
+    ignore = set(a.ignore or [])
+    diags = [d for d in validate(net.t) if d.code not in ignore]
     if a.json:
         print(json.dumps([d.as_dict() for d in diags], indent=2))
     else:
-        for d in diags:
-            if d.level == "info" and not a.verbose:
-                continue
-            print(d)
+        shown = [d for d in diags if d.level != "info" or a.verbose]
+        if a.group:
+            area = lambda d: d.code.split("-")[0]
+            for g in sorted({area(d) for d in shown}):
+                part = [d for d in shown if area(d) == g]
+                print(f"== {g} ({len(part)})")
+                for d in part:
+                    print("  " + str(d))
+        else:
+            for d in shown:
+                print(d)
         e = sum(d.level == "error" for d in diags)
         w = sum(d.level == "warning" for d in diags)
         print(f"{len(net.nodes)} nodes, {len(net.links)} links: {e} error(s), {w} warning(s)"
-              + ("" if a.verbose else f", {sum(d.level == 'info' for d in diags)} info (use -v)"))
+              + ("" if a.verbose else f", {sum(d.level == 'info' for d in diags)} info (use -v)")
+              + (f", ignoring {', '.join(sorted(ignore))}" if ignore else ""))
     bad = {"error"} | ({"warning"} if a.strict else set())
     return 1 if any(d.level in bad for d in diags) else 0
+
+
+def cmd_checks(a) -> int:
+    from .checkcatalog import catalog, markdown
+    if a.markdown:
+        print(markdown(), end="")
+        return 0
+    rows = [r for r in catalog() if not a.prefix or r["code"].startswith(a.prefix.upper())]
+    if a.json:
+        print(json.dumps(rows, indent=2))
+        return 0
+    for r in rows:
+        print(f"{r['code']:26} {'/'.join(r['levels']):14} {r['message']}")
+    print(f"{len(rows)} checks")
+    return 0
 
 
 def cmd_blast(a) -> int:
@@ -658,7 +682,15 @@ def main(argv=None) -> int:
     s.add_argument("-v", "--verbose", action="store_true", help="also show info findings")
     s.add_argument("--strict", action="store_true", help="warnings fail too")
     s.add_argument("--json", action="store_true")
+    s.add_argument("--ignore", action="append", metavar="CODE", help="do not report (or fail on) this check code; repeatable. For a permanent, documented exception use `suppress:` in the file")
+    s.add_argument("--group", action="store_true", help="group the findings by area (L2, L3, BGP, ACL, ...)")
     s.set_defaults(fn=cmd_validate)
+
+    s = sub.add_parser("checks", help="list every check code with its severity and message")
+    s.add_argument("--prefix", help="only codes starting with this, e.g. BGP")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--markdown", action="store_true", help="the full catalog as a Markdown table (this is docs/CHECKS.md)")
+    s.set_defaults(fn=cmd_checks)
 
     s = sub.add_parser("blast", help="what breaks when X fails (exit 1 if a single point of failure exists)")
     s.add_argument("file")
