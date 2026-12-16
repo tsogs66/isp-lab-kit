@@ -289,7 +289,16 @@ def check_routes(net: Net) -> list[D]:
     st = net.state()
     rt = Router(st)
     for n in net.nodes.values():
+        seen_r = set()
+        connected = {x.net for x in rt.rib.get(n.name, []) if x.src == "connected"}
         for r in n.routes:
+            key = (ipaddress.ip_network(r.prefix, strict=False), r.via, r.distance, r.metric)
+            if key in seen_r:
+                out.append(D("warning", "ROUTE-DUP", f"{n.name}: static route {r.prefix} via {r.via} is listed more than once", n.name))
+            seen_r.add(key)
+            if key[0] in connected and r.distance > 0:
+                out.append(D("warning", "ROUTE-SHADOWED", f"{n.name}: static route {r.prefix} via {r.via} is for a directly connected network, "
+                             "which always wins (distance 0), so the route is never used", n.name))
             if rt.resolve(n.name, r.via)[1] is None:
                 out.append(D("error", "ROUTE-NEXTHOP", f"{n.name}: static route {r.prefix} via {r.via}: nobody on an attached segment owns {r.via}", n.name))
             elif rt.resolve(n.name, r.via)[1] == n.name:
