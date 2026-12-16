@@ -18,7 +18,7 @@ Authoritative definition: `src/topolab/model.py` (exported as `schema/topology.s
 ## Node
 `name`, `role` (switch router firewall bng isp internet olt server host client cpe), `kind` (runtime family: linux frr
 vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (default: true for router/firewall/bng/isp/internet),
-`gateway` (= default route, IPv4 or IPv6), `gateway6` (IPv6 default for a dual-stack node with an IPv4 `gateway`), `ha_group`, `stp {enabled, priority, mode}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `port_forwards[]`, `acl`/`acl_default`, `services[]`, `tags`.
+`gateway` (= default route, IPv4 or IPv6), `gateway6` (IPv6 default for a dual-stack node with an IPv4 `gateway`), `ha_group`, `stp {enabled, priority, mode, hello_time, forward_delay, max_age}`, `interfaces[]`, `svis[]`, `routes[]`, `ospf`, `bgp`, `nat`, `port_forwards[]`, `acl`/`acl_default`, `services[]`, `tags`.
 
 ## Interface
 | field | meaning |
@@ -27,7 +27,8 @@ vyos routeros pfsense ovs opnsense generic), `model`, `image`, `forwards` (defau
 | `mode: trunk` + `native`, `allowed` (`all` or list) | bridged tagged port; no `native` = untagged frames dropped |
 | `mode: routed` (default) | L3 port: `addresses` (untagged) and/or `subinterfaces[{vlan, addresses, vips}]` (tagged) |
 | `vips` | shared HA addresses (CARP/VRRP), no prefix; must sit in one of the interface's subnets |
-| `type: lag` + `lag_mode` (lacp, static, active-backup) | logical port; carries the L2/L3 config |
+| `type: lag` + `lag_mode` (lacp, static, active-backup) | logical port; carries the L2/L3 config. `lacp_rate: fast` (LACPDU every 1 s, a dead member noticed in 3 s) or `slow` (30 s, 90 s); set the same on both ends |
+| `stp.mode` (`stp`, `rstp`, `mstp`, `pvst`) | `stp` is classic 802.1D (30 s to 50 s to recover, using `hello_time` 2, `forward_delay` 15, `max_age` 20); the others recover in about a second |
 | `type: loopback` | a virtual interface on no cable, always up: only `addresses` (use a /32). It is a connected route, goes into OSPF like any network, and is what iBGP sessions peer between (`update_source`) |
 | `lag: <name>` on a physical port | makes it a member; its own L2/L3 config is ignored |
 | `ospf_cost` (default 10; also on `svis`) | OSPF cost of sending out of this interface; subinterfaces use their parent's. Costs add up along a path and the cheapest total wins |

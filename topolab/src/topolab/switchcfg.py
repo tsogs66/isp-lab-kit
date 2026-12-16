@@ -31,6 +31,7 @@ class Port:
     desc: Optional[str]
     shutdown: bool
     mtu: int
+    lacp_rate: str = "slow"
 
 
 def _ports(cx: _Ctx) -> list:
@@ -40,7 +41,7 @@ def _ports(cx: _Ctx) -> list:
             continue
         out.append(Port(i.name, cx.map.get(i.name, i.name), i.mode, i.vlan, i.native,
                         None if i.allowed == "all" else list(i.allowed), [cx.map.get(m, m) for m in cx.members.get(i.name, [])],
-                        i.lag_mode if i.type == "lag" else None, i.description, i.shutdown, i.mtu))
+                        i.lag_mode if i.type == "lag" else None, i.description, i.shutdown, i.mtu, i.lacp_rate))
     return out
 
 
@@ -89,7 +90,8 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
     for p in ports:
         if p.members:
             mode = {"lacp": "lacp=active", "active-backup": "bond_mode=active-backup", "static": "bond_mode=balance-slb"}[p.lag_mode]
-            ln.append(f"ovs-vsctl --may-exist add-bond {br} {p.name} {' '.join(p.members)} {mode}")
+            ln.append(f"ovs-vsctl --may-exist add-bond {br} {p.name} {' '.join(p.members)} {mode}"
+                      + (f" other_config:lacp-time={p.lacp_rate}" if p.lag_mode == "lacp" and p.lacp_rate == "fast" else ""))
         else:
             ln.append(f"ovs-vsctl --may-exist add-port {br} {p.name}")
         if p.mode == "access":
@@ -121,13 +123,15 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
     ln = [f"ip link add {br} type bridge vlan_filtering 1" + (" stp_state 1" if n.stp.enabled else ""), f"ip link set {br} up"]
     if n.stp.enabled:
         ln.append(f"ip link set {br} type bridge priority {n.stp.priority}")
+        if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):         # the kernel counts in 1/100 s
+            ln.append(f"ip link set {br} type bridge hello_time {n.stp.hello_time * 100} forward_delay {n.stp.forward_delay * 100} max_age {n.stp.max_age * 100}")
         cfg.notes.append("the Linux bridge implements classic STP only (no RSTP/MSTP); use Open vSwitch for RSTP")
     cfg.sections.append(("bridge", ln))
     ln = []
     for p in ports:
         if p.members:
             mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[p.lag_mode]
-            ln.append(f"ip link add {p.name} type bond mode {mode}")
+            ln.append(f"ip link add {p.name} type bond mode {mode}" + (" lacp_rate fast" if p.lag_mode == "lacp" and p.lacp_rate == "fast" else ""))
             for m in p.members:
                 ln += [f"ip link set {m} down", f"ip link set {m} master {p.name}"]
             ln.append(f"ip link set {p.name} up")
@@ -155,15 +159,18 @@ def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
     n, ports = cx.node, _ports(cx)
     ids = _vlan_ids(cx, ports)
     br = "bridge1"
-    stp = {"rstp": "rstp", "mstp": "mstp", "pvst": "rstp"}[n.stp.mode]
+    stp = {"stp": "stp", "rstp": "rstp", "mstp": "mstp", "pvst": "rstp"}[n.stp.mode]
     cfg.sections.append(("system and bridge", [f"/system identity set name={_safe(n.name)}",
                                                f"/interface bridge add name={br} vlan-filtering=no protocol-mode={stp if n.stp.enabled else 'none'}"
-                                               + (f" priority=0x{n.stp.priority:x}" if n.stp.enabled else "")]))
+                                               + (f" priority=0x{n.stp.priority:x}" if n.stp.enabled else "")
+                                               + (f" forward-delay={n.stp.forward_delay}s max-message-age={n.stp.max_age}s"
+                                                  if n.stp.enabled and n.stp.mode == "stp" else "")]))
     ln = []
     for p in ports:
         if p.members:
             mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[p.lag_mode]
-            ln.append(f"/interface bonding add name={p.name} slaves={','.join(p.members)} mode={mode}" + (" transmit-hash-policy=layer-2-and-3" if p.lag_mode == "lacp" else ""))
+            ln.append(f"/interface bonding add name={p.name} slaves={','.join(p.members)} mode={mode}" + (" transmit-hash-policy=layer-2-and-3" if p.lag_mode == "lacp" else "")
+                      + (" lacp-rate=1sec" if p.lag_mode == "lacp" and p.lacp_rate == "fast" else ""))
     for p in ports:
         pv = p.vlan if p.mode == "access" else (p.native or 1)
         ft = "admit-only-untagged-and-priority-tagged" if p.mode == "access" else ("admit-all" if p.native else "admit-only-vlan-tagged")
@@ -205,12 +212,17 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
     ln = [f"set system host-name {_safe(n.name)}", f"set interfaces bridge {br} enable-vlan"]
     if n.stp.enabled:
         ln += [f"set interfaces bridge {br} stp", f"set interfaces bridge {br} priority {n.stp.priority}"]
+        if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):
+            ln += [f"set interfaces bridge {br} hello-time {n.stp.hello_time}", f"set interfaces bridge {br} forwarding-delay {n.stp.forward_delay}",
+                   f"set interfaces bridge {br} max-age {n.stp.max_age}"]
     cfg.sections.append(("system and bridge", ln))
     ln = []
     for p in ports:
         if p.members:
             mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "xor-hash"}[p.lag_mode]
             ln.append(f"set interfaces bonding {p.dev} mode {mode}")
+            if p.lag_mode == "lacp" and p.lacp_rate == "fast":
+                ln.append(f"set interfaces bonding {p.dev} lacp-rate fast")
             ln += [f"set interfaces ethernet {m} bond-group {p.dev}" for m in p.members]
     for p in ports:
         b = f"set interfaces bridge {br} member interface {p.dev}"
@@ -245,8 +257,10 @@ def _cisco(cx: _Ctx, cfg: Config) -> Config:
     cfg.sections.append(("system and VLANs", ln))
     ln = []
     if n.stp.enabled:
-        mode = {"rstp": "rapid-pvst", "mstp": "mst", "pvst": "pvst"}[n.stp.mode]
-        ln = [f"spanning-tree mode {mode}", f"spanning-tree vlan 1-4094 priority {n.stp.priority}"] if mode != "mst" else \
+        mode = {"stp": "pvst", "rstp": "rapid-pvst", "mstp": "mst", "pvst": "pvst"}[n.stp.mode]
+        ln = [f"spanning-tree mode {mode}", f"spanning-tree vlan 1-4094 priority {n.stp.priority}"] + \
+             ([f"spanning-tree vlan 1-4094 hello-time {n.stp.hello_time}", f"spanning-tree vlan 1-4094 forward-time {n.stp.forward_delay}",
+               f"spanning-tree vlan 1-4094 max-age {n.stp.max_age}"] if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20) else []) if mode != "mst" else \
              ["spanning-tree mode mst", f"spanning-tree mst 0 priority {n.stp.priority}"]
     else:
         ln = ["no spanning-tree vlan 1-4094"]
@@ -260,7 +274,8 @@ def _cisco(cx: _Ctx, cfg: Config) -> Config:
                 cfg.notes.append(f"{p.name}: active-backup has no IOS channel-group mode; members are left as separate trunks (use STP or a flex-link)")
             else:
                 cm = "active" if p.lag_mode == "lacp" else "on"
-                ln += [f"interface range {', '.join(p.members)}", f" channel-group {ch} mode {cm}", " no shutdown", "!"]
+                ln += [f"interface range {', '.join(p.members)}", f" channel-group {ch} mode {cm}"] \
+                      + ([" lacp rate fast"] if p.lag_mode == "lacp" and p.lacp_rate == "fast" else []) + [" no shutdown", "!"]
         name = f"Port-channel{ch}" if p.members else p.name
         ln.append(f"interface {name}")
         if p.desc:

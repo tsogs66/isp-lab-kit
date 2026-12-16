@@ -359,6 +359,8 @@ def _vyos(cx: _Ctx) -> Config:
         ln.append(f"set interfaces bonding {b} mode {mode}")
         if lag.lag_mode == "lacp":
             ln.append(f"set interfaces bonding {b} hash-policy layer2+3")
+            if lag.lacp_rate == "fast":
+                ln.append(f"set interfaces bonding {b} lacp-rate fast")
         for m in cx.members.get(name, []):
             ln.append(f"set interfaces ethernet {cx.map[m]} bond-group {b}")
     S("link aggregation", ln)
@@ -584,7 +586,8 @@ def _ros(cx: _Ctx) -> Config:
     for name, lag in cx.lags.items():
         mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
         ln.append(f"/interface bonding add name={name} slaves={','.join(cx.map[m] for m in cx.members.get(name, []))} mode={mode}"
-                  + (" transmit-hash-policy=layer-2-and-3" if lag.lag_mode == "lacp" else "") + (f" mtu={lag.mtu}" if lag.mtu != 1500 else ""))
+                  + (" transmit-hash-policy=layer-2-and-3" if lag.lag_mode == "lacp" else "")
+                  + (" lacp-rate=1sec" if lag.lag_mode == "lacp" and lag.lacp_rate == "fast" else "") + (f" mtu={lag.mtu}" if lag.mtu != 1500 else ""))
     for i in n.interfaces:
         if i.type == "physical" and i.mtu != 1500:
             ln.append(f"/interface ethernet set [find default-name={cx.map[i.name]}] mtu={i.mtu}")
@@ -726,7 +729,7 @@ def _pf(cx: _Ctx) -> Config:
     ln = []
     for name, lag in cx.lags.items():
         proto = {"lacp": "LACP", "active-backup": "FAILOVER", "static": "LOADBALANCE"}[lag.lag_mode]
-        ln.append(f"Interfaces > Assignments > LAGGs > Add: members {', '.join(cx.members.get(name, []))}, protocol {proto}, description {name}")
+        ln.append(f"Interfaces > Assignments > LAGGs > Add: members {', '.join(cx.members.get(name, []))}, protocol {proto}" + (", LACP timeout Fast" if lag.lag_mode == "lacp" and lag.lacp_rate == "fast" else "") + f", description {name}")
     for x in cx.l3:
         if x.vlan:
             ln.append(f"Interfaces > Assignments > VLANs > Add: parent {x.parent}, VLAN tag {x.vlan}, description {x.desc or x.name}")
@@ -831,7 +834,7 @@ def _linux(cx: _Ctx) -> Config:
     ln = []
     for name, lag in cx.lags.items():
         mode = {"lacp": "802.3ad", "active-backup": "active-backup", "static": "balance-xor"}[lag.lag_mode]
-        ln.append(f"ip link add {name} type bond mode {mode}")
+        ln.append(f"ip link add {name} type bond mode {mode}" + (" lacp_rate fast" if lag.lag_mode == "lacp" and lag.lacp_rate == "fast" else ""))
         for m in cx.members.get(name, []):
             ln += [f"ip link set {m} down", f"ip link set {m} master {name}"]
         ln.append(f"ip link set {name} up")

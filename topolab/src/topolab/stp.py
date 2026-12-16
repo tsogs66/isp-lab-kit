@@ -42,10 +42,10 @@ def _is_active(net: Net, node: str, phys: str) -> bool:
     return True
 
 
-def bridge_edges(net: Net) -> list[Edge]:
+def bridge_edges(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> list[Edge]:
     groups: dict = defaultdict(list)
     for li in net.links:
-        if not li.resolved or not net.link_alive(li):
+        if not li.resolved or not net.link_alive(li, failed_nodes, failed_links):
             continue
         if not (net.bridging(li.a_node) and net.bridging(li.b_node)):
             continue
@@ -119,10 +119,11 @@ class StpResult:
     root_of: dict      # node -> root node
     blocked: list      # (link ids, blocked node, blocked port)
     partitioned: list  # (vid, message)
+    forwarding: list = None  # Edges that carry traffic (everything except the blocked ones)
 
 
-def run_stp(net: Net) -> StpResult:
-    edges = [e for e in bridge_edges(net)]
+def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> StpResult:
+    edges = [e for e in bridge_edges(net, failed_nodes, failed_links)]
     stp_nodes = {n for n in net.nodes if net.nodes[n].stp.enabled and net.bridging(n)}
     adj = defaultdict(list)
     for e in edges:
@@ -179,7 +180,8 @@ def run_stp(net: Net) -> StpResult:
         if after > before:
             partitioned.append((v, f"STP blocks the only VLAN {v} path between some bridges ({before} -> {after} islands); "
                                    "use MSTP/PVST or carry VLAN %s on the tree links" % v))
-    return StpResult(roots, root_of, blocked, partitioned)
+    blocked_set = {tuple(b[0]) for b in blocked}
+    return StpResult(roots, root_of, blocked, partitioned, [e for e in edges if e.link_ids not in blocked_set])
 
 
 def _components(edges: list[Edge], nodes: set) -> int:

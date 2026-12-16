@@ -141,6 +141,9 @@ def check_lags(net: Net) -> list[D]:
             for pn, pe in peers.values():
                 if pe is not None and pe.type == "lag" and pe.lag_mode != lag.lag_mode:
                     out.append(D("error", "L2-LAG-MODE", f"{n.name}:{lag.name} is {lag.lag_mode} but {pn}:{pe.name} is {pe.lag_mode}", n.name))
+                if pe is not None and pe.type == "lag" and pe.lag_mode == "lacp" == lag.lag_mode and pe.lacp_rate != lag.lacp_rate and n.name < pn:
+                    out.append(D("warning", "L2-LAG-LACP-RATE", f"{n.name}:{lag.name} sends LACPDUs {lag.lacp_rate} but {pn}:{pe.name} sends them {pe.lacp_rate}: "
+                                 "the bond works, but each end times the other out at a different speed. Set the same rate on both", n.name))
                 if pe is not None and pe.type != "lag" and lag.lag_mode in ("lacp", "static"):
                     out.append(D("error", "L2-LAG-PEER", f"{n.name}:{lag.name} is {lag.lag_mode} but the peer port {pn}:{pe.name} is not a LAG", n.name))
             speeds = {m.speed for m in mem if m.speed}
@@ -291,6 +294,20 @@ def check_stp(net: Net) -> list[D]:
     prios = [(n.stp.priority, n.name) for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
     if len(prios) > 1 and len({p for p, _ in prios}) == 1:
         out.append(D("warning", "STP-DEFAULT-PRIO", "all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root", ""))
+    bridges = [n for n in net.nodes.values() if n.stp.enabled and net.bridging(n.name)]
+    for n in bridges:
+        if n.stp.mode == "stp":
+            out.append(D("info", "STP-CLASSIC", f"{n.name} runs classic 802.1D: a topology change takes {2 * n.stp.forward_delay} s to {n.stp.max_age + 2 * n.stp.forward_delay} s to recover. "
+                                                "RSTP recovers in about a second", n.name))
+    seen = set()
+    for li in net.links:
+        if not li.resolved:
+            continue
+        a, b = net.nodes[li.a_node], net.nodes[li.b_node]
+        if a in bridges and b in bridges and a.stp.mode != b.stp.mode and (a.name, b.name) not in seen:
+            seen.add((a.name, b.name))
+            out.append(D("warning", "STP-MODE-MISMATCH", f"{a.name} runs {a.stp.mode} and {b.name} runs {b.stp.mode}: RSTP falls back to the slow classic timers on that link "
+                                                         "and MST/PVST+ regions do not interoperate cleanly. Use one mode", li.id))
     for ids, node, port in res.blocked:
         out.append(D("info", "STP-BLOCKED", f"STP blocks {node}:{port} (link {','.join(ids)})", node))
     for v, msg in res.partitioned:

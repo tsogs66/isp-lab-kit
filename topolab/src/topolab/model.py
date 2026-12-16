@@ -116,6 +116,8 @@ class Interface(Base):
     # LAG
     lag: Optional[str] = Field(None, description="physical port: name of the LAG interface it belongs to")
     lag_mode: Optional[Literal["lacp", "active-backup", "static"]] = Field(None, description="type: lag only")
+    lacp_rate: Literal["slow", "fast"] = Field("slow", description="type: lag, lag_mode: lacp. How often LACPDUs are sent: slow = every 30 s "
+                                               "(a dead member is noticed after 90 s without carrier), fast = every 1 s (3 s). Set the same on both ends")
     # physical
     speed: Optional[int] = Field(None, description="Mbit/s")
     mtu: int = 1500
@@ -164,7 +166,10 @@ class Interface(Base):
 class StpConfig(Base):
     enabled: bool = False
     priority: int = Field(32768, description="lower wins root election; multiples of 4096")
-    mode: Literal["rstp", "mstp", "pvst"] = "rstp"
+    mode: Literal["stp", "rstp", "mstp", "pvst"] = Field("rstp", description="stp = classic 802.1D (30 s to 50 s to recover); rstp/mstp/pvst converge in about a second")
+    hello_time: int = Field(2, ge=1, le=10, description="seconds between BPDUs")
+    forward_delay: int = Field(15, ge=4, le=30, description="seconds in each of listening and learning (classic STP only)")
+    max_age: int = Field(20, ge=6, le=40, description="seconds a classic bridge waits for a BPDU before it re-elects")
 
 
 class Route(Base):
