@@ -1,0 +1,36 @@
+# A dual-stack edge router whose own (input) policy has an IPv4 and an IPv6 half: SSH only from the admin network over either family,
+# BGP from the upstream over IPv4, and ICMPv6 always (neighbour discovery needs it). Try `topolab config edge --vendor linux`.
+meta:
+  name: ipv6-management
+  description: management_allow and the local policy in both IP families
+
+nodes:
+  - name: edge
+    role: router
+    forwards: true
+    management_allow:
+      - {src: 10.9.0.0/24, proto: tcp, port: 22, comment: SSH from admin IPv4}
+      - {src: "fd00:9::/64", proto: tcp, port: 22, comment: SSH from admin IPv6}
+      - {src: any, proto: udp, port: 161, comment: SNMP (restrict this)}
+    bgp:
+      enabled: true
+      asn: 65001
+      neighbors:
+        - {peer: 192.0.2.2, remote_as: 65000}
+    interfaces:
+      - {name: up, addresses: [192.0.2.1/30, "2001:db8:ff::1/64"]}
+      - {name: admin, addresses: [10.9.0.1/24, "fd00:9::1/64"]}
+  - name: upstream
+    role: isp
+    bgp:
+      enabled: true
+      asn: 65000
+      neighbors:
+        - {peer: 192.0.2.1, remote_as: 65001}
+    interfaces:
+      - {name: down, addresses: [192.0.2.2/30, "2001:db8:ff::2/64"]}
+  - {name: admin-pc, role: client, gateway: 10.9.0.1, gateway6: "fd00:9::1", interfaces: [{name: eth0, addresses: [10.9.0.10/24, "fd00:9::10/64"]}]}
+
+links:
+  - {id: up, a: "edge:up", b: "upstream:down"}
+  - {id: admin, a: "edge:admin", b: "admin-pc:eth0"}

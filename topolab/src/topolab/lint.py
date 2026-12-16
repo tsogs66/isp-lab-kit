@@ -74,7 +74,11 @@ def check_lint(net: Net) -> list:
             out.append(D("warning", "ACL-NOFORWARD", f"{n.name}: has an ACL but does not forward traffic (ACLs filter transit traffic only), so it has no effect", n.name))
         if (n.management_allow or n.antispoof) and n.role not in ("router", "firewall", "bng"):
             out.append(D("warning", "MGMT-ON-HOST", f"{n.name}: management_allow/antispoof only produce config for a router, firewall or bng; this {n.role} gets none", n.name))
+        has6 = any(ipaddress.ip_interface(a).version == 6 for i in n.interfaces for a in list(i.addresses) + [x for s in i.subinterfaces for x in s.addresses]) \
+            or any(ipaddress.ip_interface(a).version == 6 for s in n.svis for a in s.addresses)
         for m in n.management_allow:
+            if m.src != "any" and ipaddress.ip_network(m.src, strict=False).version == 6 and not has6:
+                out.append(D("warning", "MGMT-V6-NO-ADDR", f"{n.name}: management_allow {m.proto}/{m.port} from {m.src} is IPv6, but {n.name} has no IPv6 address: the rule never matches and is left out of the generated config", n.name))
             if m.src == "any" and m.port in (22, 23, 80, 443, 8291, 8728, 8729, 8080):
                 out.append(D("warning", "MGMT-ANY-SOURCE", f"{n.name}: management port {m.proto}/{m.port} is open to any source: restrict src to an admin network", n.name))
         if net.forwards(n.name) and n.acl_default == "deny" and not any(r.action == "permit" for r in n.acl):
