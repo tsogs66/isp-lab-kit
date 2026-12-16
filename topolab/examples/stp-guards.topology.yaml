@@ -1,0 +1,52 @@
+# Spanning tree with port-level protection: sw-core is the root, sw-dist prefers its link to sw-core, and the access switch
+# runs root guard toward a customer switch it does not control, BPDU guard on host ports and a port cost that steers the tree.
+meta:
+  name: stp-guards
+  description: STP port cost, root guard, BPDU guard and edge ports; try `topolab stp` and `topolab config sw-acc --vendor cisco`
+
+vlans:
+  - {id: 10, name: users, subnet: 10.10.0.0/24, gateway: 10.10.0.1}
+
+nodes:
+  - name: sw-core
+    role: switch
+    forwards: true
+    stp: {enabled: true, mode: rstp, priority: 4096, root_guard: [to-cust]}
+    svis:
+      - {vlan: 10, addresses: [10.10.0.1/24]}
+    interfaces:
+      - {name: to-dist, mode: trunk, allowed: [10]}
+      - {name: to-acc, mode: trunk, allowed: [10]}
+      - {name: to-cust, mode: trunk, allowed: [10]}
+  - name: sw-dist
+    role: switch
+    stp: {enabled: true, mode: rstp, priority: 8192}
+    interfaces:
+      - {name: to-core, mode: trunk, allowed: [10]}
+      - {name: to-acc, mode: trunk, allowed: [10]}
+  - name: sw-acc
+    role: switch
+    stp:
+      enabled: true
+      mode: rstp
+      priority: 32768
+      port_cost: {to-dist: 4000}
+      bpdu_guard: [pc]
+      edge_ports: [pc]
+    interfaces:
+      - {name: to-core, mode: trunk, allowed: [10]}
+      - {name: to-dist, mode: trunk, allowed: [10]}
+      - {name: pc, mode: access, vlan: 10}
+  - name: sw-cust
+    role: switch
+    stp: {enabled: true, mode: rstp, priority: 61440}
+    interfaces:
+      - {name: up, mode: trunk, allowed: [10]}
+  - {name: pc, role: client, gateway: 10.10.0.1, interfaces: [{name: eth0, addresses: [10.10.0.10/24]}]}
+
+links:
+  - {id: core-dist, a: "sw-core:to-dist", b: "sw-dist:to-core", role: trunk}
+  - {id: core-acc, a: "sw-core:to-acc", b: "sw-acc:to-core", role: trunk}
+  - {id: dist-acc, a: "sw-dist:to-acc", b: "sw-acc:to-dist", role: trunk}
+  - {id: core-cust, a: "sw-core:to-cust", b: "sw-cust:up", role: trunk}
+  - {id: pc-acc, a: "pc:eth0", b: "sw-acc:pc"}

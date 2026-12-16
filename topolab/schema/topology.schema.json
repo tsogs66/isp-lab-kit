@@ -2366,6 +2366,38 @@
           },
           "title": "Instances",
           "type": "array"
+        },
+        "port_cost": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "per-port path cost override (port name -> cost, 1 to 200000000). Default is 20 000 000 / speed in Mbit/s (1G = 20000). A lower cost makes the port preferred towards the root; set it on the receiving (root-side) port",
+          "title": "Port Cost",
+          "type": "object"
+        },
+        "root_guard": {
+          "description": "ports with root guard: a superior BPDU there puts the port in a blocking state instead of letting a customer or edge switch become root. Use it on ports facing switches you do not control",
+          "items": {
+            "type": "string"
+          },
+          "title": "Root Guard",
+          "type": "array"
+        },
+        "bpdu_guard": {
+          "description": "ports with BPDU guard: the port shuts down if it ever receives a BPDU. Use it on host-facing edge ports",
+          "items": {
+            "type": "string"
+          },
+          "title": "Bpdu Guard",
+          "type": "array"
+        },
+        "edge_ports": {
+          "description": "edge ports (portfast): forward at once without waiting for STP. Never use one toward another switch",
+          "items": {
+            "type": "string"
+          },
+          "title": "Edge Ports",
+          "type": "array"
         }
       },
       "title": "StpConfig",

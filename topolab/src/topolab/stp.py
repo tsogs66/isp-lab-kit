@@ -120,6 +120,7 @@ class StpInstanceResult:
     root_of: dict          # node -> root node
     blocked: list          # (link ids, blocked node, blocked port)
     forwarding: list       # Edges that carry this instance's traffic
+    root_ports: dict = None  # node -> its root port (the port toward the root bridge); the root itself has none
 
 
 @dataclass
@@ -142,8 +143,12 @@ def bridge_priority(net: Net, node: str, vid) -> int:
     return s.priority
 
 
-def _solve(edges, stp_nodes, bid):
-    """Spanning tree over `edges`: (roots, root_of, ids of the tree links, blocked ports)."""
+def _solve(edges, stp_nodes, bid, cost_over=None):
+    """Spanning tree over `edges`: (roots, root_of, ids of the tree links, blocked ports, root ports).
+
+    `cost_over` maps (node, port) to a path cost that replaces the speed-based default when a frame enters `node` through `port`."""
+    cost_over = cost_over or {}
+    root_ports = {}
     adj = defaultdict(list)
     for e in edges:
         if e.a in stp_nodes and e.b in stp_nodes:
@@ -176,8 +181,9 @@ def _solve(edges, stp_nodes, bid):
             root_of[n] = root
             if via is not None:
                 tree.add(via.link_ids)
+                root_ports[n] = via.a_port if via.a == n else via.b_port
             for m, e in sorted(adj[n], key=lambda t: (t[0], t[1].link_ids)):
-                nd = d + e.cost
+                nd = d + cost_over.get((m, e.a_port if e.a == m else e.b_port), e.cost)
                 if m not in done and (m not in dist or nd < dist[m] or (nd == dist[m] and bid(n) < bid(best[m][0]))):
                     dist[m] = nd
                     best[m] = (n, e)
@@ -187,13 +193,14 @@ def _solve(edges, stp_nodes, bid):
         if e.a in stp_nodes and e.b in stp_nodes and e.link_ids not in tree:
             loser = max((e.a, e.b), key=bid)
             blocked.append((list(e.link_ids), loser, e.a_port if loser == e.a else e.b_port))
-    return roots, root_of, tree, blocked
+    return roots, root_of, tree, blocked, root_ports
 
 
 def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> StpResult:
     edges = [e for e in bridge_edges(net, failed_nodes, failed_links)]
     stp_nodes = {n for n in net.nodes if net.nodes[n].stp.enabled and net.bridging(n)}
     order = sorted(stp_nodes)
+    cost_over = {(n, port): c for n in stp_nodes for port, c in net.nodes[n].stp.port_cost.items()}
     all_vids = sorted({v for e in edges for v in e.vids}, key=str)
     # VLANs whose bridges all have the same priorities share one tree; without instances that is every VLAN
     groups: dict = defaultdict(list)
@@ -206,7 +213,7 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
         prio = dict(zip(order, vec))
         gv = set(vids)
         ge = [e for e in edges if e.vids & gv]
-        roots, root_of, tree, blocked = _solve(ge, stp_nodes, lambda n, prio=prio: (prio[n], n))
+        roots, root_of, tree, blocked, rports = _solve(ge, stp_nodes, lambda n, prio=prio: (prio[n], n), cost_over)
         bset = {tuple(b[0]) for b in blocked}
         for e in ge:
             member[e.link_ids] += 1
@@ -214,11 +221,11 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
                 blocked_in[e.link_ids] += 1
         for v in vids:
             group_blocked[v] = bset
-        insts.append(StpInstanceResult(vids, roots, root_of, blocked, [e for e in ge if e.link_ids not in bset]))
+        insts.append(StpInstanceResult(vids, roots, root_of, blocked, [e for e in ge if e.link_ids not in bset], rports))
     if not insts:                      # no bridged links at all: still report the bridges that exist
         prio = {n: net.nodes[n].stp.priority for n in order}
-        roots, root_of, _t, _b = _solve([], stp_nodes, lambda n: (prio[n], n))
-        insts.append(StpInstanceResult([], roots, root_of, [], []))
+        roots, root_of, _t, _b, _r = _solve([], stp_nodes, lambda n: (prio[n], n))
+        insts.append(StpInstanceResult([], roots, root_of, [], [], {}))
     blocked, seen_b = [], set()
     for inst in insts:
         for ids, node, port in inst.blocked:
