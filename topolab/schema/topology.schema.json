@@ -65,6 +65,12 @@
           ],
           "default": null,
           "title": "Comment"
+        },
+        "log": {
+          "default": false,
+          "description": "log packets that match this rule (generated config only; the simulation ignores it)",
+          "title": "Log",
+          "type": "boolean"
         }
       },
       "required": [
@@ -792,6 +798,48 @@
       "title": "Meta",
       "type": "object"
     },
+    "MgmtRule": {
+      "additionalProperties": false,
+      "description": "Traffic to the device itself that the local (input) firewall lets in once `management_allow` is set.",
+      "properties": {
+        "src": {
+          "default": "any",
+          "description": "who may connect: an address or prefix, or `any`",
+          "title": "Src",
+          "type": "string"
+        },
+        "proto": {
+          "default": "tcp",
+          "enum": [
+            "tcp",
+            "udp"
+          ],
+          "title": "Proto",
+          "type": "string"
+        },
+        "port": {
+          "default": 22,
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Port",
+          "type": "integer"
+        },
+        "comment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Comment"
+        }
+      },
+      "title": "MgmtRule",
+      "type": "object"
+    },
     "Node": {
       "additionalProperties": false,
       "properties": {
@@ -994,6 +1042,20 @@
           ],
           "title": "Acl Default",
           "type": "string"
+        },
+        "management_allow": {
+          "description": "protect the device itself: when set, the generated input firewall drops everything except replies, ping, the routing/HA protocols this node runs, and these rules. Config only: the simulation does not model traffic to a router",
+          "items": {
+            "$ref": "#/$defs/MgmtRule"
+          },
+          "title": "Management Allow",
+          "type": "array"
+        },
+        "antispoof": {
+          "default": false,
+          "description": "ask the generated config to drop packets whose source address could not arrive on that interface (reverse-path filter). Config only",
+          "title": "Antispoof",
+          "type": "boolean"
         },
         "services": {
           "items": {

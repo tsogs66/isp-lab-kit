@@ -37,6 +37,7 @@ topolab export    examples/isp-lab.topology.yaml containerlab -o isp-lab.clab.ym
 topolab export    examples/isp-lab.topology.yaml mermaid        # paste into a GitHub README
 topolab run       examples/isp-lab.topology.yaml --deploy --destroy   # Containerlab: apply failures, probe, diff vs model
 topolab proxmox plan|prepare|up|run|down examples/isp-lab.topology.yaml --pve pve.yaml   # Proxmox VE backend, see docs/PROXMOX.md
+topolab config    examples/isp-lab.topology.yaml --check        # are the generated route-maps/prefix-lists defined, rule numbers unique; `topolab config-diff old.yaml new.yaml` shows what changes per device
 topolab config    examples/isp-lab.topology.yaml -o cfg/        # native VyOS / RouterOS / pfSense checklist / Linux config per router and firewall (text only, docs/NATIVECONFIG.md)
 topolab schema -o schema/topology.schema.json             # JSON Schema for editor completion
 topolab import-ipplan ../reference/ipplan.json            # bring in the kit's VLAN table

@@ -511,6 +511,16 @@ def cmd_config(a) -> int:
     if not cfgs:
         print("no router/firewall/bng nodes in this topology (use --node NAME for others)", file=sys.stderr)
         return 1
+    if a.check:
+        from . import cfgcheck
+        bad = 0
+        for c in cfgs:
+            probs = cfgcheck.check(c)
+            bad += sum(1 for lv, _ in probs if lv == "error")
+            print(f"{c.node} ({c.vendor}): " + ("consistent" if not probs else f"{len(probs)} finding(s)"))
+            for lv, m in probs:
+                print(f"  {lv}: {m}")
+        return 1 if bad else 0
     if a.output:
         import os
         os.makedirs(a.output, exist_ok=True)
@@ -523,6 +533,41 @@ def cmd_config(a) -> int:
         for c in cfgs:
             print(c.text())
     return 0
+
+
+def cmd_config_diff(a) -> int:
+    import difflib
+    from . import nativecfg
+    old, new = _load(argparse.Namespace(file=a.old)), _load(argparse.Namespace(file=a.new))
+
+    def gen(net):
+        names = a.node or [n.name for n in net.t.nodes if n.role in nativecfg.CONFIG_ROLES]
+        out = {}
+        for n in names:
+            if n in net.nodes:
+                try:
+                    out[n] = nativecfg.generate(net.t, n, a.vendor).text().splitlines()
+                except (KeyError, ValueError) as e:
+                    print(f"error: {e}", file=sys.stderr)
+                    raise SystemExit(2)
+        return out
+    o, n = gen(old), gen(new)
+    changed = 0
+    for name in sorted(set(o) | set(n)):
+        if name not in o:
+            print(f"+++ {name}: new device config ({len(n[name])} lines)")
+            changed += 1
+        elif name not in n:
+            print(f"--- {name}: no longer generated")
+            changed += 1
+        else:
+            d = list(difflib.unified_diff(o[name], n[name], f"{name} (old)", f"{name} (new)", lineterm="", n=1))
+            if d:
+                changed += 1
+                print("\n".join(d))
+    if not changed:
+        print("no change in any generated config")
+    return 1 if changed else 0
 
 
 def cmd_export(a) -> int:
@@ -839,7 +884,15 @@ def main(argv=None) -> int:
     s.add_argument("--vendor", choices=["vyos", "routeros", "pfsense", "linux", "ovs", "cisco"], help="override the vendor taken from the node's kind/model")
     s.add_argument("--ifmap", action="append", metavar="TOPO=DEVICE", help="force a device name for a topology port (repeatable), e.g. lan1=eth3")
     s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
+    s.add_argument("--check", action="store_true", help="check the generated text for undefined or duplicated route-maps, prefix-lists and firewall rules (exit 1 on an error)")
     s.set_defaults(fn=cmd_config)
+
+    s = sub.add_parser("config-diff", help="what changes in the generated device configs between two topology files (exit 1 if any differ)")
+    s.add_argument("old")
+    s.add_argument("new")
+    s.add_argument("--node", action="append", help="only these nodes (repeatable)")
+    s.add_argument("--vendor", choices=["vyos", "routeros", "pfsense", "linux", "ovs", "cisco"])
+    s.set_defaults(fn=cmd_config_diff)
 
     s = sub.add_parser("catalog", help="list device templates for `add`")
     s.set_defaults(fn=cmd_catalog)

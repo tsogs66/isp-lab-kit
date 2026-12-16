@@ -185,6 +185,19 @@ def _acl_fields(r):
     return r.action, None if r.src == "any" else r.src, None if r.dst == "any" else r.dst, r.proto, (r.port if r.proto in ("tcp", "udp") else None)
 
 
+def _local_rules(n) -> list:
+    """The local (input) policy as (what, proto, port, src, comment): replies, ping, the routing/HA protocols this node runs, then management_allow."""
+    out = [("established", None, None, None, "replies"), ("icmp", "icmp", None, None, "ping")]
+    if n.ospf and n.ospf.enabled:
+        out.append(("ospf", "ospf", None, None, "OSPF"))
+    if n.bgp and n.bgp.enabled:
+        out += [("bgp", "tcp", 179, nb.peer, f"BGP {nb.peer}") for nb in n.bgp.neighbors]
+    if n.ha_group:
+        out.append(("vrrp", "vrrp", None, None, "VRRP"))
+    out += [("mgmt", m.proto, m.port, None if m.src == "any" else m.src, m.comment or f"management {m.proto}/{m.port}") for m in n.management_allow]
+    return out
+
+
 def _redis_filter_frr(name, deny, tags=()):
     ln = [f"ip prefix-list {name} seq {5 * (i + 1)} deny {x} le 32" for i, x in enumerate(deny)]
     ln += [f"ip prefix-list {name} seq 999 permit 0.0.0.0/0 le 32"]
@@ -459,7 +472,28 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{b} destination port {port}")
             if r.comment:
                 ln.append(f"{b} description '{r.comment}'")
+            if r.log:
+                ln.append(f"{b} log")
     S("firewall (transit traffic, first match wins, replies of allowed flows pass)", ln)
+    ln = []
+    if n.management_allow:
+        ln = ["set firewall ipv4 input filter default-action drop"]
+        for i, (what, proto, port, src, cm) in enumerate(_local_rules(n)):
+            b = f"set firewall ipv4 input filter rule {5 + 5 * i}"
+            ln.append(f"{b} action accept")
+            if what == "established":
+                ln += [f"{b} state established", f"{b} state related"]
+                continue
+            ln.append(f"{b} protocol {proto}")
+            if port:
+                ln.append(f"{b} destination port {port}")
+            if src:
+                ln.append(f"{b} source address {src}")
+            ln.append(f"{b} description '{cm}'")
+    S("local firewall (traffic to this router, default drop)", ln)
+    if n.antispoof:
+        S("anti-spoofing", ["set firewall global-options source-validation strict"])
+        cfg.notes.append("antispoof: VyOS source-validation strict drops packets that fail the reverse-path check; with asymmetric routing use loose")
     S("apply", ["commit", "save"])
     return cfg
 
@@ -577,10 +611,20 @@ def _ros(cx: _Ctx) -> Config:
             act, src, dst, proto, port = _acl_fields(r)
             ln.append(f"/ip firewall filter add chain=forward action={'accept' if act == 'permit' else 'drop'}"
                       + (f" src-address={src}" if src else "") + (f" dst-address={dst}" if dst else "") + (f" protocol={proto}" if proto else "")
-                      + (f" dst-port={port}" if port else "") + (f' comment="{r.comment}"' if r.comment else ""))
+                      + (f" dst-port={port}" if port else "") + (' log=yes log-prefix="acl"' if r.log else "") + (f' comment="{r.comment}"' if r.comment else ""))
         if n.acl_default == "deny":
             ln.append('/ip firewall filter add chain=forward action=drop comment="default deny"')
     S("firewall (transit traffic, rules are evaluated top to bottom)", ln)
+    ln = []
+    if n.management_allow:
+        ln = ['/ip firewall filter add chain=input connection-state=established,related action=accept comment="replies"']
+        for what, proto, port, src, cm in _local_rules(n)[1:]:
+            ln.append("/ip firewall filter add chain=input action=accept" + (f" protocol={proto}" if proto else "") + (f" dst-port={port}" if port else "")
+                      + (f" src-address={src}" if src else "") + f' comment="{cm}"')
+        ln.append('/ip firewall filter add chain=input action=drop comment="default deny to this router"')
+    S("local firewall (traffic to this router; place above any other input rule)", ln)
+    if n.antispoof:
+        S("anti-spoofing", ["/ip settings set rp-filter=strict"])
     return cfg
 
 
@@ -678,9 +722,18 @@ def _pf(cx: _Ctx) -> Config:
         for i, r in enumerate(n.acl, 1):
             act, src, dst, proto, port = _acl_fields(r)
             ln.append(f"  {i}. {'Pass' if act == 'permit' else 'Block'} {proto or 'any'} from {src or 'any'} to {dst or 'any'}" + (f" port {port}" if port else "")
-                      + (f"   ({r.comment})" if r.comment else ""))
+                      + (f"   ({r.comment})" if r.comment else "") + ("   [tick: Log packets that are handled by this rule]" if r.log else ""))
         ln.append("  last: " + ("Block any (default deny)" if n.acl_default == "deny" else "Pass any (default permit)"))
     S("firewall rules", ln)
+    ln = []
+    if n.management_allow:
+        ln.append("Firewall > Rules > each interface that faces users or the internet: allow traffic to 'This Firewall (self)' only as listed, then block the rest:")
+        for what, proto, port, src, cm in _local_rules(n)[1:]:
+            ln.append(f"  Pass {proto or 'any'} from {src or 'any'} to This Firewall" + (f" port {port}" if port else "") + f"   ({cm})")
+        ln.append("  last: Block any to This Firewall (anti-lockout rule: keep a rule for your own admin address above it)")
+    S("local firewall (traffic to the firewall itself)", ln)
+    if n.antispoof:
+        S("anti-spoofing", ["Interfaces > WAN: tick 'Block private networks and loopback addresses' and 'Block bogon networks' (pfSense/OPNsense already do reverse-path checks per interface)"])
     return cfg
 
 
@@ -818,7 +871,8 @@ def _linux(cx: _Ctx) -> Config:
                 m += " meta l4proto icmp"
             elif proto:
                 m += f" {proto}" + (f" dport {port}" if port else " dport 1-65535")
-            ln.append(f"   {m} {'accept' if act == 'permit' else 'drop'}" + (f"   # {r.comment}" if r.comment else ""))
+            lg = ' log prefix "acl "' if r.log else ""
+            ln.append(f"   {m}{lg} {'accept' if act == 'permit' else 'drop'}" + (f"   # {r.comment}" if r.comment else ""))
         ln += ["  }", "}"]
         if n.nat:
             ln += ["table ip topolab_nat {", "  chain post {", "    type nat hook postrouting priority 100;"]
@@ -826,6 +880,22 @@ def _linux(cx: _Ctx) -> Config:
             ln += ["  }", "}"]
         ln.append("EOF")
     S("firewall and NAT (nftables)", ln)
+    if n.management_allow:
+        ln = ["nft -f - <<'EOF'", "table ip topolab_in {", "  chain input {", "    type filter hook input priority 0; policy drop;", '    iifname "lo" accept']
+        for what, proto, port, src, cm in _local_rules(n):
+            m = (f" ip saddr {src}" if src else "")
+            if what == "established":
+                ln.append("    ct state established,related accept")
+            elif proto == "icmp":
+                ln.append("    meta l4proto icmp accept")
+            elif port:
+                ln.append(f"   {m} {proto} dport {port} accept   # {cm}")
+            else:
+                ln.append(f"    ip protocol {proto} accept   # {cm}")
+        ln += ["  }", "}", "EOF"]
+        S("local firewall (traffic to this host, default drop)", ln)
+    if n.antispoof:
+        S("anti-spoofing (reverse-path filter)", ["sysctl -w net.ipv4.conf.all.rp_filter=1", "sysctl -w net.ipv4.conf.default.rp_filter=1"])
     if n.port_forwards:
         ln = ["nft -f - <<'EOF'", "table ip topolab_dnat {", "  chain pre {", "    type nat hook prerouting priority -100;"]
         ln += [f'    iifname "{cx.rn(pf.iface)}" {pf.proto} dport {pf.port} dnat to {pf.to}' + (f":{pf.to_port}" if pf.to_port else "") for pf in n.port_forwards]
