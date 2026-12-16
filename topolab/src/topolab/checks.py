@@ -585,6 +585,20 @@ def check_routes(net: Net) -> list[D]:
             names = {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
             if x not in names:
                 out.append(D("error", "NAT-IFACE", f"{n.name}: nat interface {x!r} does not exist", n.name))
+        for k in n.nat_sources:
+            if k not in n.nat:
+                out.append(D("warning", "NAT-SOURCES-NO-NAT", f"{n.name}: nat_sources lists {k!r}, which is not in nat: nothing is masqueraded there, so the list does nothing", n.name))
+        if n.nat_exempt and not n.nat:
+            out.append(D("warning", "NAT-EXEMPT-NO-NAT", f"{n.name}: nat_exempt is set but nothing is masqueraded (nat is empty): the exemption does nothing", n.name))
+        for e in n.nat_exempt:
+            if e.src == "any" and e.dst == "any":
+                out.append(D("warning", "NAT-EXEMPT-ALL", f"{n.name}: a nat_exempt entry matches all traffic, which turns the masquerade off", n.name))
+        for r in list(n.acl) + list(n.zone_policy):
+            vs = {ipaddress.ip_network(v, strict=False).version for v in (r.src, r.dst) if v != "any"}
+            if len(vs) > 1:
+                where = f"{r.from_}->{r.to}" if hasattr(r, "from_") else "acl"
+                out.append(D("warning", "ACL-FAMILY-MIX", f"{n.name}: {where} rule has an IPv4 and an IPv6 address (src {r.src}, dst {r.dst}): "
+                             "no packet can match, so the rule never fires and is left out of the generated config. Write one rule per family", n.name))
         seen_pf = set()
         for pf in n.port_forwards:
             key = (pf.iface, pf.proto, pf.port)

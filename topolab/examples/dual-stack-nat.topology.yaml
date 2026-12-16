@@ -1,0 +1,52 @@
+# A dual-stack edge: IPv4 and IPv6 firewall rules (each family gets its own table in the generated config),
+# masquerade only for the office LAN, and a partner network that is reached with the real address (nat_exempt).
+meta:
+  name: dual-stack-nat
+  description: IPv4 + IPv6 rules, masquerade limited to one LAN, NAT exemption for a partner link
+
+nodes:
+  - name: edge
+    role: firewall
+    interfaces:
+      - {name: lan, addresses: [10.0.1.1/24, "fd00:1::1/64"]}
+      - {name: guest, addresses: [10.0.2.1/24, "fd00:3::1/64"]}
+      - {name: wan, addresses: [203.0.113.2/30, "2001:db8:2::1/64"]}
+      - {name: partner, addresses: [192.0.2.1/30]}
+    routes:
+      - {prefix: 0.0.0.0/0, via: 203.0.113.1}
+      - {prefix: "::/0", via: "2001:db8:2::2"}
+    nat: [wan, partner]
+    nat_sources:
+      wan: [10.0.1.0/24]                 # only the office LAN is masqueraded to the internet; the guest network is not routed out
+    nat_exempt:
+      - {dst: 192.0.2.0/30, comment: partner traffic keeps its real address}
+    acl:
+      - {action: deny, src: 10.0.2.0/24, comment: guests IPv4 stay local}
+      - {action: deny, src: "fd00:3::/64", comment: guests IPv6 stay local}
+      - {action: permit, src: "fd00:1::/64", proto: tcp, port: 443, comment: office IPv6 web}
+      - {action: permit, src: 10.0.1.0/24, proto: tcp, port: 443, comment: office IPv4 web}
+      - {action: permit, proto: icmp, comment: ping, in_if: lan}
+    acl_default: deny
+  - {name: pc, role: client, gateway: 10.0.1.1, gateway6: "fd00:1::1", interfaces: [{name: eth0, addresses: [10.0.1.10/24, "fd00:1::10/64"]}]}
+  - {name: guest-pc, role: client, gateway: 10.0.2.1, gateway6: "fd00:3::1", interfaces: [{name: eth0, addresses: [10.0.2.10/24, "fd00:3::10/64"]}]}
+  - name: internet
+    role: internet
+    gateway: 203.0.113.2
+    interfaces:
+      - {name: eth0, addresses: [203.0.113.1/30, "2001:db8:2::2/64"]}
+  - name: partner-net
+    role: server
+    gateway: 192.0.2.1
+    interfaces:
+      - {name: eth0, addresses: [192.0.2.2/30]}
+
+links:
+  - {id: D1, a: "edge:lan", b: "pc:eth0"}
+  - {id: D2, a: "edge:guest", b: "guest-pc:eth0"}
+  - {id: D3, a: "edge:wan", b: "internet:eth0"}
+  - {id: D4, a: "edge:partner", b: "partner-net:eth0"}
+
+intents:
+  - {name: office reaches the internet, from: pc, to: internet, expect: reachable, proto: tcp, port: 443}
+  - {name: office reaches the partner, from: pc, to: partner-net, expect: reachable, proto: icmp}
+  - {name: guests are kept off the internet, from: guest-pc, to: internet, expect: unreachable}
