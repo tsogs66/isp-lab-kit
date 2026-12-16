@@ -109,6 +109,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `L3-VLAN-GW` | error | VLAN … gateway … is outside … |
 | `MGMT-ANY-SOURCE` | warning | …: management port …/… is open to any source: restrict src to an admin network |
 | `MGMT-ON-HOST` | warning | …: management_allow/antispoof only produce config for a router, firewall or bng; this … gets none |
+| `MGMT-V6-NO-ADDR` | warning | …: management_allow …/… from … is IPv6, but … has no IPv6 address: the rule never matches and is left out of the generated config |
 | `NAT-EXEMPT-ALL` | warning | …: a nat_exempt entry matches all traffic, which turns the masquerade off |
 | `NAT-EXEMPT-NO-NAT` | warning | …: nat_exempt is set but nothing is masqueraded (nat is empty): the exemption does nothing |
 | `NAT-IFACE` | error | …: nat interface … does not exist |

@@ -274,16 +274,20 @@ def _nat_notes(cx):
         cx.notes.append("NAT: IPv6 prefixes in nat_sources / nat_exempt are left out: masquerade here is IPv4 only (IPv6 normally needs no NAT)")
 
 
-def _local_rules(n) -> list:
-    """The local (input) policy as (what, proto, port, src, comment): replies, ping, the routing/HA protocols this node runs, then management_allow."""
-    out = [("established", None, None, None, "replies"), ("icmp", "icmp", None, None, "ping")]
-    if n.ospf and n.ospf.enabled:
+def _local_rules(n, fam: int = 4) -> list:
+    """The local (input) policy for one address family as (what, proto, port, src, comment): replies, ping, the routing/HA protocols this node runs,
+    then management_allow. A rule whose source is an address of the other family is left out; `any` applies to both."""
+    def keep(src):
+        return src is None or ipaddress.ip_network(src, strict=False).version == fam
+    out = [("established", None, None, None, "replies"), ("icmp", "icmp" if fam == 4 else "icmpv6", None, None, "ping" if fam == 4 else "ping and neighbour discovery")]
+    if fam == 4 and n.ospf and n.ospf.enabled:
         out.append(("ospf", "ospf", None, None, "OSPF"))
     if n.bgp and n.bgp.enabled:
-        out += [("bgp", "tcp", 179, nb.peer, f"BGP {nb.peer}") for nb in n.bgp.neighbors]
-    if n.ha_group:
+        out += [("bgp", "tcp", 179, nb.peer, f"BGP {nb.peer}") for nb in n.bgp.neighbors if keep(nb.peer)]
+    if fam == 4 and n.ha_group:
         out.append(("vrrp", "vrrp", None, None, "VRRP"))
-    out += [("mgmt", m.proto, m.port, None if m.src == "any" else m.src, m.comment or f"management {m.proto}/{m.port}") for m in n.management_allow]
+    out += [("mgmt", m.proto, m.port, None if m.src == "any" else m.src, m.comment or f"management {m.proto}/{m.port}") for m in n.management_allow
+            if keep(None if m.src == "any" else m.src)]
     return out
 
 
@@ -732,21 +736,23 @@ def _vyos(cx: _Ctx) -> Config:
                     ln.append(f"{b} log")
         S("firewall (transit traffic, first match wins, replies of allowed flows pass)" if fam == 4 else "firewall, IPv6 (transit traffic)", ln)
     ln = []
-    if n.management_allow:
-        ln = ["set firewall ipv4 input filter default-action drop"]
-        for i, (what, proto, port, src, cm) in enumerate(_local_rules(n)):
-            b = f"set firewall ipv4 input filter rule {5 + 5 * i}"
-            ln.append(f"{b} action accept")
-            if what == "established":
-                ln += [f"{b} state established", f"{b} state related"]
-                continue
-            ln.append(f"{b} protocol {proto}")
-            if port:
-                ln.append(f"{b} destination port {port}")
-            if src:
-                ln.append(f"{b} source address {src}")
-            ln.append(f"{b} description '{cm}'")
-    S("local firewall (traffic to this router, default drop)", ln)
+    for fam, fname in ((4, "ipv4"), (6, "ipv6")):
+        ln = []
+        if n.management_allow and (fam == 4 or _has_v6(n)):
+            ln = [f"set firewall {fname} input filter default-action drop"]
+            for i, (what, proto, port, src, cm) in enumerate(_local_rules(n, fam)):
+                b = f"set firewall {fname} input filter rule {5 + 5 * i}"
+                ln.append(f"{b} action accept")
+                if what == "established":
+                    ln += [f"{b} state established", f"{b} state related"]
+                    continue
+                ln.append(f"{b} protocol {'ipv6-icmp' if proto == 'icmpv6' else proto}")
+                if port:
+                    ln.append(f"{b} destination port {port}")
+                if src:
+                    ln.append(f"{b} source address {src}")
+                ln.append(f"{b} description '{cm}'")
+        S("local firewall (traffic to this router, default drop)" if fam == 4 else "local firewall, IPv6 (traffic to this router, default drop)", ln)
     if n.antispoof:
         S("anti-spoofing", ["set firewall global-options source-validation strict"])
         cfg.notes.append("antispoof: VyOS source-validation strict drops packets that fail the reverse-path check; with asymmetric routing use loose")
@@ -899,13 +905,15 @@ def _ros(cx: _Ctx) -> Config:
                 ln.append(f'/{tbl} firewall filter add chain=forward action=drop comment="default deny"')
         S("firewall (transit traffic, rules are evaluated top to bottom)" if fam == 4 else "firewall, IPv6 (transit traffic)", ln)
     ln = []
-    if n.management_allow:
-        ln = ['/ip firewall filter add chain=input connection-state=established,related action=accept comment="replies"']
-        for what, proto, port, src, cm in _local_rules(n)[1:]:
-            ln.append("/ip firewall filter add chain=input action=accept" + (f" protocol={proto}" if proto else "") + (f" dst-port={port}" if port else "")
-                      + (f" src-address={src}" if src else "") + f' comment="{cm}"')
-        ln.append('/ip firewall filter add chain=input action=drop comment="default deny to this router"')
-    S("local firewall (traffic to this router; place above any other input rule)", ln)
+    for fam, tbl in ((4, "ip"), (6, "ipv6")):
+        ln = []
+        if n.management_allow and (fam == 4 or _has_v6(n)):
+            ln = [f'/{tbl} firewall filter add chain=input connection-state=established,related action=accept comment="replies"']
+            for what, proto, port, src, cm in _local_rules(n, fam)[1:]:
+                ln.append(f"/{tbl} firewall filter add chain=input action=accept" + (f" protocol={proto}" if proto else "") + (f" dst-port={port}" if port else "")
+                          + (f" src-address={src}" if src else "") + f' comment="{cm}"')
+            ln.append(f'/{tbl} firewall filter add chain=input action=drop comment="default deny to this router"')
+        S("local firewall (traffic to this router; place above any other input rule)" if fam == 4 else "local firewall, IPv6 (place above any other input rule)", ln)
     if n.antispoof:
         S("anti-spoofing", ["/ip settings set rp-filter=strict"])
     return cfg
@@ -1028,8 +1036,10 @@ def _pf(cx: _Ctx) -> Config:
     ln = []
     if n.management_allow:
         ln.append("Firewall > Rules > each interface that faces users or the internet: allow traffic to 'This Firewall (self)' only as listed, then block the rest:")
-        for what, proto, port, src, cm in _local_rules(n)[1:]:
-            ln.append(f"  Pass {proto or 'any'} from {src or 'any'} to This Firewall" + (f" port {port}" if port else "") + f"   ({cm})")
+        for fam in (4, 6) if _has_v6(n) else (4,):
+            for what, proto, port, src, cm in _local_rules(n, fam)[1:]:
+                ln.append(f"  Pass {proto or 'any'} from {src or 'any'} to This Firewall" + (f" port {port}" if port else "") + f"   ({cm})"
+                          + ("   [Address Family: IPv6]" if fam == 6 else ""))
         ln.append("  last: Block any to This Firewall (anti-lockout rule: keep a rule for your own admin address above it)")
     S("local firewall (traffic to the firewall itself)", ln)
     if n.antispoof:
@@ -1239,18 +1249,23 @@ def _linux(cx: _Ctx) -> Config:
         ln.append("EOF")
     S("firewall and NAT (nftables)", ln)
     if n.management_allow:
-        ln = ["nft -f - <<'EOF'", "table ip topolab_in {", "  chain input {", "    type filter hook input priority 0; policy drop;", '    iifname "lo" accept']
-        for what, proto, port, src, cm in _local_rules(n):
-            m = (f" ip saddr {src}" if src else "")
-            if what == "established":
-                ln.append("    ct state established,related accept")
-            elif proto == "icmp":
-                ln.append("    meta l4proto icmp accept")
-            elif port:
-                ln.append(f"   {m} {proto} dport {port} accept   # {cm}")
-            else:
-                ln.append(f"    ip protocol {proto} accept   # {cm}")
-        ln += ["  }", "}", "EOF"]
+        ln = ["nft -f - <<'EOF'"]
+        for fam, kw, tbl in ((4, "ip", "topolab_in"), (6, "ip6", "topolab_in6")):
+            if fam == 6 and not _has_v6(n):
+                continue
+            ln += [f"table {kw} {tbl} {{", "  chain input {", "    type filter hook input priority 0; policy drop;", '    iifname "lo" accept']
+            for what, proto, port, src, cm in _local_rules(n, fam):
+                m = (f" {kw} saddr {src}" if src else "")
+                if what == "established":
+                    ln.append("    ct state established,related accept")
+                elif proto in ("icmp", "icmpv6"):
+                    ln.append(f"    meta l4proto {proto} accept")
+                elif port:
+                    ln.append(f"   {m} {proto} dport {port} accept   # {cm}")
+                else:
+                    ln.append(f"    {kw} {'protocol' if fam == 4 else 'nexthdr'} {proto} accept   # {cm}")
+            ln += ["  }", "}"]
+        ln.append("EOF")
         S("local firewall (traffic to this host, default drop)", ln)
     if n.antispoof:
         S("anti-spoofing (reverse-path filter)", ["sysctl -w net.ipv4.conf.all.rp_filter=1", "sysctl -w net.ipv4.conf.default.rp_filter=1"])
