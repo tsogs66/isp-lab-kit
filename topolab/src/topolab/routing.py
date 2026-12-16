@@ -107,7 +107,7 @@ class Router:
                         if o.node == n and o.iface == pf.iface:
                             self.published.setdefault(tgt, []).append((o.ip, pf.proto, pf.port))
         base = {n: self._base_rib(n) for n in self.alive}
-        self.bgp_sessions, self.bgp_best = {}, {}
+        self.bgp_sessions, self.bgp_best, self.bgp_maxprefix = {}, {}, {}
         self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
         for _ in range(4):                 # mutual redistribution needs a few rounds to settle
             self.rib = {n: list(base[n]) for n in self.alive}
@@ -144,6 +144,25 @@ class Router:
         return None, None
 
     # ------------------------------------------------------------ RIB
+    def resolve_via(self, node, via, skip=None, depth=3):
+        """Like resolve(), but a next hop that is not on an attached segment is looked up in the node's own routes (a recursive static route):
+        the longest non-default match decides the real neighbour. Never recurses through a connected network, a discard route or `skip`."""
+        seg, who = self.resolve(node, via)
+        if who is not None or depth == 0:
+            return seg, who
+        ip = ipaddress.ip_address(via)
+        if any(r.src == "connected" and ip.version == r.net.version and ip in r.net for r in self.rib[node]):
+            return seg, who                      # on a directly connected network: its owner is simply not there
+        best = None
+        for r in self.rib[node]:
+            if r is skip or r.kind == "discard" or r.src == "connected" or r.net.prefixlen == 0 or ip.version != r.net.version or ip not in r.net:
+                continue
+            if best is None or r.net.prefixlen > best.net.prefixlen:
+                best = r
+        if best is None:
+            return None, None
+        return self.resolve_via(node, best.via, best, depth - 1)
+
     def _base_rib(self, n):
         rib = []
         for seg in self.st.attach[n]:
@@ -152,7 +171,8 @@ class Router:
                     rib.append(Rt(ipaddress.ip_network(o.net), None, seg, 0, 0, "connected"))
         node = self.net.nodes[n]
         for r in node.routes:
-            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, r.distance, r.metric, "static", r.monitor, None, r.tag))
+            rib.append(Rt(ipaddress.ip_network(r.prefix, strict=False), r.via, None, r.distance, r.metric, "static", r.monitor,
+                          "discard" if r.discard else None, r.tag))
         if node.gateway:
             v6 = ":" in node.gateway
             rib.append(Rt(ipaddress.ip_network("::/0" if v6 else "0.0.0.0/0"), node.gateway, None, 1, 0, "static"))
@@ -342,24 +362,32 @@ class Router:
                     if not sts:
                         continue
                     m = min(full[0][s] for s in sts)
-                    cand = (2, m + metric, set().union(*(full[1][s] for s in sts if full[0][s] == m)))
+                    hops = set().union(*(full[1][s] for s in sts if full[0][s] == m))
+                    if self.net.nodes[o].ospf.redistribute_metric_type == "e1":
+                        cand = (2, m + metric, hops)                    # E1: the internal cost is added to the external metric
+                    else:
+                        cand = (3, (metric << 32) + m, hops)           # E2: the external metric decides, the internal cost only breaks ties
                 cur = best.get(pfx)
                 if cur is None or cand[:2] < cur[:2]:
                     best[pfx] = (cand[0], cand[1], set(cand[2]))
                 elif cand[:2] == cur[:2]:
                     cur[2].update(cand[2])
+            cap = self.net.nodes[src].ospf.maximum_paths
+            dist = self.net.nodes[src].ospf.distance
             for pfx, (cls, cost, vias) in best.items():
-                for via in sorted(vias, key=ipaddress.ip_address):
-                    self.rib[src].append(Rt(pfx, via, None, DIST["ospf"], cost, "ospf", None, ("intra", "inter", "external")[cls]))
+                for via in sorted(vias, key=ipaddress.ip_address)[:cap]:
+                    self.rib[src].append(Rt(pfx, via, None, dist, cost >> 32 if cls == 3 else cost, "ospf", None,
+                                            ("intra", "inter", "external1", "external")[cls]))
 
     @staticmethod
-    def _bgp_better(k, cur):
-        """Local-pref, AS-path length, then MED (only between routes from the same neighbouring AS), then eBGP over iBGP, then lowest address."""
-        if k[:2] != cur[:2]:
-            return k[:2] < cur[:2]
-        if k[5] is not None and k[5] == cur[5] and k[4] != cur[4]:
-            return k[4] < cur[4]
-        return k[2:4] < cur[2:4]
+    def _bgp_better(k, cur, always_med=False):
+        """Weight, local-pref, AS-path length, then MED (only between routes from the same neighbouring AS, or always with always_compare_med),
+        then eBGP over iBGP, then lowest address. k = (-weight, -local_pref, path length, internal, address, med, neighbouring AS)."""
+        if k[:3] != cur[:3]:
+            return k[:3] < cur[:3]
+        if (always_med or (k[6] is not None and k[6] == cur[6])) and k[5] != cur[5]:
+            return k[5] < cur[5]
+        return k[3:5] < cur[3:5]
 
     def _bgp(self):
         """BGP-lite. Sessions need both ends configured, the right remote AS, a live shared segment and living nodes.
@@ -392,6 +420,7 @@ class Router:
         best = {n: {p: ((), None, None, None, False, False, frozenset()) for p in local[n]} for n in nodes}
         for _ in range(32):
             changed = False
+            self.bgp_maxprefix = {}
             cand = {n: {} for n in nodes}
             allc = {n: {} for n in nodes}      # every offered path per prefix, for multipath
             for a in nodes:
@@ -401,6 +430,7 @@ class Router:
                     if nb_a.default_originate:
                         out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False, frozenset())
                     internal = cfg[a].asn == cfg[b].asn
+                    batch = []
                     for pfx, (path, _via, rel_from, frm, from_ibgp, from_client, comms) in out.items():
                         if "no-advertise" in comms or ("no-export" in comms and not internal):
                             continue                     # well-known communities stop the route here / at the AS border
@@ -421,12 +451,17 @@ class Router:
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
                         newcomms = comms | frozenset(nb_a.community)
                         lp = next((cfg[b].community_local_pref[c] for c in sorted(newcomms) if c in cfg[b].community_local_pref), nb_b.local_pref)
-                        k = (-lp, len(newpath), int(internal), ipaddress.ip_address(via),
+                        k = (-nb_b.weight, -lp, len(newpath), int(internal), ipaddress.ip_address(via),
                              0 if internal else nb_a.med, None if internal else newpath[0])
+                        rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
+                        batch.append((pfx, k, newpath, via, rel, internal, newcomms))
+                    if nb_b.max_prefix is not None and len(batch) > nb_b.max_prefix:
+                        self.bgp_maxprefix[(b, nb_b.peer)] = len(batch)      # too many prefixes: the session is torn down, nothing is used
+                        continue
+                    for pfx, k, newpath, via, rel, internal, newcomms in batch:
                         allc[b].setdefault(pfx, []).append((k, via))
                         cur = cand[b].get(pfx)
-                        if cur is None or self._bgp_better(k, cur[0]):
-                            rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
+                        if cur is None or self._bgp_better(k, cur[0], cfg[b].always_compare_med):
                             cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, newcomms)
             new = {}
             for n in nodes:
@@ -436,8 +471,10 @@ class Router:
                         cur[pfx] = (path, via, rel, frm, ib, fc, cm)
                 for ag in cfg[n].aggregates:              # a summary exists while some more-specific route is in the table
                     agn = ipaddress.ip_network(ag.prefix)
-                    if any(p != agn and p.version == agn.version and p.subnet_of(agn) for p in cur):
-                        cur[agn] = ((), None, None, None, False, False, frozenset())
+                    more = [p for p in cur if p != agn and p.version == agn.version and p.subnet_of(agn)]
+                    if more:
+                        path = tuple(sorted({asn for p in more for asn in cur[p][0]})) if ag.as_set else ()
+                        cur[agn] = (path, None, None, None, False, False, frozenset())
                 new[n] = cur
             if new != best:
                 best, changed = new, True
@@ -448,14 +485,15 @@ class Router:
             for pfx, (path, via, _rel, _frm, ib, _fc, _cm) in best[n].items():
                 if via is None:
                     continue
-                dist = DIST["ibgp" if ib else "bgp"]
+                dist = self.net.nodes[n].bgp.ibgp_distance if ib else self.net.nodes[n].bgp.ebgp_distance
                 self.rib[n].append(Rt(pfx, via, None, dist, len(path), "bgp"))
                 extra = self.net.nodes[n].bgp.maximum_paths - 1
                 if extra > 0:
                     offers = allc[n].get(pfx, [])
                     bk = next((k for k, v in offers if v == via), None)
                     if bk is not None:
-                        ties = sorted({v for k, v in offers if v != via and k[:3] == bk[:3] and (k[5] != bk[5] or k[4] == bk[4])},
+                        always = self.net.nodes[n].bgp.always_compare_med
+                        ties = sorted({v for k, v in offers if v != via and k[:4] == bk[:4] and (k[5] == bk[5] if always else (k[6] != bk[6] or k[5] == bk[5]))},
                                       key=ipaddress.ip_address)
                         for v in ties[:extra]:
                             self.rib[n].append(Rt(pfx, v, None, dist, len(path), "bgp"))
@@ -472,7 +510,9 @@ class Router:
                 if who is None:
                     return None, f"{node}: no answer for {dst_ip} on connected {r.net} (host down or ARP fails)", "arp"
                 return (r, r.seg, who), "", ""
-            seg, who = self.resolve(node, r.via)
+            if r.kind == "discard":
+                return None, f"{node}: {dst_ip} matches the discard (blackhole) route {r.net}: the packet is dropped", "blackhole"
+            seg, who = self.resolve_via(node, r.via, r)
             if who is None or who == node:
                 dead_via = r.via
                 continue
@@ -505,8 +545,10 @@ class Router:
                 if who is None:
                     continue
                 found.append((r, r.seg, who))
+            elif r.kind == "discard":
+                break                            # nothing below a blackhole of the same tier applies
             else:
-                seg, who = self.resolve(node, r.via)
+                seg, who = self.resolve_via(node, r.via, r)
                 if who is None or who == node:
                     continue
                 if r.monitor and not self.forward(who, None, r.monitor).ok:
@@ -636,15 +678,18 @@ class Router:
         code = {"connected": "C", "static": "S", "bgp": "B", "ospf": "O"}
         rows, seen = [], set()
         for r in self.rib.get(node, []):
-            row = {"code": code.get(r.src, "?") + {"inter": " IA", "external": " E2"}.get(r.kind, ""), "prefix": str(r.net), "protocol": r.src, "distance": r.distance, "metric": r.metric,
+            row = {"code": code.get(r.src, "?") + {"inter": " IA", "external": " E2", "external1": " E1"}.get(r.kind, ""), "prefix": str(r.net), "protocol": r.src, "distance": r.distance, "metric": r.metric,
                    "via": r.via, "usable": True}
             if r.kind:
                 row["kind"] = r.kind
             if r.src == "connected":
                 row["segment"] = str(r.seg)
                 row["interface"] = f"{r.seg[1]}" + (f" (vlan {r.seg[2]})" if isinstance(r.seg[2], int) else "")
+            elif r.kind == "discard":
+                row["via"] = "discard"
+                row["next_hop_node"] = None
             else:
-                _, who = self.resolve(node, r.via)
+                _, who = self.resolve_via(node, r.via, r)
                 row["usable"] = who is not None and who != node
                 row["next_hop_node"] = who
             key = (row["prefix"], row["protocol"], row["via"], row.get("segment"))
@@ -659,7 +704,9 @@ class Router:
         if not (n.bgp and n.bgp.enabled):
             return {}
         up = {ip for _, ip in self.bgp_sessions.get(node, [])}
-        peers = [{"peer": nb.peer, "remote_as": nb.remote_as, "state": "Established" if nb.peer in up else "Idle"} for nb in n.bgp.neighbors]
+        peers = [{"peer": nb.peer, "remote_as": nb.remote_as,
+                  "state": "Idle (max-prefix exceeded)" if (node, nb.peer) in self.bgp_maxprefix else "Established" if nb.peer in up else "Idle"}
+                 for nb in n.bgp.neighbors]
         paths = {str(p): {"as_path": list(v[0]), "via": v[1]} for p, v in self.bgp_best.get(node, {}).items()}
         return {"asn": n.bgp.asn, "peers": peers, "prefixes": paths}
 

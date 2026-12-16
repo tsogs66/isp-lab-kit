@@ -75,7 +75,7 @@
     },
     "Bgp": {
       "additionalProperties": false,
-      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (no atomic-aggregate or as-set).",
+      "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route\nreflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate).",
       "properties": {
         "enabled": {
           "default": true,
@@ -118,6 +118,28 @@
           "description": "set local-pref on routes that carry a community, e.g. {\"65001:80\": 80}: a customer tags its backup link and the provider ranks it lower. Overrides the neighbour's local_pref; on iBGP each router applies its own table",
           "title": "Community Local Pref",
           "type": "object"
+        },
+        "always_compare_med": {
+          "default": false,
+          "description": "compare MED between routes from different neighbouring ASes too (default: only within one AS)",
+          "title": "Always Compare Med",
+          "type": "boolean"
+        },
+        "ebgp_distance": {
+          "default": 20,
+          "description": "administrative distance of eBGP routes (default 20)",
+          "maximum": 255,
+          "minimum": 1,
+          "title": "Ebgp Distance",
+          "type": "integer"
+        },
+        "ibgp_distance": {
+          "default": 200,
+          "description": "administrative distance of iBGP routes (default 200)",
+          "maximum": 255,
+          "minimum": 1,
+          "title": "Ibgp Distance",
+          "type": "integer"
         },
         "aggregates": {
           "description": "route aggregation: originate a summary prefix while a more-specific exists",
@@ -175,6 +197,12 @@
           "default": false,
           "description": "stop advertising the more-specifics inside the summary (like `summary-only`)",
           "title": "Summary Only",
+          "type": "boolean"
+        },
+        "as_set": {
+          "default": false,
+          "description": "carry the AS numbers of the more-specifics in the summary's AS path (like `as-set`), so the AS-path loop check still works for networks inside the summary",
+          "title": "As Set",
           "type": "boolean"
         }
       },
@@ -270,6 +298,28 @@
           },
           "title": "Community",
           "type": "array"
+        },
+        "weight": {
+          "default": 0,
+          "description": "Cisco/FRR-style weight of routes learned from this neighbour: local to this router, higher wins and is checked before local-pref (use it for a per-router override)",
+          "maximum": 65535,
+          "minimum": 0,
+          "title": "Weight",
+          "type": "integer"
+        },
+        "max_prefix": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "accept at most this many prefixes from this neighbour; past it the session is torn down and none of its routes are used (protection against a leak or a full table)",
+          "title": "Max Prefix"
         },
         "route_reflector_client": {
           "default": false,
@@ -1089,6 +1139,39 @@
           "minimum": 0,
           "title": "Redistribute Metric",
           "type": "integer"
+        },
+        "redistribute_metric_type": {
+          "default": "e2",
+          "description": "e2 (default): routers compare external routes by this metric only and use the cost to reach the originator just to break ties. e1: the cost to reach the originator is added, so the closer exit wins",
+          "enum": [
+            "e1",
+            "e2"
+          ],
+          "title": "Redistribute Metric Type",
+          "type": "string"
+        },
+        "maximum_paths": {
+          "anyOf": [
+            {
+              "maximum": 64,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "install at most this many equal-cost next hops per prefix (omit = all of them)",
+          "title": "Maximum Paths"
+        },
+        "distance": {
+          "default": 110,
+          "description": "administrative distance of OSPF routes (default 110): the value a floating static route has to beat or lose to",
+          "maximum": 255,
+          "minimum": 1,
+          "title": "Distance",
+          "type": "integer"
         }
       },
       "title": "Ospf",
@@ -1199,8 +1282,23 @@
           "type": "string"
         },
         "via": {
-          "title": "Via",
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "next-hop address; omit it only for a `discard` route",
+          "title": "Via"
+        },
+        "discard": {
+          "default": false,
+          "description": "blackhole: matching traffic is dropped (a null route). The usual partner of a BGP or OSPF summary, so traffic for an unused part of the summary does not loop on a default route",
+          "title": "Discard",
+          "type": "boolean"
         },
         "metric": {
           "default": 0,
@@ -1246,8 +1344,7 @@
         }
       },
       "required": [
-        "prefix",
-        "via"
+        "prefix"
       ],
       "title": "Route",
       "type": "object"

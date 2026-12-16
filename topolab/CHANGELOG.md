@@ -30,6 +30,9 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- **Routing batch.** OSPF: `redistribute_metric_type` (`e1` adds the SPF cost to the external metric, `e2` is the default), `maximum_paths` (caps the ECMP set) and `distance`. BGP: per-neighbour `weight` (wins before local-pref) and `max_prefix` (the session drops when the neighbour offers more, state `Idle (max-prefix exceeded)`, check `BGP-MAXPREFIX-HIT`), `always_compare_med`, `ebgp_distance` / `ibgp_distance`, and `as_set` on an aggregate. Static routes: `discard: true` (blackhole, check `ROUTE-DISCARD-DEFAULT` for a /0) and next hops that resolve recursively through another route. VyOS, FRR, RouterOS and Linux config and notes cover the new fields. CLI: `routes --protocol/--prefix` and `trace --explain` (the route each hop used).
+- **Display change:** the default OSPF type is E2, so a redistributed route now shows the external metric alone (20 by default) instead of metric plus SPF cost (before: 30). Set `redistribute_metric_type: e1` for the old cumulative figure. Route selection between several exits can change accordingly.
+- Not run on real devices: the generated config for these fields is untested on VyOS, FRR or RouterOS.
 - BGP lint: `BGP-DUP-PEER` (error: the same neighbour twice on one router) and `BGP-COMMUNITY-UNUSED` (warning: a `community_local_pref` community that no neighbour in the topology attaches).
 - Reference checks: `REF-DUP-NAME` (two `ha_groups` or two `scenarios` with one name) and `REF-HA-DUP-MEMBER` (a node listed twice in one HA group).
 - SVI lint: `L3-SVI-NO-PORT` (warning: an SVI whose VLAN no access or trunk port of the node carries) and `L3-SVI-DUP` (error: two SVIs for one VLAN).

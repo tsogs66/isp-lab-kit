@@ -165,7 +165,9 @@ class StpConfig(Base):
 
 class Route(Base):
     prefix: str
-    via: str
+    via: Optional[str] = Field(None, description="next-hop address; omit it only for a `discard` route")
+    discard: bool = Field(False, description="blackhole: matching traffic is dropped (a null route). The usual partner of a BGP or OSPF summary, "
+                          "so traffic for an unused part of the summary does not loop on a default route")
     metric: int = Field(0, description="lower wins among routes with the same prefix; a route whose next hop is dead is skipped (gateway-group failover)")
     distance: int = Field(1, ge=1, le=255, description="administrative distance (default 1). A floating static route uses a value above the "
                           "dynamic protocol it backs up, e.g. 200 behind OSPF (110) or eBGP (20)")
@@ -180,8 +182,18 @@ class Route(Base):
         ipaddress.ip_network(s, strict=False)
         return s
 
-    _v_via = field_validator("via")(_ip_addr)
+    _v_via = field_validator("via")(lambda v: _ip_addr(v) if v is not None else v)
     _v_mon = field_validator("monitor")(lambda v: _ip_addr(v) if v is not None else v)
+
+    @model_validator(mode="after")
+    def _via_or_discard(self):
+        if self.discard and self.via is not None:
+            raise ValueError("a discard route has no next hop: remove `via` (or remove `discard`)")
+        if not self.discard and self.via is None:
+            raise ValueError("a static route needs `via`, or `discard: true` for a blackhole")
+        if self.discard and self.monitor is not None:
+            raise ValueError("`monitor` needs a next hop")
+        return self
 
 
 def _area_id(v: str) -> str:
@@ -249,6 +261,11 @@ class Ospf(Base):
         "`auto-cost reference-bandwidth` on a router. Interfaces on links without bandwidth_mbps, and SVIs, keep cost 10")
     redistribute_metric: int = Field(
         20, ge=0, le=16777214, description="external metric added to redistributed routes (default 20, as on most routers); also set on default_originate")
+    redistribute_metric_type: Literal["e1", "e2"] = Field(
+        "e2", description="e2 (default): routers compare external routes by this metric only and use the cost to reach the originator just to break ties. "
+        "e1: the cost to reach the originator is added, so the closer exit wins")
+    maximum_paths: Optional[int] = Field(None, ge=1, le=64, description="install at most this many equal-cost next hops per prefix (omit = all of them)")
+    distance: int = Field(110, ge=1, le=255, description="administrative distance of OSPF routes (default 110): the value a floating static route has to beat or lose to")
 
     @field_validator("stub_areas", mode="before")
     @classmethod
@@ -306,6 +323,10 @@ class BgpNeighbor(Base):
             if c not in ("no-export", "no-advertise") and not re.fullmatch(r"\d{1,10}:\d{1,5}", c):
                 raise ValueError(f"community {c!r}: use no-export, no-advertise or ASN:value like 65001:80")
         return list(dict.fromkeys(v))
+    weight: int = Field(0, ge=0, le=65535, description="Cisco/FRR-style weight of routes learned from this neighbour: local to this router, "
+                        "higher wins and is checked before local-pref (use it for a per-router override)")
+    max_prefix: Optional[int] = Field(None, ge=1, description="accept at most this many prefixes from this neighbour; past it the session is torn down "
+                                      "and none of its routes are used (protection against a leak or a full table)")
     route_reflector_client: bool = Field(False, description="iBGP only: this neighbour is our route-reflector client, so we reflect "
                                          "iBGP routes to and from it (the full-mesh rule is relaxed for it)")
 
@@ -325,6 +346,8 @@ class BgpNeighbor(Base):
 class BgpAggregate(Base):
     prefix: str = Field(description="summary prefix originated while at least one more-specific route is in this router's BGP table")
     summary_only: bool = Field(False, description="stop advertising the more-specifics inside the summary (like `summary-only`)")
+    as_set: bool = Field(False, description="carry the AS numbers of the more-specifics in the summary's AS path (like `as-set`), so the AS-path loop "
+                         "check still works for networks inside the summary")
 
     @field_validator("prefix")
     @classmethod
@@ -335,7 +358,7 @@ class BgpAggregate(Base):
 class Bgp(Base):
     """BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);
     AS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or a single level of route
-    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (no atomic-aggregate or as-set)."""
+    reflection (route_reflector_client), no clusters or confederations. MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate)."""
     enabled: bool = True
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
@@ -345,6 +368,9 @@ class Bgp(Base):
     community_local_pref: dict[str, int] = Field(
         default_factory=dict, description="set local-pref on routes that carry a community, e.g. {\"65001:80\": 80}: a customer tags its backup link "
         "and the provider ranks it lower. Overrides the neighbour's local_pref; on iBGP each router applies its own table")
+    always_compare_med: bool = Field(False, description="compare MED between routes from different neighbouring ASes too (default: only within one AS)")
+    ebgp_distance: int = Field(20, ge=1, le=255, description="administrative distance of eBGP routes (default 20)")
+    ibgp_distance: int = Field(200, ge=1, le=255, description="administrative distance of iBGP routes (default 200)")
     aggregates: list[BgpAggregate] = Field(default_factory=list, description="route aggregation: originate a summary prefix while a more-specific exists")
     redistribute: list[Literal["connected", "static", "ospf"]] = Field(
         default_factory=list, description="also originate these routes of this node into BGP")
