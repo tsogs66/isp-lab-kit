@@ -655,6 +655,14 @@ def cmd_export(a) -> int:
         else:
             print(text, end="")
         return 0
+    if a.format in ("drawio", "dot", "eve"):
+        from .exporters import to_dot, to_drawio, to_eve
+        text = {"drawio": to_drawio, "dot": to_dot, "eve": to_eve}[a.format](net.t)
+        if a.output:
+            open(a.output, "w", encoding="utf-8").write(text)
+        else:
+            print(text, end="")
+        return 0
     if a.format in ("cml", "netbox") or a.format.startswith("csv-"):
         from .exporters import netbox_json, to_cml, to_csv
         text = to_cml(net.t) if a.format == "cml" else netbox_json(net.t) if a.format == "netbox" else to_csv(net.t, a.format)
@@ -987,9 +995,9 @@ def main(argv=None) -> int:
     s.add_argument("--port", type=int, default=8080)
     s.set_defaults(fn=cmd_serve)
 
-    s = sub.add_parser("export", help="containerlab | mermaid | hosts | zone | unbound | dnsmasq | prometheus | smokeping | oxidized | librenms | ansible")
+    s = sub.add_parser("export", help="containerlab | mermaid | drawio | dot | eve | cml | netbox | csv-* | hosts | zone | unbound | dnsmasq | prometheus | smokeping | oxidized | librenms | ansible")
     s.add_argument("file")
-    s.add_argument("format", choices=["containerlab", "mermaid", "cml", "netbox", "csv-ip", "csv-vlans", "csv-cables", "csv-inventory", "hosts", "zone", "unbound", "dnsmasq", "prometheus", "alerts", "smokeping", "oxidized", "librenms", "ansible"], help="hosts/zone/unbound/dnsmasq: name records; prometheus/alerts/smokeping/oxidized/librenms/ansible: config for the monitoring and automation tools")
+    s.add_argument("format", choices=["containerlab", "mermaid", "drawio", "dot", "eve", "cml", "netbox", "csv-ip", "csv-vlans", "csv-cables", "csv-inventory", "hosts", "zone", "unbound", "dnsmasq", "prometheus", "alerts", "smokeping", "oxidized", "librenms", "ansible"], help="hosts/zone/unbound/dnsmasq: name records; prometheus/alerts/smokeping/oxidized/librenms/ansible: config for the monitoring and automation tools")
     s.add_argument("--domain", default="lab.test", help="hosts/zone/unbound/dnsmasq: DNS domain")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_export)

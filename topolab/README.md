@@ -57,6 +57,7 @@ topolab import-netbox --bundle netbox.json                # the single file `exp
 topolab export FILE cml -o lab.yaml                       # CML 2 lab (IOS-style config per node; never loaded into CML)
 topolab export FILE netbox -o netbox.json                 # NetBox-shaped devices/interfaces/cables/addresses/VLANs
 topolab export FILE csv-ip|csv-vlans|csv-cables|csv-inventory   # tables for spreadsheets
+topolab export FILE drawio|dot|eve                         # draw.io diagram, Graphviz DOT, EVE-NG lab (none opened in those tools)
 ```
 
 The web UI is a single local page with no external resources and **no login**: it binds to 127.0.0.1 and refuses foreign

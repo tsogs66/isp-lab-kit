@@ -190,3 +190,100 @@ def to_csv(t: Topology, fmt: str) -> str:
 
 def netbox_json(t: Topology) -> str:
     return json.dumps(to_netbox(t), indent=2) + "\n"
+
+
+# ---------------------------------------------------------------------------- diagrams: draw.io, Graphviz DOT, EVE-NG
+_TIER = {"internet": 0, "isp": 0, "bng": 1, "firewall": 1, "router": 1, "olt": 2, "switch": 2}
+_COLOR = {"internet": "#dae8fc", "isp": "#dae8fc", "bng": "#e1d5e7", "firewall": "#f8cecc", "router": "#fff2cc", "olt": "#d5e8d4", "switch": "#d5e8d4",
+          "server": "#ffe6cc", "host": "#ffe6cc", "client": "#f5f5f5", "cpe": "#f5f5f5"}
+
+
+def _layout(t: Topology, dx: int = 180, dy: int = 140) -> dict:
+    """node name -> (x, y): one row per tier (internet/ISP, routers/firewalls, switches, endpoints), nodes spread evenly and centred."""
+    rows: dict = {}
+    for n in t.nodes:
+        rows.setdefault(_TIER.get(n.role, 3), []).append(n.name)
+    widest = max((len(v) for v in rows.values()), default=1)
+    pos = {}
+    for r, tier in enumerate(sorted(rows)):
+        names = rows[tier]
+        off = (widest - len(names)) * dx // 2
+        for k, name in enumerate(names):
+            pos[name] = (40 + off + k * dx, 40 + r * dy)
+    return pos
+
+
+def _link_label(l) -> str:
+    return f"{l.a.split(':', 1)[1]} - {l.b.split(':', 1)[1]}" + (f" ({l.role})" if getattr(l, "role", None) else "")
+
+
+def to_drawio(t: Topology) -> str:
+    """A draw.io (diagrams.net) file: one box per node coloured by role, one edge per cable labelled with both interface names."""
+    from xml.sax.saxutils import quoteattr
+    pos = _layout(t)
+    cells = ['<mxCell id="0"/>', '<mxCell id="1" parent="0"/>']
+    ids = {}
+    for k, n in enumerate(t.nodes):
+        ids[n.name] = f"n{k}"
+        x, y = pos[n.name]
+        addrs = [a for i in n.interfaces for a in i.addresses][:2]
+        label = n.name + (f"\n{n.role}" if n.role else "") + ("".join(f"\n{a}" for a in addrs))
+        style = f"rounded=1;whiteSpace=wrap;html=0;fillColor={_COLOR.get(n.role, '#ffffff')};strokeColor=#666666;"
+        cells.append(f'<mxCell id="n{k}" value={quoteattr(label)} style="{style}" vertex="1" parent="1"><mxGeometry x="{x}" y="{y}" width="120" height="{60 + 14 * len(addrs)}" as="geometry"/></mxCell>')
+    for k, l in enumerate(t.links):
+        an, bn = l.a.split(":", 1)[0], l.b.split(":", 1)[0]
+        if an in ids and bn in ids:
+            cells.append(f'<mxCell id="e{k}" value={quoteattr(_link_label(l))} style="endArrow=none;html=1;fontSize=10;" edge="1" parent="1" source="{ids[an]}" target="{ids[bn]}">'
+                         '<mxGeometry relative="1" as="geometry"/></mxCell>')
+    return ('<mxfile host="topolab"><diagram name=' + quoteattr(t.meta.name or "topology") + '><mxGraphModel dx="1000" dy="800" grid="1" gridSize="10" page="1">'
+            '<root>' + "".join(cells) + '</root></mxGraphModel></diagram></mxfile>\n')
+
+
+def to_dot(t: Topology) -> str:
+    """Graphviz DOT: `dot -Tsvg topology.dot -o topology.svg`. Nodes are coloured by role, edges carry the interface names."""
+    q = lambda s: '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    esc = lambda s: str(s).replace("\\", "\\\\").replace('"', '\\"')
+    ln = [f"graph {q(t.meta.name or 'topology')} {{", "  rankdir=TB;", '  node [shape=box, style="rounded,filled", fontname="Helvetica"];', '  edge [fontsize=9, fontname="Helvetica"];']
+    for n in t.nodes:
+        label = '"' + esc(n.name) + "\\n" + esc(n.role or "") + '"'
+        ln.append(f"  {q(n.name)} [label={label}, fillcolor={q(_COLOR.get(n.role, '#ffffff'))}];")
+    for l in t.links:
+        (an, ai), (bn, bi) = l.a.split(":", 1), l.b.split(":", 1)
+        ln.append(f"  {q(an)} -- {q(bn)} [taillabel={q(ai)}, headlabel={q(bi)}];")
+    ln.append("}")
+    return "\n".join(ln) + "\n"
+
+
+_EVE = {"router": ("vios", "Router.png"), "bng": ("vios", "Router.png"), "isp": ("vios", "Router.png"), "internet": ("vios", "Router.png"), "cpe": ("vios", "Router.png"),
+        "switch": ("viosl2", "Switch L3.png"), "olt": ("viosl2", "Switch L3.png"), "firewall": ("asav", "Firewall.png"),
+        "server": ("linux", "Server.png"), "host": ("linux", "Server.png"), "client": ("vpcs", "Desktop.png")}
+
+
+def to_eve(t: Topology) -> str:
+    """An EVE-NG lab (.unl XML): one node per device with an interface per cable, one hidden bridge network per cable. Node images are left as the template
+    name (vios, viosl2, asav, linux, vpcs): pick the image you have installed in EVE-NG. Not imported into EVE-NG."""
+    from xml.sax.saxutils import quoteattr
+    pos = _layout(t)
+    ifs: dict = {n.name: {} for n in t.nodes}
+    nets = []
+    for k, l in enumerate(t.links, 1):
+        (an, ai), (bn, bi) = l.a.split(":", 1), l.b.split(":", 1)
+        if an in ifs and bn in ifs:
+            nets.append(k)
+            ifs[an][ai] = k
+            ifs[bn][bi] = k
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', f'<lab name={quoteattr((t.meta.name or "topology").replace("/", "-"))} version="1" scripttimeout="300" lock="0">',
+           f"<description>{(t.meta.description or 'generated by topolab').replace('&', '&amp;').replace('<', '&lt;')}</description>", "<topology>", "<nodes>"]
+    for k, n in enumerate(t.nodes, 1):
+        tpl, icon = _EVE.get(n.role, ("vios", "Router.png"))
+        x, y = pos[n.name]
+        slots = list(ifs[n.name].items())
+        out.append(f'<node id="{k}" name={quoteattr(n.name)} type="{"vpcs" if tpl == "vpcs" else "qemu"}" template="{tpl}" image="" console="telnet" '
+                   f'icon="{icon}" left="{x}" top="{y}" ethernet="{max(len(slots), 1)}">')
+        for j, (iname, net_id) in enumerate(slots):
+            out.append(f'<interface id="{j}" name={quoteattr(iname)} type="ethernet" network_id="{net_id}"/>')
+        out.append("</node>")
+    out += ["</nodes>", "<networks>"]
+    out += [f'<network id="{k}" type="bridge" name="cable{k}" left="0" top="0" visibility="0"/>' for k in nets]
+    out += ["</networks>", "</topology>", "</lab>"]
+    return "\n".join(out) + "\n"
