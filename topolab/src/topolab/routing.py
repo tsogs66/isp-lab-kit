@@ -488,18 +488,18 @@ class Router:
                 if b is None and nb.update_source:        # loopback peering: routed, sourced from an interface of ours
                     b, _direct = self.peer_node(a, nb)
                     seg_a = None
-                if b is None or b == a or b not in cfg or cfg[b].asn != nb.remote_as:
+                if b is None or b == a or b not in cfg:
                     continue
-                if seg_a is None and cfg[b].asn != cfg[a].asn and not nb.multihop:
+                if seg_a is None and nb.remote_as != (nb.local_as or cfg[a].asn) and not nb.multihop:
                     continue                              # eBGP to a non-adjacent address needs multihop
                 if seg_a is None:                         # the neighbour must source from the address we expect and point back at ours
                     mine = self.iface_ip(a, nb.update_source)
-                    back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and x.peer == mine and x.update_source
+                    back = next((x for x in cfg[b].neighbors if x.remote_as == (nb.local_as or cfg[a].asn) and nb.remote_as == (x.local_as or cfg[b].asn) and x.peer == mine and x.update_source
                                  and self.iface_ip(b, x.update_source) == nb.peer and (cfg[a].asn == cfg[b].asn or x.multihop)
                                  and self.routed_to(b, mine)), None)
                 else:
                     # the reverse neighbour on the same segment: with parallel links between two routers each session pairs with its own
-                    back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.owner(seg_a, x.peer) == a), None)
+                    back = next((x for x in cfg[b].neighbors if x.remote_as == (nb.local_as or cfg[a].asn) and nb.remote_as == (x.local_as or cfg[b].asn) and self.owner(seg_a, x.peer) == a), None)
                 if back is not None:
                     sessions[a].append((b, nb.peer, nb, back))
         self.bgp_sessions = {a: [(b, ip) for b, ip, _, _ in s] for a, s in sessions.items()}
@@ -525,7 +525,7 @@ class Router:
                     out = dict(best[a])
                     if nb_a.default_originate:
                         out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False, frozenset(), frozenset())
-                    internal = cfg[a].asn == cfg[b].asn
+                    internal = cfg[a].asn == cfg[b].asn and not nb_a.local_as and not nb_b.local_as
                     batch = []
                     cid_a = cfg[a].cluster_id or a
                     cid_b = cfg[b].cluster_id or b
@@ -551,11 +551,18 @@ class Router:
                         else:
                             base = () if (nb_a.remove_private_as and path and all(self._private_as(x) for x in path)) else path
                             extra = max((cfg[a].community_prepend.get(c, 0) for c in comms), default=0)
-                            newpath = (cfg[a].asn,) * (1 + nb_a.prepend + extra) + base
+                            if nb_a.as_override:
+                                base = tuple(cfg[a].asn if x == nb_a.remote_as else x for x in base)
+                            if nb_a.local_as:
+                                newpath = (nb_a.local_as,) * (1 + nb_a.prepend + extra) + (() if nb_a.local_as_replace else (cfg[a].asn,)) + base
+                            else:
+                                newpath = (cfg[a].asn,) * (1 + nb_a.prepend + extra) + base
                         newcomms = (frozenset() if nb_a.community_scrub else comms) | frozenset(nb_a.community)
                         if (not internal and newpath.count(cfg[b].asn) > nb_b.allow_as_in) or covered(pfx, nb_b.import_deny) \
                                 or (newcomms & set(nb_b.import_deny_communities)):
                             continue
+                        if nb_b.local_as and not internal and not nb_b.local_as_no_prepend:
+                            newpath = (nb_b.local_as,) + newpath         # b presents local_as to a, so what it learns from a starts with it
                         via = nb_b.peer                  # b reaches a at the address b configured for it (next-hop-self)
                         lp = next((cfg[b].community_local_pref[c] for c in sorted(newcomms) if c in cfg[b].community_local_pref), nb_b.local_pref)
                         k = (-nb_b.weight, -lp, len(newpath), int(internal), ipaddress.ip_address(via),

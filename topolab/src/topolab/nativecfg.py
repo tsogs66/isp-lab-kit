@@ -314,16 +314,22 @@ def _bgp_plists(b):
 _WELL_KNOWN = {"no-export": "65535:65281", "no-advertise": "65535:65282"}
 
 
+def _is_large(c):
+    return c.count(":") == 2
+
+
 def _vyos_deny_lists(ln, tag, comms, kind, rm):
-    """VyOS: one community-list per denied community and a deny rule for each, ahead of the permit rule 10 of route-map `rm`."""
+    """VyOS: one community-list (or large-community-list) per denied community and a deny rule for each, ahead of the permit rule 10 of route-map `rm`."""
     for k, c in enumerate(comms, 1):
-        ln += [f"set policy community-list DC{kind}-{tag}-{k} rule 10 action permit", f"set policy community-list DC{kind}-{tag}-{k} rule 10 regex '{_WELL_KNOWN.get(c, c)}'",
-               f"set policy route-map {rm} rule {k} action deny", f"set policy route-map {rm} rule {k} match community community-list DC{kind}-{tag}-{k}"]
+        lg = "large-" if _is_large(c) else ""
+        ln += [f"set policy {lg}community-list DC{kind}-{tag}-{k} rule 10 action permit", f"set policy {lg}community-list DC{kind}-{tag}-{k} rule 10 regex '{_WELL_KNOWN.get(c, c)}'",
+               f"set policy route-map {rm} rule {k} action deny", f"set policy route-map {rm} rule {k} match {lg}community {lg}community-list DC{kind}-{tag}-{k}"]
 
 
 def _frr_deny_lists(ln, tag, comms, kind, rm):
     for k, c in enumerate(comms, 1):
-        ln += [f"bgp community-list standard DC{kind}-{tag}-{k} permit {c}", f"route-map {rm} deny {k}", f" match community DC{kind}-{tag}-{k}"]
+        lg = "large-" if _is_large(c) else ""
+        ln += [f"bgp {lg}community-list standard DC{kind}-{tag}-{k} permit {c}", f"route-map {rm} deny {k}", f" match {lg}community DC{kind}-{tag}-{k}"]
 
 
 def _bgp_notes(cx, b):
@@ -333,6 +339,9 @@ def _bgp_notes(cx, b):
     if b.accept_blackhole:
         cx.notes.append("BGP accept_blackhole (65535:666): not generated. Match the community on routes received, set their next hop to a blackhole address "
                         "and add a static blackhole route for that address (RFC 7999), or install the matched prefixes as blackhole routes")
+    if any(nb.as_override or nb.local_as for nb in b.neighbors):
+        cx.notes.append("BGP as_override and local_as: VyOS and FRR get them (as-override, local-as [no-prepend] [replace-as]); RouterOS 7: use the connection's "
+                        "output.as-override / local.role options or an `append-path`/`set-bgp-prepend-path` filter by hand; pfSense: set them in the FRR package")
     if any(nb.remove_private_as or nb.allow_as_in or nb.import_deny_communities or nb.export_deny_communities or nb.community_scrub for nb in b.neighbors):
         cx.notes.append("BGP remove_private_as, allow_as_in, community deny lists and community_scrub: VyOS and FRR get them; RouterOS 7: use the "
                         "connection's remove-private-as / input.allow-as-in options and a routing filter for communities; pfSense: set them in the FRR package")
@@ -555,6 +564,10 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"{t} address-family ipv4-unicast remove-private-as")
             if nb.allow_as_in:
                 ln.append(f"{t} address-family ipv4-unicast allowas-in number {nb.allow_as_in}")
+            if nb.as_override:
+                ln.append(f"{t} address-family ipv4-unicast as-override")
+            if nb.local_as:
+                ln.append(f"{t} local-as {nb.local_as}" + (" no-prepend" if nb.local_as_no_prepend else "") + (" replace-as" if nb.local_as_replace else ""))
             if nb.local_pref != 100 or nb.weight or nb.import_deny_communities:
                 _vyos_deny_lists(ln, tag, nb.import_deny_communities, "I", f"LP-{tag}")
                 ln += [f"set policy route-map LP-{tag} rule 10 action permit"]
@@ -568,9 +581,13 @@ def _vyos(cx: _Ctx) -> Config:
             if nb.prepend or nb.med or nb.community or nb.export_deny_communities or nb.community_scrub:
                 _vyos_deny_lists(ln, tag, nb.export_deny_communities, "O", f"PP-{tag}")
                 ln.append(f"set policy route-map PP-{tag} rule 10 action permit")
-                if nb.community:
-                    ln.append(f"set policy route-map PP-{tag} rule 10 set community '{' '.join(nb.community)}'")
-                elif nb.community_scrub:
+                std = [c for c in nb.community if not _is_large(c)]
+                big = [c for c in nb.community if _is_large(c)]
+                if std:
+                    ln.append(f"set policy route-map PP-{tag} rule 10 set community '{' '.join(std)}'")
+                if big:
+                    ln.append(f"set policy route-map PP-{tag} rule 10 set large-community '{' '.join(big)}'")
+                if not nb.community and nb.community_scrub:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set community none")
                 if nb.prepend:
                     ln.append(f"set policy route-map PP-{tag} rule 10 set as-path prepend '{' '.join([str(b.asn)] * nb.prepend)}'")
@@ -991,9 +1008,13 @@ def _linux(cx: _Ctx) -> Config:
             if nb.prepend or nb.med or nb.community or nb.export_deny_communities or nb.community_scrub:
                 _frr_deny_lists(ln, tag, nb.export_deny_communities, "O", f"PP-{tag}")
                 ln.append(f"route-map PP-{tag} permit 10")
-                if nb.community:
-                    ln.append(f" set community {' '.join(nb.community)}")
-                elif nb.community_scrub:
+                std = [c for c in nb.community if not _is_large(c)]
+                big = [c for c in nb.community if _is_large(c)]
+                if std:
+                    ln.append(f" set community {' '.join(std)}")
+                if big:
+                    ln.append(f" set large-community {' '.join(big)}")
+                if not nb.community and nb.community_scrub:
                     ln.append(" set community none")
                 if nb.prepend:
                     ln.append(f" set as-path prepend {' '.join([str(b.asn)] * nb.prepend)}")
@@ -1044,6 +1065,10 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f"  neighbor {nb.peer} remove-private-AS")
             if nb.allow_as_in:
                 ln.append(f"  neighbor {nb.peer} allowas-in {nb.allow_as_in}")
+            if nb.as_override:
+                ln.append(f"  neighbor {nb.peer} as-override")
+            if nb.local_as:
+                ln.append(f"  neighbor {nb.peer} local-as {nb.local_as}" + (" no-prepend" if nb.local_as_no_prepend else "") + (" replace-as" if nb.local_as_replace else ""))
             if nb.local_pref != 100 or nb.import_deny_communities:
                 ln.append(f"  neighbor {nb.peer} route-map LP-{tag} in")
             if nb.weight:

@@ -31,6 +31,9 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `BGP-EBGP-ONLY-OPTION` | warning | …: … on iBGP neighbor … does nothing: the AS path is not changed or checked inside an AS |
 | `BGP-IBGP-NOT-FULL-MESH` | warning | … and … are in the same iBGP group (AS…) but have no session between them: routes one learns over iBGP are not passed to the other. Peer them directly (full mesh) or make a router between them a route reflector |
 | `BGP-LEAK-RISK` | warning | … has … BGP sessions and no relationship or export filter on …: it may re-advertise one neighbour's routes to another and become an unintended transit |
+| `BGP-LOCAL-AS-IBGP` | warning | …: local_as … on neighbor …, which is in our own AS…: local_as only applies to eBGP and the session is not paired |
+| `BGP-LOCAL-AS-OPTION` | warning | …: neighbor … sets local_as_replace or local_as_no_prepend without local_as: they do nothing |
+| `BGP-LOCAL-AS-SAME` | warning | …: local_as … on neighbor … is our own AS: it changes nothing |
 | `BGP-LOOPBACK-DOWN` | error | …: neighbor … is …, not on a shared segment: … |
 | `BGP-MAXPREFIX-HIT` | error | …: neighbor … offers … prefixes, over max_prefix …: the session is torn down and none of its routes are used |
 | `BGP-MULTIHOP` | error | …: eBGP neighbor … is not on a shared segment: set multihop: true on both ends (and use update_source) |

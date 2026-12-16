@@ -601,6 +601,39 @@
           "title": "Allow As In",
           "type": "integer"
         },
+        "as_override": {
+          "default": false,
+          "description": "eBGP: replace the neighbour's own AS in the path we send it with ours. Lets a customer site that reuses one AS number at several places talk through a provider without the receiver rejecting the path as a loop (the provider-side partner of allow_as_in)",
+          "title": "As Override",
+          "type": "boolean"
+        },
+        "local_as": {
+          "anyOf": [
+            {
+              "maximum": 4294967295,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the AS number we present to this neighbour instead of ours (AS migration, or taking over a network without touching its peers). We send it in front of our own AS and put it in front of what we receive, unless the options below say otherwise",
+          "title": "Local As"
+        },
+        "local_as_replace": {
+          "default": false,
+          "description": "with local_as: send only the local AS, not our real one as well (replace-as)",
+          "title": "Local As Replace",
+          "type": "boolean"
+        },
+        "local_as_no_prepend": {
+          "default": false,
+          "description": "with local_as: do not put the local AS in front of routes received from this neighbour (no-prepend)",
+          "title": "Local As No Prepend",
+          "type": "boolean"
+        },
         "import_deny_communities": {
           "description": "refuse routes from this neighbour that carry any of these communities",
           "items": {
