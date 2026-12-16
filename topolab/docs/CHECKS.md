@@ -20,7 +20,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `ACL-PERMIT-ALL` | warning | …: rule … permits all transit traffic, so the default deny never applies and the rules after it do nothing |
 | `ACL-PORT-PROTO` | warning | …: rule … has a port but …: a port only makes sense with tcp or udp, so set proto |
 | `ACL-SHADOWED` | warning | …: rule … …: rule … already matches everything it would |
-| `BFD-ONE-SIDED` | warning | … runs BFD for OSPF but … does not: no BFD session forms, so failures are still found by the dead interval |
+| `BFD-ONE-SIDED` | warning | …: BGP neighbor … has bfd on but … does not: no BFD session forms, so a failure waits for the hold time |
 | `BGP-AGGREGATE-DUP` | warning | …: bgp aggregate … is listed more than once |
 | `BGP-AGGREGATE-INACTIVE` | warning | …: aggregate … is not originated: no more-specific route is in its BGP table |
 | `BGP-ASN-MISMATCH` | error | …: neighbor … is configured as AS… but … is AS… |
@@ -113,8 +113,13 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-AREA-MISMATCH` | warning | … and … share … but it is area … on … and area … on …: they will not form an OSPF adjacency |
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |
+| `OSPF-AUTH-MISMATCH` | warning | … has … and … has …… on a shared network: OSPF authentication must match, so they never become neighbours |
+| `OSPF-NO-SUMMARY-MIXED` | warning | OSPF area …: … send only a default route (no-summary) but … still send inter-area routes, so the routers inside learn them anyway. Set it on every ABR of the area |
+| `OSPF-NO-SUMMARY-NOT-ABR` | warning | …: no_summary_areas lists area … but … is not an ABR for it (it needs interfaces in area … and in area 0): nothing happens |
 | `OSPF-NOIF` | warning | …: OSPF enabled but the node has no live L3 interface |
 | `OSPF-NSSA-NO-DEFAULT` | info | OSPF area … is an NSSA and no ABR sets nssa_default_originate: routers inside know only the area's own routes and the inter-area routes, nothing for the rest of the world |
+| `OSPF-NSSA-NO-TRANSLATOR` | warning | every ABR of NSSA … has nssa_translator: never: the area's external routes (type-7) are never turned into type-5, so the rest of the network never sees them |
+| `OSPF-NSSA-TRANSLATOR` | info | NSSA … has … ABRs; … translate… its external routes (type-7 to type-5), so they leave the area through … only. If it fails, another ABR is elected after the dead interval. Set router_id or nssa_translator to choose |
 | `OSPF-PASSIVE-NEIGHBOR` | warning | …: … is passive but … runs OSPF on …: they will not form an adjacency (fine for a user LAN, a break on a link between routers) |
 | `OSPF-PASSIVE-UNKNOWN` | warning | …: passive interface … does not exist |
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |

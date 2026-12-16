@@ -651,6 +651,11 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
         if ta != tb:
             out.append(D("warning", "OSPF-TIMER-MISMATCH", f"{a_} (hello {ta[0]}s, dead {ta[1]}s) and {b_} (hello {tb[0]}s, dead {tb[1]}s) share a network but use different OSPF timers: "
                          "they never become neighbours", f"{a_},{b_}"))
+        elif net.nodes[a_].ospf.auth_key != net.nodes[b_].ospf.auth_key:
+            have = lambda x: "an auth_key" if net.nodes[x].ospf.auth_key else "no auth_key"
+            out.append(D("warning", "OSPF-AUTH-MISMATCH", f"{a_} has {have(a_)} and {b_} has {have(b_)}"
+                         + (" (different keys)" if net.nodes[a_].ospf.auth_key and net.nodes[b_].ospf.auth_key else "")
+                         + " on a shared network: OSPF authentication must match, so they never become neighbours", f"{a_},{b_}"))
         elif net.nodes[a_].ospf.bfd != net.nodes[b_].ospf.bfd:
             on, off = (a_, b_) if net.nodes[a_].ospf.bfd else (b_, a_)
             out.append(D("warning", "BFD-ONE-SIDED", f"{on} runs BFD for OSPF but {off} does not: no BFD session forms, so failures are still found by the dead interval", f"{a_},{b_}"))
@@ -662,11 +667,30 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
             out.append(D("warning", "OSPF-STUB-MISMATCH", f"OSPF area {area} is configured differently: " + "; ".join(
                 f"{k} on {', '.join(sorted(n for n, v in kinds.items() if v == k))}" for k in sorted(set(kinds.values())))
                 + ": routers must agree (normal, stub or NSSA), so they will not become neighbours", ",".join(sorted(flags))))
+    for n_, s_ in sorted(areas.items()):
+        for a_ in net.nodes[n_].ospf.no_summary_areas:
+            if not (a_ in s_ and "0" in s_):
+                out.append(D("warning", "OSPF-NO-SUMMARY-NOT-ABR", f"{n_}: no_summary_areas lists area {a_} but {n_} is not an ABR for it (it needs interfaces in area {a_} and in area 0): nothing happens", n_))
     for area in sorted(used - {"0"}):
         abrs = [n for n, s in areas.items() if area in s and "0" in s]
-        if abrs and all(rt._ospf_flavor(n, area) == "nssa" for n in areas if area in areas[n]) and not any(nd.ospf.nssa_default_originate for nd in (net.nodes[x] for x in abrs)):
+        if abrs and all(rt._ospf_flavor(n, area) == "nssa" for n in areas if area in areas[n]) \
+                and not any(nd.ospf.nssa_default_originate or area in nd.ospf.no_summary_areas for nd in (net.nodes[x] for x in abrs)):
             out.append(D("info", "OSPF-NSSA-NO-DEFAULT", f"OSPF area {area} is an NSSA and no ABR sets nssa_default_originate: routers inside know only the area's own routes "
                          "and the inter-area routes, nothing for the rest of the world", ",".join(sorted(abrs))))
+        ns = [n for n in abrs if area in net.nodes[n].ospf.no_summary_areas]
+        if ns and len(ns) < len(abrs):
+            out.append(D("warning", "OSPF-NO-SUMMARY-MIXED", f"OSPF area {area}: {', '.join(sorted(ns))} send only a default route (no-summary) but "
+                         f"{', '.join(sorted(set(abrs) - set(ns)))} still send inter-area routes, so the routers inside learn them anyway. Set it on every ABR of the area", ",".join(sorted(abrs))))
+        if abrs and all(rt._ospf_flavor(n, area) == "nssa" for n in areas if area in areas[n]):
+            tr = rt.nssa_translators(areas).get(area, set())
+            nssa_abrs = [n for n in abrs if area in net.nodes[n].ospf.nssa_areas]
+            if nssa_abrs and not tr:
+                out.append(D("warning", "OSPF-NSSA-NO-TRANSLATOR", f"every ABR of NSSA {area} has nssa_translator: never: the area's external routes (type-7) are never turned into "
+                             "type-5, so the rest of the network never sees them", ",".join(sorted(nssa_abrs))))
+            elif len(nssa_abrs) > 1:
+                out.append(D("info", "OSPF-NSSA-TRANSLATOR", f"NSSA {area} has {len(nssa_abrs)} ABRs; {', '.join(sorted(tr))} translate{'s' if len(tr) == 1 else ''} its external routes "
+                             "(type-7 to type-5), so they leave the area through " + ("it" if len(tr) == 1 else "them") + " only. If it fails, another ABR is elected after the dead interval. "
+                             "Set router_id or nssa_translator to choose", ",".join(sorted(nssa_abrs))))
         if not abrs:
             out.append(D("warning", "OSPF-AREA-NO-ABR", f"OSPF area {area} has no router that is also in area 0 (no ABR): its networks cannot be "
                          "reached from other areas, and other areas' networks cannot be reached from it", ",".join(sorted(n for n, s in areas.items() if area in s))))

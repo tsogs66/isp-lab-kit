@@ -287,6 +287,15 @@ def _dotted(area):
     return str(ipaddress.IPv4Address(int(area)))
 
 
+def _ospf_notes(cx, native):
+    o = cx.node.ospf
+    if o.auth_key:
+        cx.notes.append("OSPF auth_key is written into the config in clear text (key id 1, MD5): keep real keys out of version control and replace this one")
+    if not native and (o.no_summary_areas or o.nssa_translator != "candidate"):
+        cx.notes.append("OSPF no_summary_areas and nssa_translator: not generated for this platform; set the area to totally stubby (no-summary) and the NSSA translator role "
+                        "(always / candidate / never) in its OSPF area settings")
+
+
 def _ospf_costs(cx):
     from .pathmetrics import ospf_cost
     """(device interface name, network, cost) for every L3 interface whose OSPF cost is not the default 10."""
@@ -397,6 +406,8 @@ def _ospf_ifaces(cx) -> dict:
             s["hello"] = n.ospf.hello_interval
         if n.ospf.dead_interval != 40:
             s["dead"] = n.ospf.dead_interval
+        if n.ospf.auth_key:
+            s["auth"] = n.ospf.auth_key
         if n.ospf.bfd:
             s["bfd"] = True
         if s:
@@ -409,6 +420,8 @@ def _uses_bfd(n) -> bool:
 
 
 def _router_id(cx: _Ctx) -> Optional[str]:
+    if cx.node.ospf and cx.node.ospf.router_id:
+        return cx.node.ospf.router_id
     for x in sorted(cx.l3, key=lambda y: not y.loop):
         if x.addrs:
             return str(ipaddress.ip_interface(x.addrs[0]).ip)
@@ -478,9 +491,12 @@ def _vyos(cx: _Ctx) -> Config:
         S("BFD profile", [f"set protocols bfd profile topolab interval receive {n.bfd.interval_ms}", f"set protocols bfd profile topolab interval transmit {n.bfd.interval_ms}",
                           f"set protocols bfd profile topolab multiplier {n.bfd.multiplier}"])
     if n.ospf and n.ospf.enabled:
+        _ospf_notes(cx, True)
         ln = [f"set protocols ospf area {_area_of(n, p)} network {p}" for p in (n.ospf.networks or cx.networks())]
-        ln += [f"set protocols ospf area {a} area-type stub" for a in _stub_areas(n)]
-        ln += [f"set protocols ospf area {a} area-type nssa" for a in n.ospf.nssa_areas]
+        ln += [f"set protocols ospf area {a} area-type stub" + (" no-summary" if a in n.ospf.no_summary_areas else "") for a in _stub_areas(n)]
+        ln += [f"set protocols ospf area {a} area-type nssa" + (" no-summary" if a in n.ospf.no_summary_areas else "") for a in n.ospf.nssa_areas]
+        if n.ospf.nssa_translator != "candidate":
+            ln += [f"set protocols ospf area {a} area-type nssa translate {n.ospf.nssa_translator}" for a in n.ospf.nssa_areas]
         if n.ospf.nssa_default_originate and n.ospf.nssa_areas:
             cx.notes.append("nssa_default_originate: VyOS has no per-area default-information-originate switch for an NSSA; an ABR of an NSSA sends type-7 default only if "
                             "the platform does so by default. Check `show ip ospf database nssa-external`, or originate a default with a static route and `default-information originate`")
@@ -505,6 +521,8 @@ def _vyos(cx: _Ctx) -> Config:
                 ln.append(f"set protocols ospf interface {d} hello-interval {s['hello']}")
             if "dead" in s:
                 ln.append(f"set protocols ospf interface {d} dead-interval {s['dead']}")
+            if "auth" in s:
+                ln.append(f"set protocols ospf interface {d} authentication md5 key-id 1 md5-key {s['auth']}")
             if s.get("bfd"):
                 ln.append(f"set protocols ospf interface {d} bfd profile topolab")
         if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None:
@@ -719,6 +737,7 @@ def _ros(cx: _Ctx) -> Config:
     S("static and default routes", ln)
     if n.ospf and n.ospf.enabled:
         rid = _router_id(cx)
+        _ospf_notes(cx, False)
         ln = [f"/routing ospf instance add name=ospf1 version=2" + (f" router-id={rid}" if rid else "") + (" originate-default=if-installed" if n.ospf.default_originate else "")
               + (f" redistribute={','.join(n.ospf.redistribute)}" if n.ospf.redistribute else ""),
               ]
@@ -728,7 +747,8 @@ def _ros(cx: _Ctx) -> Config:
                       + (" type=stub" if a in n.ospf.stub_areas else " type=nssa" if a in n.ospf.nssa_areas else ""))
         costs = {net: c for _d, net, c in _ospf_costs(cx)}
         ln += [f"/routing ospf interface-template add area={'backbone' if _area_of(n, p) == '0' else 'area' + _area_of(n, p)} networks={p}"
-               + (f" cost={costs[p]}" if p in costs else "") for p in nets]
+               + (f" cost={costs[p]}" if p in costs else "")
+               + (f" auth=md5 auth-id=1 auth-key={n.ospf.auth_key}" if n.ospf.auth_key else "") for p in nets]
     if n.ospf and n.ospf.enabled and n.ospf.redistribute_deny:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
     if n.ospf and n.ospf.enabled and n.ospf.redistribute and n.ospf.redistribute_metric != 20:
@@ -863,6 +883,7 @@ def _pf(cx: _Ctx) -> Config:
         ln.append(f"System > Routing > Gateways: make GW_{defaults[0].via.replace('.', '_')} the default gateway")
     S("gateways and routes", ln)
     if n.ospf and n.ospf.enabled:
+        _ospf_notes(cx, False)
         S("OSPF", ["System > Package Manager: install 'frr' (pfSense) or os-frr (OPNsense); Services > FRR > OSPF: enable, router ID "
                       f"{_router_id(cx)}, " + ", ".join(f"{p} in area {_dotted(_area_of(n, p))}" for p in (n.ospf.networks or cx.networks()))
                       + (f"; area type Stub for area {', '.join(_dotted(a) for a in n.ospf.stub_areas)}" if n.ospf.stub_areas else "")
@@ -967,10 +988,12 @@ def _linux(cx: _Ctx) -> Config:
                    "    virtual_ipaddress {", f"        {v}/{_plen(v, x.addrs, cx.notes)}", "    }", "}"]
     S("shared (virtual) addresses: /etc/keepalived/keepalived.conf", ln)
     if n.ospf and n.ospf.enabled:
+        _ospf_notes(cx, True)
         ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
         ln += [f" network {p} area {_area_of(n, p)}" for p in (n.ospf.networks or cx.networks())]
-        ln += [f" area {a} stub" for a in _stub_areas(n)]
-        ln += [f" area {a} nssa" + (" default-information-originate" if n.ospf.nssa_default_originate else "") for a in n.ospf.nssa_areas]
+        ln += [f" area {a} stub" + (" no-summary" if a in n.ospf.no_summary_areas else "") for a in _stub_areas(n)]
+        ln += [f" area {a} nssa" + (f" translate-{n.ospf.nssa_translator}" if n.ospf.nssa_translator != "candidate" else "") + (" no-summary" if a in n.ospf.no_summary_areas else "")
+               + (" default-information-originate" if n.ospf.nssa_default_originate else "") for a in n.ospf.nssa_areas]
         if n.ospf.default_originate:
             ln.append(" default-information originate")
         rm = " route-map REDIS-OSPF" if n.ospf.redistribute_deny or n.ospf.redistribute_deny_tags or n.ospf.redistribute_tag is not None else ""
@@ -988,6 +1011,8 @@ def _linux(cx: _Ctx) -> Config:
                 ln.append(f" ip ospf hello-interval {s['hello']}")
             if "dead" in s:
                 ln.append(f" ip ospf dead-interval {s['dead']}")
+            if "auth" in s:
+                ln += [" ip ospf authentication message-digest", f" ip ospf message-digest-key 1 md5 {s['auth']}"]
             if s.get("bfd"):
                 ln.append(" ip ospf bfd profile topolab")
             ln.append("exit")

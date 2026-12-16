@@ -286,6 +286,15 @@ class Ospf(Base):
                                   "may redistribute external routes, which the rest of the network sees. Every router in the area must agree; not area 0, not also a stub")
     nssa_default_originate: bool = Field(False, description="an ABR of an NSSA sends the area a default route (OSPF `area X nssa default-information-originate`). "
                                          "Without it, routers inside the NSSA only know the routes of the area and the inter-area routes")
+    no_summary_areas: list[str] = Field(default_factory=list, description="stub or NSSA areas this ABR makes totally stubby (`no-summary`): it sends the area only a default "
+                                         "route, no inter-area routes, so the routers inside keep the smallest possible table. Applies on the ABR; internal routers need nothing")
+    nssa_translator: Literal["candidate", "always", "never"] = Field(
+        "candidate", description="ABR of an NSSA: whether it may translate the area's type-7 external routes into type-5 for the rest of the network. With several ABRs "
+        "one is elected (the highest router id among the candidates; `always` ones always translate). `never` on every ABR keeps the area's externals inside it")
+    router_id: Optional[str] = Field(None, description="OSPF router id (an IPv4 address). Default: the highest loopback address, else the highest interface address. "
+                                     "It decides which ABR translates an NSSA's external routes")
+    auth_key: Optional[str] = Field(None, description="MD5 authentication key (1 to 16 characters) used on every OSPF interface. Neighbours must use the same key or "
+                                    "they never form an adjacency. It is stored in the file in clear text: keep real keys out of version control")
     redistribute_tag: Optional[int] = Field(None, ge=0, le=4294967295, description="tag stamped on every external route this router originates (overrides a static route's own tag). "
                                             "Carried through OSPF, so another router's `redistribute_deny_tags` can refuse it: the loop-prevention pattern for mutual redistribution")
     stub_areas: list[str] = Field(default_factory=list, description="areas this router treats as stub: no external routes inside them, the ABR sends "
@@ -322,7 +331,21 @@ class Ospf(Base):
             raise ValueError(f"dead_interval ({self.dead_interval}) must be larger than hello_interval ({self.hello_interval})")
         return self
 
-    @field_validator("stub_areas", "nssa_areas", mode="before")
+    @field_validator("router_id")
+    @classmethod
+    def _rid(cls, v):
+        if v is not None:
+            ipaddress.IPv4Address(v)
+        return v
+
+    @field_validator("auth_key")
+    @classmethod
+    def _auth(cls, v):
+        if v is not None and not re.fullmatch(r"[!-~]{1,16}", v):
+            raise ValueError("auth_key must be 1 to 16 printable characters without spaces")
+        return v
+
+    @field_validator("stub_areas", "nssa_areas", "no_summary_areas", mode="before")
     @classmethod
     def _stubs(cls, v):
         out = [_area_id(x) for x in v]
@@ -335,6 +358,9 @@ class Ospf(Base):
         both = set(self.stub_areas) & set(self.nssa_areas)
         if both:
             raise ValueError(f"area {sorted(both)[0]} is listed as both stub and NSSA")
+        extra = set(self.no_summary_areas) - set(self.stub_areas) - set(self.nssa_areas)
+        if extra:
+            raise ValueError(f"no_summary_areas lists area {sorted(extra)[0]}, which is not a stub or NSSA area on this router")
         return self
 
     @field_validator("area", mode="before")
