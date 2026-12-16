@@ -412,10 +412,26 @@ class AclRule(Base):
     proto: Optional[Literal["tcp", "udp", "icmp"]] = None
     port: Optional[int] = Field(None, ge=1, le=65535, description="destination port (1-65535); needs proto tcp or udp, and a rule with a port never matches a plain ping")
     comment: Optional[str] = None
+    log: bool = Field(False, description="log packets that match this rule (generated config only; the simulation ignores it)")
 
     @field_validator("src", "dst")
     @classmethod
     def _p(cls, v):
+        if v != "any":
+            ipaddress.ip_network(v, strict=False)
+        return v
+
+
+class MgmtRule(Base):
+    """Traffic to the device itself that the local (input) firewall lets in once `management_allow` is set."""
+    src: str = Field("any", description="who may connect: an address or prefix, or `any`")
+    proto: Literal["tcp", "udp"] = "tcp"
+    port: int = Field(22, ge=1, le=65535)
+    comment: Optional[str] = None
+
+    @field_validator("src")
+    @classmethod
+    def _s(cls, v):
         if v != "any":
             ipaddress.ip_network(v, strict=False)
         return v
@@ -458,6 +474,9 @@ class Node(Base):
     port_forwards: list[PortForward] = Field(default_factory=list, description="destination NAT: publish an inside server on one of this node's addresses")
     acl: list[AclRule] = Field(default_factory=list)
     acl_default: Literal["permit", "deny"] = "permit"
+    management_allow: list[MgmtRule] = Field(default_factory=list, description="protect the device itself: when set, the generated input firewall drops everything "
+                                             "except replies, ping, the routing/HA protocols this node runs, and these rules. Config only: the simulation does not model traffic to a router")
+    antispoof: bool = Field(False, description="ask the generated config to drop packets whose source address could not arrive on that interface (reverse-path filter). Config only")
     services: list[Service] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     description: Optional[str] = None

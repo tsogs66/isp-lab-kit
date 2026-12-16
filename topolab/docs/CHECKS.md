@@ -68,6 +68,8 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `L3-SVI-NO-PORT` | warning | …: svi … has no port that carries VLAN … (access or trunk), so nothing can reach its address |
 | `L3-VIP-SUBNET` | error | … svi …: VIP … is not in any address subnet |
 | `L3-VLAN-GW` | error | VLAN … gateway … is outside … |
+| `MGMT-ANY-SOURCE` | warning | …: management port …/… is open to any source: restrict src to an admin network |
+| `MGMT-ON-HOST` | warning | …: management_allow/antispoof only produce config for a router, firewall or bng; this … gets none |
 | `NAT-IFACE` | error | …: nat interface … does not exist |
 | `NAT-NO-ADDR` | warning | …: nat interface … has no address to masquerade to |
 | `OSPF-AREA-MISMATCH` | warning | … and … share … but it is area … on … and area … on …: they will not form an OSPF adjacency |

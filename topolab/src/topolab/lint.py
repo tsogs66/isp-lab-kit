@@ -72,6 +72,11 @@ def check_lint(net: Net) -> list:
                 out.append(D("warning", "BGP-AGGREGATE-DUP", f"{n.name}: bgp aggregate {p} is listed more than once", n.name))
         if n.acl and not net.forwards(n.name):
             out.append(D("warning", "ACL-NOFORWARD", f"{n.name}: has an ACL but does not forward traffic (ACLs filter transit traffic only), so it has no effect", n.name))
+        if (n.management_allow or n.antispoof) and n.role not in ("router", "firewall", "bng"):
+            out.append(D("warning", "MGMT-ON-HOST", f"{n.name}: management_allow/antispoof only produce config for a router, firewall or bng; this {n.role} gets none", n.name))
+        for m in n.management_allow:
+            if m.src == "any" and m.port in (22, 23, 80, 443, 8291, 8728, 8729, 8080):
+                out.append(D("warning", "MGMT-ANY-SOURCE", f"{n.name}: management port {m.proto}/{m.port} is open to any source: restrict src to an admin network", n.name))
         if net.forwards(n.name) and n.acl_default == "deny" and not any(r.action == "permit" for r in n.acl):
             out.append(D("warning", "ACL-DEFAULT-DENY-EMPTY", f"{n.name}: acl_default is deny and no rule permits anything, so all transit traffic is blocked", n.name))
         for x in n.nat:

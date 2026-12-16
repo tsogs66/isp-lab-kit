@@ -99,6 +99,10 @@ adopt and provision backends, have never been run against real devices or infras
 - Web UI **Routes** tab: the routing tables and BGP sessions under the failures you click. (#45)
 
 ### Native config
+- **Config generation batch.** `management_allow` builds a local (input) firewall for a router, firewall or bng: default drop, with replies, ping, the OSPF/BGP/VRRP traffic the node itself needs and your management rules allowed (VyOS, RouterOS, Linux nftables, pfSense checklist). `antispoof: true` asks for a reverse-path filter on each vendor. `acl[].log` turns on logging for a rule. New checks `MGMT-ANY-SOURCE` (admin port open to any source) and `MGMT-ON-HOST` (these settings on a node that gets no config).
+- `topolab config --check` reads the generated text and reports route-maps, prefix-lists and community-lists that are used but undefined (error) or defined but unused (warning), and duplicate VyOS firewall rule numbers. `topolab config-diff OLD NEW` shows a unified diff of each device's generated config (exit 1 if any differ).
+- 14 new tests, including FRR/vtysh structure checks and a consistency run over every shipped example.
+- Not run on real devices. `--check` only reads the text; it cannot tell whether VyOS, RouterOS or FRR accepts a statement (e.g. the VyOS `source-validation` option name differs between releases).
 BGP (neighbours, networks, filters, local-pref, prepend, next-hop-self, route-reflector-client), redistribution and OSPF
 interface costs for VyOS, FRR (the `linux` kind), RouterOS 7 and the pfSense / OPNsense checklist. RouterOS 7 route
 reflection and a few filter hooks are notes to apply by hand, not generated commands.
