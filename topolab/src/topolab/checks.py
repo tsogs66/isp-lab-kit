@@ -76,6 +76,10 @@ def check_links(net: Net) -> list[D]:
         where = f"{li.id} {li.a_node}:{li.a_if} <-> {li.b_node}:{li.b_if}"
         if ia.speed and ib.speed and ia.speed != ib.speed:
             out.append(D("warning", "L2-SPEED", f"speed mismatch {ia.speed} vs {ib.speed} Mbit/s (will negotiate down or stay down)", where))
+        sp = [x for x in (ia.speed, ib.speed) if x]
+        if li.link.bandwidth_mbps is not None and sp and li.link.bandwidth_mbps > min(sp):
+            out.append(D("warning", "L2-BW-SPEED", f"link bandwidth_mbps {li.link.bandwidth_mbps:g} is above the {min(sp)} Mbit/s speed of its slower port: "
+                         "the cable cannot carry more than its ports run at, so the bottleneck and OSPF auto-cost use too high a figure", where))
         if ia.media and ib.media and (ia.media == "rj45") != (ib.media == "rj45") and "pon" not in (ia.media, ib.media):
             out.append(D("error", "L2-MEDIA", f"media mismatch {ia.media} vs {ib.media}: copper and fibre ports cannot be cabled together", where))
         ea, eb = net.eff(li.a_node, li.a_if), net.eff(li.b_node, li.b_if)

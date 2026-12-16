@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Check `L2-BW-SPEED` (warning): a link's `bandwidth_mbps` above the `speed` of its slower port, so the bottleneck figure and OSPF auto-cost would be too optimistic.
 - Check `DNAT-DUP` (error): the same interface, protocol and port forwarded twice (the second rule never applies); a node service port is validated as 1-65535.
 - Intent checks: `INT-DUP-NAME` (error: two intents with one name, which scenarios, diff and the report look up by name) and `INT-PORT-PROTO` (warning: a port without tcp/udp); the intent port is validated as 1-65535.
 - ACL: check `ACL-PORT-PROTO` (a rule with a port but no tcp/udp proto), and the rule port is validated as 1-65535 when the file loads.

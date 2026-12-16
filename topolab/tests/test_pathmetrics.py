@@ -52,3 +52,23 @@ def test_trace_prints_and_json_carries_metrics(tmp_path, capsys):
     assert main(["trace", str(f), "h1", "h2", "--all"]) == 0
     txt = capsys.readouterr().out
     assert "[12 ms, 1000 Mbit/s]" in txt and "[42 ms, 100 Mbit/s]" in txt
+
+
+def test_link_bandwidth_above_the_port_speed_is_flagged():
+    from topolab.checks import validate
+    from topolab.loader import from_dict
+    nodes, links = sized()
+    for n in nodes:
+        if n["name"] == "a":
+            for i in n["interfaces"]:
+                if i["name"] == "b":
+                    i["speed"] = 1000          # L2 is 1000 Mbit/s on a:b, but the link claims more below
+    for l in links:
+        if l["id"] == "L2":
+            l["bandwidth_mbps"] = 10000
+    codes = [(d.code, d.where) for d in validate(from_dict({"nodes": nodes, "links": links}))]
+    assert [w for c, w in codes if c == "L2-BW-SPEED"] and all("L2" in w for c, w in codes if c == "L2-BW-SPEED")
+    for l in links:
+        if l["id"] == "L2":
+            l["bandwidth_mbps"] = 1000
+    assert "L2-BW-SPEED" not in {d.code for d in validate(from_dict({"nodes": nodes, "links": links}))}
