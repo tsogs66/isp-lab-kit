@@ -66,7 +66,7 @@ def analyze(text: str, fail=()) -> dict:
                 m = {"rtt_ms": mm["rtt_ms"], "bottleneck_mbps": mm["bottleneck_mbps"], "bottleneck": mm["bottleneck"]}
         intents.append({"name": it.name, "from": it.from_, "to": it.to, "expect": it.expect, "proto": it.proto, "port": it.port, "reachable": v.ok,
                         "ok": v.ok == (it.expect == "reachable") and sla is None, "path": v.path, "reason": v.reason or (sla or ""), "sla": sla,
-                        "metrics": m})
+                        "metrics": m, "dst_ip": v.dst_ip})
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,
@@ -79,7 +79,20 @@ def analyze(text: str, fail=()) -> dict:
         "scenarios": [{"name": r.name, "passed": r.passed, "checks": [{"text": t, "ok": ok} for t, ok in r.checks]} for r in run_scenarios(net)],
         "failed": {"nodes": fn, "links": fl},
     }
+    from .checkcatalog import catalog as _cat
+    from .cli import _explain
+    help_ = {e["code"]: e["message"] for e in _cat()}
+    for d_ in out["diagnostics"]:
+        d_["help"] = help_.get(d_["code"], "")
+        d_["area"] = d_["code"].split("-")[0]
+    out["by_area"] = {}
+    for d_ in out["diagnostics"]:
+        if d_["level"] != "info":
+            out["by_area"][d_["area"]] = out["by_area"].get(d_["area"], 0) + 1
+    out["suppressed"] = [{"code": s.code, "where": s.where, "reason": s.reason} for s in net.t.suppress]
     rt = Router(st)
+    for it_ in out["intents"]:
+        it_["explain"] = _explain(rt, it_["path"], it_["dst_ip"]) if it_["reachable"] and it_["dst_ip"] and len(it_["path"]) > 1 else []
     out["routes"] = {n: {"routes": rt.table(n), "bgp": rt.bgp_summary(n)}
                      for n in sorted(rt.rib) if rt.rib[n] and net.forwards(n)}
     if len(net.nodes) + len(net.links) <= MAX_BLAST_ELEMENTS:
@@ -104,6 +117,9 @@ def export(text: str, fmt: str) -> dict:
     if fmt == "report":
         from .report import build
         return {"ok": True, "text": build(net), "notes": []}
+    if fmt == "report-html":
+        from .report import build, to_html
+        return {"ok": True, "text": to_html(build(net)), "notes": []}
     return {"ok": False, "error": f"unknown format {fmt!r}"}
 
 

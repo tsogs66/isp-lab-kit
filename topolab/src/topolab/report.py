@@ -2,6 +2,9 @@
 their measured path, single points of failure, scenarios and open problems. Everything comes from the model; nothing is run anywhere."""
 from __future__ import annotations
 
+import html as _html
+import re
+
 from . import pathmetrics
 from .checks import validate
 from .net import Net
@@ -20,7 +23,80 @@ def _table(head, rows) -> list[str]:
     return out + [""]
 
 
-def build(net: Net) -> str:
+def _toc(text: str) -> list[str]:
+    heads = [m.group(1) for m in re.finditer(r"^## (.+)$", text, re.M)]
+    return ["## Contents", ""] + [f"{i}. [{h}](#{_anchor(h)})" for i, h in enumerate(heads, 1)] + [""]
+
+
+def _anchor(h: str) -> str:
+    return re.sub(r"[^a-z0-9 -]", "", h.lower()).replace(" ", "-")
+
+
+def build(net: Net, sections=None, toc: bool = True) -> str:
+    """The Markdown report. `sections` (a set of lower-case headings) keeps only those sections; `toc` adds a contents list."""
+    text = _build(net)
+    if sections:
+        want = {s.lower() for s in sections}
+        parts = re.split(r"(?m)^(?=## )", text)
+        head, rest = parts[0], parts[1:]
+        keep = [p for p in rest if p.splitlines()[0][3:].strip().lower() in want]
+        text = head + "".join(keep)
+    if toc:
+        parts = text.split("\n## ", 1)
+        if len(parts) == 2:
+            text = parts[0] + "\n" + "\n".join(_toc("## " + parts[1])) + "\n## " + parts[1]
+    return text
+
+
+def section_names(net: Net) -> list[str]:
+    return re.findall(r"^## (.+)$", _build(net), re.M)
+
+
+def to_html(md: str) -> str:
+    """A small self-contained HTML page from the report's own Markdown (headings, tables, lists, paragraphs, code). No scripts, no network."""
+    out, tab = [], []
+
+    def flush():
+        if not tab:
+            return
+        rows = [[c.strip() for c in re.split(r"(?<!\\)\|", r.strip().strip("|"))] for r in tab if not re.match(r"^\|[-| ]+\|$", r.strip())]
+        h = "<table>"
+        for i, r in enumerate(rows):
+            tag = "th" if i == 0 else "td"
+            h += "<tr>" + "".join(f"<{tag}>{_inline(c.replace(chr(92) + '|', '|'))}</{tag}>" for c in r) + "</tr>"
+        out.append(h + "</table>")
+        tab.clear()
+
+    for line in md.splitlines():
+        if line.startswith("|"):
+            tab.append(line)
+            continue
+        flush()
+        m = re.match(r"^(#{1,3}) (.+)$", line)
+        if m:
+            n = len(m.group(1))
+            out.append(f'<h{n} id="{_anchor(m.group(2))}">{_inline(m.group(2))}</h{n}>')
+        elif re.match(r"^\d+\. ", line):
+            out.append("<p>" + _inline(line) + "</p>")
+        elif line.strip():
+            out.append("<p>" + _inline(line) + "</p>")
+    flush()
+    title = _html.escape(next((re.sub(r"^# ", "", l) for l in md.splitlines() if l.startswith("# ")), "Design report"))
+    css = ("body{font:14px/1.5 system-ui,sans-serif;max-width:980px;margin:24px auto;padding:0 16px;color:#1b2430}"
+           "table{border-collapse:collapse;margin:8px 0 16px;width:100%}th,td{border:1px solid #ccd3dc;padding:4px 8px;text-align:left;vertical-align:top}"
+           "th{background:#eef2f6}h2{border-bottom:1px solid #ccd3dc;padding-bottom:4px;margin-top:28px}code{background:#eef2f6;padding:1px 4px;border-radius:3px}")
+    return f"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>{title}</title><style>{css}</style></head><body>\n" + "\n".join(out) + "\n</body></html>\n"
+
+
+def _inline(s: str) -> str:
+    s = _html.escape(s)
+    s = re.sub(r"\[([^\]]+)\]\((#[a-z0-9-]*)\)", r'<a href="\2">\1</a>', s)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*([^*]+)\*\*", r"<b>\1</b>", s)
+    return re.sub(r"(?<![\w])_([^_]+)_(?![\w])", r"<i>\1</i>", s)
+
+
+def _build(net: Net) -> str:
     t = net.t
     diags = validate(t)
     errs, warns = [d for d in diags if d.level == "error"], [d for d in diags if d.level == "warning"]
@@ -72,6 +148,26 @@ def build(net: Net) -> str:
             routing.append((n.name, "; ".join(bits)))
     L += ["## Routing", ""] + _table(["device", "configuration"], routing)
 
+    from .routing import Router
+    rt = Router(net.state())
+    tabs = []
+    for n in t.nodes:
+        if not (net.forwards(n.name) and rt.rib.get(n.name)):
+            continue
+        rows_ = rt.table(n.name)
+        count = {p: sum(1 for r in rows_ if r["protocol"] == p) for p in ("connected", "static", "ospf", "bgp")}
+        bgp = rt.bgp_summary(n.name)
+        up = f"{sum(1 for p in bgp['peers'] if p['state'] == 'Established')}/{len(bgp['peers'])}" if bgp and bgp.get("asn") else ""
+        tabs.append((n.name, count["connected"], count["static"], count["ospf"], count["bgp"],
+                     sum(1 for r in rows_ if r["via"] == "discard"), up))
+    L += ["### Routing tables (as computed, no failures)", ""]
+    L += _table(["router", "connected", "static", "OSPF", "BGP", "discard", "BGP sessions up"], tabs)
+
+    if t.ha_groups:
+        L += ["## Redundancy", ""]
+        L += _table(["group", "protocol", "members (priority order)", "track links"],
+                    [(g.name, g.protocol, ", ".join(g.members), "yes" if g.track_links else "no") for g in t.ha_groups])
+
     st = net.state()
     rows = []
     for it in resolve_intents(net):
@@ -98,6 +194,10 @@ def build(net: Net) -> str:
     sc = run_scenarios(net)
     if sc:
         L += ["## Scenarios", ""] + _table(["scenario", "result"], [(r.name, "pass" if r.passed else "FAIL") for r in sc])
+
+    if t.suppress:
+        L += ["## Accepted findings", "", "These findings are listed under `suppress:` and are not counted as open problems.", ""]
+        L += _table(["code", "where", "reason"], [(s.code, s.where, s.reason) for s in t.suppress])
 
     L += ["## Open problems", ""]
     areas = {}
