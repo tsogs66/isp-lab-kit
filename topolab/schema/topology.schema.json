@@ -696,6 +696,16 @@
           "description": "type: lag only",
           "title": "Lag Mode"
         },
+        "lacp_rate": {
+          "default": "slow",
+          "description": "type: lag, lag_mode: lacp. How often LACPDUs are sent: slow = every 30 s (a dead member is noticed after 90 s without carrier), fast = every 1 s (3 s). Set the same on both ends",
+          "enum": [
+            "slow",
+            "fast"
+          ],
+          "title": "Lacp Rate",
+          "type": "string"
+        },
         "speed": {
           "anyOf": [
             {
@@ -1703,13 +1713,39 @@
         },
         "mode": {
           "default": "rstp",
+          "description": "stp = classic 802.1D (30 s to 50 s to recover); rstp/mstp/pvst converge in about a second",
           "enum": [
+            "stp",
             "rstp",
             "mstp",
             "pvst"
           ],
           "title": "Mode",
           "type": "string"
+        },
+        "hello_time": {
+          "default": 2,
+          "description": "seconds between BPDUs",
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Hello Time",
+          "type": "integer"
+        },
+        "forward_delay": {
+          "default": 15,
+          "description": "seconds in each of listening and learning (classic STP only)",
+          "maximum": 30,
+          "minimum": 4,
+          "title": "Forward Delay",
+          "type": "integer"
+        },
+        "max_age": {
+          "default": 20,
+          "description": "seconds a classic bridge waits for a BPDU before it re-elects",
+          "maximum": 40,
+          "minimum": 6,
+          "title": "Max Age",
+          "type": "integer"
         }
       },
       "title": "StpConfig",

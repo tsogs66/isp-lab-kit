@@ -545,6 +545,10 @@ def cmd_convergence(a) -> int:
     else:
         print("failover estimate" + (f" with {', '.join(sorted(st.failed_nodes) + sorted(st.failed_links))} down" if st.failed_nodes or st.failed_links else " (nothing failed)"))
         print(convergence.render(res, carrier=not a.no_carrier))
+        for l in convergence.lag_impacts(net, st.failed_nodes, st.failed_links, carrier=not a.no_carrier):
+            cap = f", {l['mbit_before']} -> {l['mbit_after'] or 0} Mbit/s" if l["mbit_before"] else ""
+            det = "never noticed" if l["detect_ms"] is None else f"noticed in {l['detect_ms'] / 1000:g} s ({l['mechanism']})"
+            print(f"  LAG {l['node']}:{l['lag']} ({l['mode']}): {l['up']}/{l['members']} members up{cap}; {det}; {l['outage']}")
     return 1 if any(o.affected and not o.recovered for o in res) else 0
 
 

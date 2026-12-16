@@ -48,6 +48,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `INT-SLA` | error | intent '…' (… -> …) is reachable but misses its target: … |
 | `L2-BW-SPEED` | warning | link bandwidth_mbps … is above the … Mbit/s speed of its slower port: the cable cannot carry more than its ports run at, so the bottleneck and OSPF auto-cost use too high a figure |
 | `L2-LAG-EMPTY` | warning | …:… has no member ports |
+| `L2-LAG-LACP-RATE` | warning | …:… sends LACPDUs … but …:… sends them …: the bond works, but each end times the other out at a different speed. Set the same rate on both |
 | `L2-LAG-MEMBER-CONFIG` | warning | …:… is a LAG member; its own L2/L3 config is ignored |
 | `L2-LAG-MODE` | error | …:… is … but …:… is … |
 | `L2-LAG-MULTI-CHASSIS` | error | …:… is … but its members go to different switches …; that needs MLAG/stack on the peers, otherwise use active-backup |
@@ -116,9 +117,11 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `ROUTE-SHADOWED` | warning | …: static route … … is for a directly connected network, which always wins (distance 0), so the route is never used |
 | `SCENARIO-NO-EXPECT` | warning | scenario … fails … but has no expect: it tests nothing |
 | `STP-BLOCKED` | info | STP blocks …:… (link …) |
+| `STP-CLASSIC` | info | … runs classic 802.1D: a topology change takes … s to … s to recover. RSTP recovers in about a second |
 | `STP-DEFAULT-PRIO` | warning | all STP bridges use the same priority; the root is picked by MAC address. Set a deliberate root and backup root |
 | `STP-LOOP` | error | L2 loop through … on VLAN(s) …; no spanning tree on … (broadcast storm). Enable STP or remove a link |
 | `STP-LOOP-PROTECTED` | info | redundant L2 path through … on VLAN(s) …, protected by STP |
+| `STP-MODE-MISMATCH` | warning | … runs … and … runs …: RSTP falls back to the slow classic timers on that link and MST/PVST+ regions do not interoperate cleanly. Use one mode |
 | `STP-ROOT` | info | root bridge: … (priority …) |
 | `STP-VLAN-PARTITION` | error | … |
 | `SUPPRESS-ERROR` | warning | suppress …: errors cannot be suppressed, fix the cause |

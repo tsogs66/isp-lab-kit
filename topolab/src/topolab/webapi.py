@@ -92,6 +92,7 @@ def analyze(text: str, fail=()) -> dict:
     if fn or fl:
         from . import convergence
         out["failover"] = [o.as_dict() for o in convergence.estimate(net, fn, fl)]
+        out["lags"] = convergence.lag_impacts(net, fn, fl)
     out["suppressed"] = [{"code": s.code, "where": s.where, "reason": s.reason} for s in net.t.suppress]
     rt = Router(st)
     for it_ in out["intents"]:
