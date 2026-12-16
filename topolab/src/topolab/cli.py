@@ -552,6 +552,25 @@ def cmd_convergence(a) -> int:
     return 1 if any(o.affected and not o.recovered for o in res) else 0
 
 
+def cmd_firewall(a) -> int:
+    from . import firewall
+    net = _load(a)
+    names = a.node or [n.name for n in net.t.nodes if n.zones]
+    for nm in names:
+        if nm not in net.nodes:
+            print(f"unknown node {nm!r}", file=sys.stderr)
+            return 2
+    if not names:
+        print("no node has `zones:` (see docs/SCHEMA.md)", file=sys.stderr)
+        return 2
+    ms = [firewall.matrix(net, nm) for nm in names]
+    if a.json:
+        print(json.dumps(ms, indent=2))
+    else:
+        print("\n\n".join(firewall.render(m) for m in ms))
+    return 0
+
+
 def cmd_access(a) -> int:
     from . import access
     net = _load(a)
@@ -926,6 +945,12 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
     s.add_argument("--check", action="store_true", help="check the generated text for undefined or duplicated route-maps, prefix-lists and firewall rules (exit 1 on an error)")
     s.set_defaults(fn=cmd_config)
+
+    s = sub.add_parser("firewall", help="zone matrix: what each zone of a node may send to each other zone (from `zones`, `zone_policy`, `zone_default`)")
+    s.add_argument("file")
+    s.add_argument("--node", action="append", help="node name (repeatable); default: every node that has zones")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(fn=cmd_firewall)
 
     s = sub.add_parser("access", help="ISP access plan: subscriber profiles, BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, DHCP option 82 (from the file's `access:` section)")
     s.add_argument("file")
