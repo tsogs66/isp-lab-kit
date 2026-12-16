@@ -46,6 +46,9 @@ topolab config    examples/isp-lab.topology.yaml --check        # are the genera
 topolab config    examples/isp-lab.topology.yaml -o cfg/        # native VyOS / RouterOS / pfSense checklist / Linux config per router and firewall (text only, docs/NATIVECONFIG.md)
 topolab schema -o schema/topology.schema.json             # JSON Schema for editor completion
 topolab import-ipplan ../reference/ipplan.json            # bring in the kit's VLAN table
+topolab import-clab lab.clab.yml -o topology.yaml --check # Containerlab file -> skeleton (+ what could not be mapped)
+topolab import-cml lab.yaml -o topology.yaml              # CML 2 lab export -> skeleton (IOS-style config parsed)
+topolab import-netbox --devices d.json --interfaces i.json --cables c.json [--ip-addresses a.json] [--vlans v.json]
 ```
 
 The web UI is a single local page with no external resources and **no login**: it binds to 127.0.0.1 and refuses foreign
