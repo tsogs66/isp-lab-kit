@@ -10,6 +10,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `ACL-PERMIT-ALL` | warning | …: rule … permits all transit traffic, so the default deny never applies and the rules after it do nothing |
 | `ACL-PORT-PROTO` | warning | …: rule … has a port but …: a port only makes sense with tcp or udp, so set proto |
 | `ACL-SHADOWED` | warning | …: rule … …: rule … already matches everything it would |
+| `BFD-ONE-SIDED` | warning | … runs BFD for OSPF but … does not: no BFD session forms, so failures are still found by the dead interval |
 | `BGP-AGGREGATE-DUP` | warning | …: bgp aggregate … is listed more than once |
 | `BGP-AGGREGATE-INACTIVE` | warning | …: aggregate … is not originated: no more-specific route is in its BGP table |
 | `BGP-ASN-MISMATCH` | error | …: neighbor … is configured as AS… but … is AS… |
@@ -84,6 +85,7 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-PASSIVE-UNKNOWN` | warning | …: passive interface … does not exist |
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |
 | `OSPF-STUB-MISMATCH` | warning | OSPF area … is configured differently: …: routers must agree (normal, stub or NSSA), so they will not become neighbours |
+| `OSPF-TIMER-MISMATCH` | warning | … (hello …s, dead …s) and … (hello …s, dead …s) share a network but use different OSPF timers: they never become neighbours |
 | `REDIST-DENY-UNUSED` | warning | …: … redistribute_deny … overlaps no route anywhere in the topology (a typo?) |
 | `REDIST-EMPTY` | warning | …: … redistributes static routes but the node has none |
 | `REDIST-LOOP` | warning | … redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides (deny what came from the other protocol) |

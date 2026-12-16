@@ -108,5 +108,16 @@ def run_scenarios(net: Net, only: str | None = None) -> list[ScenarioResult]:
                 src, dst = ex.from_, ex.to
             got = st.reachable(src, dst) if src in net.nodes and dst in net.nodes else None
             checks.append((f"{src} -> {dst} should be {'reachable' if ex.reachable else 'unreachable'}", got == ex.reachable))
+            if ex.max_outage_ms is not None and src in net.nodes and dst in net.nodes:
+                from . import convergence
+                o = next((x for x in convergence.estimate(net, nodes, links) if (x.src, x.dst) == (src, dst)), None)
+                if o is None:
+                    checks.append((f"{src} -> {dst}: no failover estimate (the flow is not an intent that should be reachable)", False))
+                elif not o.affected:
+                    checks.append((f"{src} -> {dst}: estimated outage 0 ms (not affected), limit {ex.max_outage_ms} ms", True))
+                elif not o.recovered:
+                    checks.append((f"{src} -> {dst}: estimated outage within {ex.max_outage_ms} ms, but the flow does not recover ({o.mechanism})", False))
+                else:
+                    checks.append((f"{src} -> {dst}: estimated outage {o.outage_ms} ms, limit {ex.max_outage_ms} ms ({o.mechanism})", o.outage_ms <= ex.max_outage_ms))
         out.append(ScenarioResult(sc.name, all(ok for _, ok in checks), checks))
     return out

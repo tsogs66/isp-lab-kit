@@ -276,6 +276,17 @@ class Ospf(Base):
         "e1: the cost to reach the originator is added, so the closer exit wins")
     maximum_paths: Optional[int] = Field(None, ge=1, le=64, description="install at most this many equal-cost next hops per prefix (omit = all of them)")
     distance: int = Field(110, ge=1, le=255, description="administrative distance of OSPF routes (default 110): the value a floating static route has to beat or lose to")
+    hello_interval: int = Field(10, ge=1, le=65535, description="seconds between hellos on every interface. Neighbours must use the same hello and dead interval, "
+                                "or they never form an adjacency")
+    dead_interval: int = Field(40, ge=2, le=65535, description="seconds without a hello before a neighbour is declared down (a failover detection time: lower is faster)")
+    bfd: bool = Field(False, description="run BFD with every OSPF neighbour (when the neighbour does too): failure detection takes the BFD interval x multiplier "
+                      "instead of the dead interval")
+
+    @model_validator(mode="after")
+    def _timers(self):
+        if self.dead_interval <= self.hello_interval:
+            raise ValueError(f"dead_interval ({self.dead_interval}) must be larger than hello_interval ({self.hello_interval})")
+        return self
 
     @field_validator("stub_areas", "nssa_areas", mode="before")
     @classmethod
@@ -319,6 +330,7 @@ class BgpNeighbor(Base):
     update_source: Optional[str] = Field(None, description="interface of this node whose address the session is sourced from (a loopback, for loopback peering). "
                                          "The neighbour's `peer` for us must be that address")
     multihop: bool = Field(False, description="eBGP only: allow the neighbour to be more than one hop away (needed for eBGP between loopbacks)")
+    bfd: bool = Field(False, description="run BFD for this session (when the neighbour does too): a failure is detected in the BFD interval x multiplier, not the hold time")
     remote_as: int = Field(ge=1, le=4294967295)
     relationship: Optional[Literal["customer", "provider", "peer"]] = Field(
         None, description="what the neighbour is to us. When set, standard policy applies: routes learned from a provider or peer are "
@@ -384,6 +396,9 @@ class Bgp(Base):
     asn: int = Field(ge=1, le=4294967295)
     networks: list[str] = Field(default_factory=list, description="prefixes to originate; each must already be in the node's RIB (connected or static)")
     neighbors: list[BgpNeighbor] = Field(default_factory=list)
+    keepalive: int = Field(60, ge=1, le=65535, description="seconds between BGP keepalives")
+    holdtime: int = Field(180, ge=3, le=65535, description="seconds without a keepalive before the session is dropped (the two ends use the lower). "
+                          "This is how long a silent failure takes to notice unless BFD is on")
     cluster_id: Optional[str] = Field(None, description="route-reflector cluster id (default: this node's name). Reflectors that serve the same clients share "
                                       "one id; a reflector drops a route that already carries its cluster id, which stops reflection loops")
     maximum_paths: int = Field(1, ge=1, le=16, description="install up to this many equal-cost BGP paths (same local-pref, AS-path length "
@@ -477,6 +492,12 @@ class PortForward(Base):
     _v_to = field_validator("to")(_ip_addr)
 
 
+class BfdConfig(Base):
+    """BFD timers of this node, used by every BFD session (OSPF `bfd`, BGP neighbour `bfd`). The pair negotiates the slower interval."""
+    interval_ms: int = Field(300, ge=10, le=60000, description="transmit interval; detection time = the slower of the two ends' intervals x the multiplier")
+    multiplier: int = Field(3, ge=2, le=50, description="missed packets before the session is declared down")
+
+
 class Node(Base):
     name: str = Field(pattern=NAME_RE)
     role: Role
@@ -488,6 +509,7 @@ class Node(Base):
     gateway6: Optional[str] = Field(None, description="IPv6 default gateway for a dual-stack node whose `gateway` is IPv4")
     ha_group: Optional[str] = None
     stp: StpConfig = Field(default_factory=StpConfig)
+    bfd: BfdConfig = Field(default_factory=BfdConfig, description="BFD timers used by this node's BFD sessions")
     interfaces: list[Interface] = Field(default_factory=list)
     svis: list[Svi] = Field(default_factory=list)
     routes: list[Route] = Field(default_factory=list)
@@ -546,6 +568,7 @@ class HaGroup(Base):
     name: str
     protocol: Literal["carp", "vrrp", "mlag", "stack", "none"] = "carp"
     members: list[str] = Field(min_length=1, description="order = priority: the first living member owns the VIPs")
+    advert_interval_ms: int = Field(1000, ge=10, le=60000, description="VRRP/CARP advertisement interval: a failed master is replaced after about three of them")
     track_links: bool = Field(False, description="a member with any dead cable (link down or peer powered off) is demoted below healthy members. "
                               "Off = plain CARP: a member that lost its uplink keeps the VIP and black-holes traffic")
 
@@ -567,6 +590,7 @@ class ScenarioExpect(Base):
     from_: Optional[str] = Field(None, alias="from")
     to: Optional[str] = None
     reachable: bool = True
+    max_outage_ms: Optional[int] = Field(None, ge=0, description="the estimated failover time (`topolab convergence`) must not exceed this; the flow must recover")
 
     @model_validator(mode="after")
     def _one(self):

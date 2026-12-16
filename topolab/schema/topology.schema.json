@@ -79,6 +79,30 @@
       "title": "AclRule",
       "type": "object"
     },
+    "BfdConfig": {
+      "additionalProperties": false,
+      "description": "BFD timers of this node, used by every BFD session (OSPF `bfd`, BGP neighbour `bfd`). The pair negotiates the slower interval.",
+      "properties": {
+        "interval_ms": {
+          "default": 300,
+          "description": "transmit interval; detection time = the slower of the two ends' intervals x the multiplier",
+          "maximum": 60000,
+          "minimum": 10,
+          "title": "Interval Ms",
+          "type": "integer"
+        },
+        "multiplier": {
+          "default": 3,
+          "description": "missed packets before the session is declared down",
+          "maximum": 50,
+          "minimum": 2,
+          "title": "Multiplier",
+          "type": "integer"
+        }
+      },
+      "title": "BfdConfig",
+      "type": "object"
+    },
     "Bgp": {
       "additionalProperties": false,
       "description": "BGP-lite. Best path: highest local-pref, then shortest AS path (lowest neighbour address breaks ties);\nAS-path loop prevention and prepending. A neighbour with the same AS is iBGP: next-hop-self, full mesh or route reflection\n(route_reflector_client, optional cluster_id; reflectors may peer with each other), no confederations. Peering over loopbacks needs update_source (and multihop for eBGP). MED, optional multipath, the well-known no-export and no-advertise communities. No other communities or multihop; aggregation is `aggregates` (as-set optional, no atomic-aggregate).",
@@ -108,6 +132,22 @@
           },
           "title": "Neighbors",
           "type": "array"
+        },
+        "keepalive": {
+          "default": 60,
+          "description": "seconds between BGP keepalives",
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Keepalive",
+          "type": "integer"
+        },
+        "holdtime": {
+          "default": 180,
+          "description": "seconds without a keepalive before the session is dropped (the two ends use the lower). This is how long a silent failure takes to notice unless BFD is on",
+          "maximum": 65535,
+          "minimum": 3,
+          "title": "Holdtime",
+          "type": "integer"
         },
         "cluster_id": {
           "anyOf": [
@@ -259,6 +299,12 @@
           "title": "Multihop",
           "type": "boolean"
         },
+        "bfd": {
+          "default": false,
+          "description": "run BFD for this session (when the neighbour does too): a failure is detected in the BFD interval x multiplier, not the hold time",
+          "title": "Bfd",
+          "type": "boolean"
+        },
         "remote_as": {
           "maximum": 4294967295,
           "minimum": 1,
@@ -400,6 +446,14 @@
           "minItems": 1,
           "title": "Members",
           "type": "array"
+        },
+        "advert_interval_ms": {
+          "default": 1000,
+          "description": "VRRP/CARP advertisement interval: a failed master is replaced after about three of them",
+          "maximum": 60000,
+          "minimum": 10,
+          "title": "Advert Interval Ms",
+          "type": "integer"
         },
         "track_links": {
           "default": false,
@@ -1002,6 +1056,10 @@
         "stp": {
           "$ref": "#/$defs/StpConfig"
         },
+        "bfd": {
+          "$ref": "#/$defs/BfdConfig",
+          "description": "BFD timers used by this node's BFD sessions"
+        },
         "interfaces": {
           "items": {
             "$ref": "#/$defs/Interface"
@@ -1297,6 +1355,28 @@
           "minimum": 1,
           "title": "Distance",
           "type": "integer"
+        },
+        "hello_interval": {
+          "default": 10,
+          "description": "seconds between hellos on every interface. Neighbours must use the same hello and dead interval, or they never form an adjacency",
+          "maximum": 65535,
+          "minimum": 1,
+          "title": "Hello Interval",
+          "type": "integer"
+        },
+        "dead_interval": {
+          "default": 40,
+          "description": "seconds without a hello before a neighbour is declared down (a failover detection time: lower is faster)",
+          "maximum": 65535,
+          "minimum": 2,
+          "title": "Dead Interval",
+          "type": "integer"
+        },
+        "bfd": {
+          "default": false,
+          "description": "run BFD with every OSPF neighbour (when the neighbour does too): failure detection takes the BFD interval x multiplier instead of the dead interval",
+          "title": "Bfd",
+          "type": "boolean"
         }
       },
       "title": "Ospf",
@@ -1558,6 +1638,20 @@
           "default": true,
           "title": "Reachable",
           "type": "boolean"
+        },
+        "max_outage_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "the estimated failover time (`topolab convergence`) must not exceed this; the flow must recover",
+          "title": "Max Outage Ms"
         }
       },
       "title": "ScenarioExpect",

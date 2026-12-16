@@ -392,6 +392,21 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
                     if o.node != n and o.node in areas and o.net in mine and not o.vip:
                         out.append(D("warning", "OSPF-PASSIVE-NEIGHBOR", f"{n}: {name} is passive but {o.node} runs OSPF on {o.net}: they will not form an adjacency "
                                      "(fine for a user LAN, a break on a link between routers)", f"{n},{o.node}"))
+    pairs = set()
+    for seg, members in st.members.items():
+        ms = sorted(m for m in members if m in areas)
+        for i_, a_ in enumerate(ms):
+            for b_ in ms[i_ + 1:]:
+                if {o.net for o in st.owned.get(seg, ()) if o.node == a_ and o.net} & {o.net for o in st.owned.get(seg, ()) if o.node == b_ and o.net and not o.vip}:
+                    pairs.add((a_, b_))
+    for a_, b_ in sorted(pairs):
+        ta, tb = rt._ospf_timers(a_), rt._ospf_timers(b_)
+        if ta != tb:
+            out.append(D("warning", "OSPF-TIMER-MISMATCH", f"{a_} (hello {ta[0]}s, dead {ta[1]}s) and {b_} (hello {tb[0]}s, dead {tb[1]}s) share a network but use different OSPF timers: "
+                         "they never become neighbours", f"{a_},{b_}"))
+        elif net.nodes[a_].ospf.bfd != net.nodes[b_].ospf.bfd:
+            on, off = (a_, b_) if net.nodes[a_].ospf.bfd else (b_, a_)
+            out.append(D("warning", "BFD-ONE-SIDED", f"{on} runs BFD for OSPF but {off} does not: no BFD session forms, so failures are still found by the dead interval", f"{a_},{b_}"))
     used = set().union(*areas.values()) if areas else set()
     for area in sorted(used):
         flags = {n: rt._ospf_flavor(n, area) for n, s in areas.items() if area in s}
@@ -516,6 +531,10 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
         _, who = rt.resolve(n.name, nb.peer)
         if who is None:
             who, _direct = rt.peer_node(n.name, nb)
+        if nb.bfd and who is not None and who != n.name:
+            pb_ = net.nodes[who].bgp
+            if pb_ and pb_.enabled and not any(x.bfd for x in pb_.neighbors if x.remote_as == b.asn):
+                out.append(D("warning", "BFD-ONE-SIDED", f"{n.name}: BGP neighbor {nb.peer} has bfd on but {who} does not: no BFD session forms, so a failure waits for the hold time", n.name))
         if who is None or who == n.name:
             far = rt.ip_owner(nb.peer)
             if far and far != n.name:

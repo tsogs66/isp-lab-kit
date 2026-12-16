@@ -273,6 +273,10 @@ class Router:
     def _ospf_stub(self, node, area):
         return area in self.net.nodes[node].ospf.stub_areas
 
+    def _ospf_timers(self, node):
+        cfg = self.net.nodes[node].ospf
+        return cfg.hello_interval, cfg.dead_interval
+
     def _ospf_flavor(self, node, area):
         """'stub', 'nssa' or '' for `area` on `node`: neighbours must agree on it."""
         cfg = self.net.nodes[node].ospf
@@ -298,7 +302,8 @@ class Router:
                     for o in self.st.owned.get(seg, ()):
                         if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net) \
                                 and nets_a[o.net] not in self.net.nodes[a].ospf.passive_interfaces and o.iface not in self.net.nodes[b].ospf.passive_interfaces \
-                                and self._ospf_flavor(a, self._ospf_area(a, o.net)) == self._ospf_flavor(b, self._ospf_area(a, o.net)):
+                                and self._ospf_flavor(a, self._ospf_area(a, o.net)) == self._ospf_flavor(b, self._ospf_area(a, o.net)) \
+                                and self._ospf_timers(a) == self._ospf_timers(b):
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         if not adj:
