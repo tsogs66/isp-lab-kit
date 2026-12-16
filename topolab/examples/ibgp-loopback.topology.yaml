@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=../schema/topology.schema.json
+# One AS (65001) with a route reflector (rr) and two clients (edge1, edge2), peered iBGP between loopbacks over OSPF
+# (update_source), the usual ISP-core pattern: OSPF carries only loopbacks and links, BGP carries the customer LANs. edge2 also sits in an NSSA area (1) and redistributes a static route as an
+# NSSA external; the reflector is the ABR. The reflector carries a cluster_id.
+#
+#   topolab routes examples/ibgp-loopback.topology.yaml --node edge1
+#   topolab routes examples/ibgp-loopback.topology.yaml --node rr --protocol ospf
+#   topolab trace  examples/ibgp-loopback.topology.yaml pc1 pc2 --explain
+#   topolab trace  examples/ibgp-loopback.topology.yaml pc1 pc2 --fail-link L1     # the loopback sessions follow the IGP
+#   topolab config examples/ibgp-loopback.topology.yaml --node rr --vendor linux
+meta: {name: ibgp-loopback, description: "iBGP between loopbacks with a route reflector, cluster id and an NSSA area"}
+nodes:
+  - name: rr
+    role: router
+    kind: frr
+    ospf:
+      areas: [{id: "0", networks: ["1.1.1.1/32", "10.0.1.0/30", "10.0.2.0/30"]}, {id: "1", networks: ["10.0.3.0/30"]}]
+      nssa_areas: ["1"]
+      nssa_default_originate: true
+    bgp:
+      asn: 65001
+      cluster_id: 1.1.1.1
+      neighbors:
+        - {peer: 2.2.2.2, remote_as: 65001, update_source: lo0, route_reflector_client: true}
+        - {peer: 3.3.3.3, remote_as: 65001, update_source: lo0, route_reflector_client: true}
+    interfaces:
+      - {name: lo0, type: loopback, addresses: ["1.1.1.1/32"]}
+      - {name: e1, addresses: ["10.0.1.1/30"]}
+      - {name: e2, addresses: ["10.0.2.1/30"]}
+      - {name: e3, addresses: ["10.0.3.1/30"]}
+  - name: edge1
+    role: router
+    kind: frr
+    ospf: {networks: ["2.2.2.2/32", "10.0.1.0/30"]}
+    bgp:
+      asn: 65001
+      networks: ["10.10.0.0/24"]
+      neighbors: [{peer: 1.1.1.1, remote_as: 65001, update_source: lo0}]
+    interfaces:
+      - {name: lo0, type: loopback, addresses: ["2.2.2.2/32"]}
+      - {name: e1, addresses: ["10.0.1.2/30"]}
+      - {name: lan, addresses: ["10.10.0.1/24"]}
+  - name: edge2
+    role: router
+    kind: frr
+    ospf: {networks: ["3.3.3.3/32", "10.0.2.0/30"]}
+    bgp:
+      asn: 65001
+      networks: ["10.20.0.0/24"]
+      neighbors: [{peer: 1.1.1.1, remote_as: 65001, update_source: lo0}]
+    interfaces:
+      - {name: lo0, type: loopback, addresses: ["3.3.3.3/32"]}
+      - {name: e1, addresses: ["10.0.2.2/30"]}
+      - {name: lan, addresses: ["10.20.0.1/24"]}
+  - name: nssa-edge
+    role: router
+    kind: frr
+    ospf:
+      area: "1"
+      nssa_areas: ["1"]
+      redistribute: [static]
+      redistribute_tag: 100
+    routes:
+      - {prefix: 192.0.2.0/24, discard: true}
+    interfaces:
+      - {name: e1, addresses: ["10.0.3.2/30"]}
+  - {name: pc1, role: client, gateway: 10.10.0.1, interfaces: [{name: e, addresses: ["10.10.0.2/24"]}]}
+  - {name: pc2, role: client, gateway: 10.20.0.1, interfaces: [{name: e, addresses: ["10.20.0.2/24"]}]}
+links:
+  - {id: L1, a: "rr:e1", b: "edge1:e1"}
+  - {id: L2, a: "rr:e2", b: "edge2:e1"}
+  - {id: L3, a: "rr:e3", b: "nssa-edge:e1"}
+  - {id: L4, a: "pc1:e", b: "edge1:lan"}
+  - {id: L5, a: "pc2:e", b: "edge2:lan"}
+intents:
+  - {name: pc1-pc2, from: pc1, to: pc2}
+  - {name: pc2-pc1, from: pc2, to: pc1}

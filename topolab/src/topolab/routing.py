@@ -109,14 +109,16 @@ class Router:
         base = {n: self._base_rib(n) for n in self.alive}
         self.bgp_sessions, self.bgp_best, self.bgp_maxprefix = {}, {}, {}
         self._learned = {}                 # (node, protocol) -> prefixes learned last round, for redistribution
+        self._learned_tags = {}            # (node, protocol) -> {prefix: tag} of those routes
         for _ in range(4):                 # mutual redistribution needs a few rounds to settle
             self.rib = {n: list(base[n]) for n in self.alive}
             self._ospf()
             self._bgp()
             now = {(n, p): frozenset(r.net for r in self.rib[n] if r.src == p) for n in self.rib for p in ("ospf", "bgp")}
-            if now == self._learned:
+            nowt = {(n, p): {r.net: r.tag for r in self.rib[n] if r.src == p and r.tag is not None} for n in self.rib for p in ("ospf", "bgp")}
+            if now == self._learned and nowt == self._learned_tags:
                 break
-            self._learned = now
+            self._learned, self._learned_tags = now, nowt
         for n in self.rib:
             self.rib[n].sort(key=lambda r: (-r.net.prefixlen, r.distance, r.metric))
 
@@ -142,6 +144,48 @@ class Router:
             if who is not None:
                 return seg, who
         return None, None
+
+    def ip_owner(self, ip) -> Optional[str]:
+        """The living node that owns `ip` as a real (non-VIP) address on any segment, loopbacks included."""
+        for owned in self.st.owned.values():
+            for o in owned:
+                if o.ip == ip and not o.vip and o.node in self.alive:
+                    return o.node
+        return None
+
+    def iface_ip(self, node, iface) -> Optional[str]:
+        for owned in self.st.owned.values():
+            for o in owned:
+                if o.node == node and o.iface == iface and not o.vip:
+                    return o.ip
+        return None
+
+    def routed_to(self, node, ip) -> bool:
+        """True when `node` has a usable non-BGP route to `ip` (longest match, a default route counts): what a loopback BGP session needs."""
+        d = ipaddress.ip_address(ip)
+        best = None
+        for r in self.rib[node]:
+            if r.src == "bgp" or d.version != r.net.version or d not in r.net:
+                continue
+            if best is None or (r.net.prefixlen, -r.distance) > (best.net.prefixlen, -best.distance):
+                best = r
+        if best is None or best.kind == "discard":
+            return False
+        if best.src == "connected":
+            return self.owner(best.seg, ip) is not None
+        _, who = self.resolve_via(node, best.via, best)
+        return who is not None and who != node
+
+    def peer_node(self, a, nb):
+        """(neighbour node, directly connected) for neighbour config `nb` of node `a`, or (None, False). A peer address that is not on a shared segment
+        counts only when `a` sources the session from an interface (update_source) and has a route to it; eBGP also needs `multihop`."""
+        _, b = self.resolve(a, nb.peer)
+        if b is not None:
+            return b, True
+        b = self.ip_owner(nb.peer)
+        if b is None or b == a or not nb.update_source or self.iface_ip(a, nb.update_source) is None or not self.routed_to(a, nb.peer):
+            return None, False
+        return b, False
 
     # ------------------------------------------------------------ RIB
     def resolve_via(self, node, via, skip=None, depth=3):
@@ -180,6 +224,13 @@ class Router:
             rib.append(Rt(ipaddress.ip_network("::/0"), node.gateway6, None, 1, 0, "static"))
         return rib
 
+    def _route_tag(self, n, prefix):
+        """Tag of the node's own static route for `prefix`, or the tag an OSPF route for it carried in last round."""
+        for r in self.net.nodes[n].routes:
+            if r.tag is not None and ipaddress.ip_network(r.prefix, strict=False) == prefix:
+                return r.tag
+        return self._learned_tags.get((n, "ospf"), {}).get(prefix)
+
     def _redistributed(self, n, protos, deny=(), deny_tags=()):
         """Prefixes this node injects into another protocol: connected/static from its own config, ospf/bgp as learned last round."""
         out = set()
@@ -187,7 +238,8 @@ class Router:
             if p in ("connected", "static"):
                 out |= {r.net for r in self.rib[n] if r.src == p and not (p == "static" and r.tag is not None and r.tag in deny_tags)}
             else:
-                out |= set(self._learned.get((n, p), ()))
+                tags = self._learned_tags.get((n, p), {})
+                out |= {x for x in self._learned.get((n, p), ()) if tags.get(x) is None or tags[x] not in deny_tags}
         blocked = [ipaddress.ip_network(x, strict=False) for x in deny]
         return {p for p in out if not any(p.version == d.version and p.subnet_of(d) for d in blocked)}
 
@@ -221,6 +273,11 @@ class Router:
     def _ospf_stub(self, node, area):
         return area in self.net.nodes[node].ospf.stub_areas
 
+    def _ospf_flavor(self, node, area):
+        """'stub', 'nssa' or '' for `area` on `node`: neighbours must agree on it."""
+        cfg = self.net.nodes[node].ospf
+        return "stub" if area in cfg.stub_areas else "nssa" if area in cfg.nssa_areas else ""
+
     def _ospf_family(self, nodes, ver):
         """OSPFv2 (ver 4) and OSPFv3-style (ver 6) run as separate instances: adjacency, cost and next hops are per family.
         Areas: neighbours need the same area on the shared subnet. A router in two areas is an ABR; inter-area traffic must cross area 0.
@@ -241,11 +298,12 @@ class Router:
                     for o in self.st.owned.get(seg, ()):
                         if o.node == b and not o.vip and o.net in nets_a and self._ospf_area(a, o.net) == self._ospf_area(b, o.net) \
                                 and nets_a[o.net] not in self.net.nodes[a].ospf.passive_interfaces and o.iface not in self.net.nodes[b].ospf.passive_interfaces \
-                                and self._ospf_stub(a, self._ospf_area(a, o.net)) == self._ospf_stub(b, self._ospf_area(a, o.net)):
+                                and self._ospf_flavor(a, self._ospf_area(a, o.net)) == self._ospf_flavor(b, self._ospf_area(a, o.net)):
                             adj.setdefault(self._ospf_area(a, o.net), {}).setdefault(a, []).append((b, o.ip, self._ospf_cost(a, nets_a[o.net])))
                             break
         if not adj:
             return
+        otag = {}                      # (originating node, prefix) -> tag carried by that external route
         origins = []                   # (node, prefix, area or None for external, metric, injected by an ABR into a stub area, summarised area or None)
         for n in nodes:
             cfg = self.net.nodes[n].ospf
@@ -261,10 +319,13 @@ class Router:
             for p in ext:
                 if p.version == ver:
                     origins.append((n, p, None, cfg.redistribute_metric, False, None))
+                    tg = cfg.redistribute_tag if cfg.redistribute_tag is not None else self._route_tag(n, p)
+                    if tg is not None:
+                        otag[(n, p)] = tg
             if "0" in areas_of[n]:                       # an ABR of a stub area sends it a default route instead of the externals
                 dflt = ipaddress.ip_network("0.0.0.0/0" if ver == 4 else "::/0")
                 for s in sorted(areas_of[n] - {"0"}):
-                    if self._ospf_stub(n, s):
+                    if self._ospf_stub(n, s) or (s in cfg.nssa_areas and cfg.nssa_default_originate):
                         origins.append((n, dflt, s, 1, True, None))
 
         # inter-area summaries: an ABR with `ranges` advertises one prefix for an area's routes inside the range, at the highest component cost
@@ -326,9 +387,14 @@ class Router:
             have = {r.net for r in self.rib[src] if r.src == "connected"}
             best = {}                                   # prefix -> (class, cost, set of first hops); class 0 intra, 1 inter, 2 external
             stub_internal = all(self._ospf_stub(src, a) for a in areas_of[src])      # no area 0 and every area a stub: no externals
+            nssa_here = {a for a in areas_of[src] if a in self.net.nodes[src].ospf.nssa_areas}
+            nssa_internal = bool(nssa_here) and all(self._ospf_flavor(src, a) for a in areas_of[src])      # inside an NSSA: only that area's own externals
+            btag = {}
             for o, pfx, area, metric, injected, sarea in origins:
                 if o == src or pfx in have or (area is None and stub_internal):
                     continue
+                if area is None and nssa_internal and not (nssa_here & {a for a in areas_of[o] if a in self.net.nodes[o].ospf.nssa_areas}):
+                    continue                           # a type-5 external does not enter an NSSA; only type-7 routes of this area are known here
                 if sarea is not None:                  # a summary: only routers outside the summarised area see it
                     if sarea in areas_of[src] or (o, "0") not in full[0]:
                         continue
@@ -336,6 +402,7 @@ class Router:
                     cur = best.get(pfx)
                     if cur is None or cand[:2] < cur[:2]:
                         best[pfx] = (cand[0], cand[1], set(cand[2]))
+                        btag.pop(pfx, None)
                     elif cand[:2] == cur[:2]:
                         cur[2].update(cand[2])
                     continue
@@ -368,16 +435,22 @@ class Router:
                     else:
                         cand = (3, (metric << 32) + m, hops)           # E2: the external metric decides, the internal cost only breaks ties
                 cur = best.get(pfx)
+                tg = otag.get((o, pfx)) if area is None else None
                 if cur is None or cand[:2] < cur[:2]:
                     best[pfx] = (cand[0], cand[1], set(cand[2]))
+                    btag.pop(pfx, None)
+                    if tg is not None:
+                        btag[pfx] = tg
                 elif cand[:2] == cur[:2]:
                     cur[2].update(cand[2])
+                    if tg is not None and (pfx not in btag or tg < btag[pfx]):
+                        btag[pfx] = tg
             cap = self.net.nodes[src].ospf.maximum_paths
             dist = self.net.nodes[src].ospf.distance
             for pfx, (cls, cost, vias) in best.items():
                 for via in sorted(vias, key=ipaddress.ip_address)[:cap]:
                     self.rib[src].append(Rt(pfx, via, None, dist, cost >> 32 if cls == 3 else cost, "ospf", None,
-                                            ("intra", "inter", "external1", "external")[cls]))
+                                            ("intra", "inter", "external1", "external")[cls], btag.get(pfx)))
 
     @staticmethod
     def _bgp_better(k, cur, always_med=False):
@@ -400,10 +473,21 @@ class Router:
         for a in nodes:
             for nb in cfg[a].neighbors:
                 seg_a, b = self.resolve(a, nb.peer)
+                if b is None and nb.update_source:        # loopback peering: routed, sourced from an interface of ours
+                    b, _direct = self.peer_node(a, nb)
+                    seg_a = None
                 if b is None or b == a or b not in cfg or cfg[b].asn != nb.remote_as:
                     continue
-                # the reverse neighbour on the same segment: with parallel links between two routers each session pairs with its own
-                back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.owner(seg_a, x.peer) == a), None)
+                if seg_a is None and cfg[b].asn != cfg[a].asn and not nb.multihop:
+                    continue                              # eBGP to a non-adjacent address needs multihop
+                if seg_a is None:                         # the neighbour must source from the address we expect and point back at ours
+                    mine = self.iface_ip(a, nb.update_source)
+                    back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and x.peer == mine and x.update_source
+                                 and self.iface_ip(b, x.update_source) == nb.peer and (cfg[a].asn == cfg[b].asn or x.multihop)
+                                 and self.routed_to(b, mine)), None)
+                else:
+                    # the reverse neighbour on the same segment: with parallel links between two routers each session pairs with its own
+                    back = next((x for x in cfg[b].neighbors if x.remote_as == cfg[a].asn and self.owner(seg_a, x.peer) == a), None)
                 if back is not None:
                     sessions[a].append((b, nb.peer, nb, back))
         self.bgp_sessions = {a: [(b, ip) for b, ip, _, _ in s] for a, s in sessions.items()}
@@ -417,7 +501,7 @@ class Router:
             local[n] = {ipaddress.ip_network(p) for p in cfg[n].networks if ipaddress.ip_network(p) in have}
             local[n] |= self._redistributed(n, cfg[n].redistribute, cfg[n].redistribute_deny, cfg[n].redistribute_deny_tags)
         # node -> {prefix: (as_path, via, relationship learned from, node, learned over iBGP, learned from a route-reflector client)}
-        best = {n: {p: ((), None, None, None, False, False, frozenset()) for p in local[n]} for n in nodes}
+        best = {n: {p: ((), None, None, None, False, False, frozenset(), frozenset()) for p in local[n]} for n in nodes}
         for _ in range(32):
             changed = False
             self.bgp_maxprefix = {}
@@ -428,16 +512,21 @@ class Router:
                     # a exports to b
                     out = dict(best[a])
                     if nb_a.default_originate:
-                        out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False, frozenset())
+                        out[ipaddress.ip_network("::/0" if ":" in ip_b else "0.0.0.0/0")] = ((), None, None, None, False, False, frozenset(), frozenset())
                     internal = cfg[a].asn == cfg[b].asn
                     batch = []
-                    for pfx, (path, _via, rel_from, frm, from_ibgp, from_client, comms) in out.items():
+                    cid_a = cfg[a].cluster_id or a
+                    cid_b = cfg[b].cluster_id or b
+                    for pfx, (path, _via, rel_from, frm, from_ibgp, from_client, comms, clist) in out.items():
                         if "no-advertise" in comms or ("no-export" in comms and not internal):
                             continue                     # well-known communities stop the route here / at the AS border
                         if internal and from_ibgp and not (from_client or nb_a.route_reflector_client):
                             continue                     # iBGP rule: an iBGP-learned route goes on only if we are a route reflector for it
                         if internal and from_ibgp and frm == b:
                             continue
+                        newcl = (clist | {cid_a}) if internal and from_ibgp else (clist if internal else frozenset())
+                        if internal and cid_b in newcl:
+                            continue                     # reflection loop: this route already passed through our cluster
                         if covered(pfx, nb_a.export_deny):
                             continue
                         if any(ag.summary_only and pfx != ipaddress.ip_network(ag.prefix) and pfx.version == ipaddress.ip_network(ag.prefix).version
@@ -454,27 +543,27 @@ class Router:
                         k = (-nb_b.weight, -lp, len(newpath), int(internal), ipaddress.ip_address(via),
                              0 if internal else nb_a.med, None if internal else newpath[0])
                         rel = (rel_from if nb_b.relationship is None else nb_b.relationship) if internal else nb_b.relationship
-                        batch.append((pfx, k, newpath, via, rel, internal, newcomms))
+                        batch.append((pfx, k, newpath, via, rel, internal, newcomms, newcl))
                     if nb_b.max_prefix is not None and len(batch) > nb_b.max_prefix:
                         self.bgp_maxprefix[(b, nb_b.peer)] = len(batch)      # too many prefixes: the session is torn down, nothing is used
                         continue
-                    for pfx, k, newpath, via, rel, internal, newcomms in batch:
+                    for pfx, k, newpath, via, rel, internal, newcomms, newcl in batch:
                         allc[b].setdefault(pfx, []).append((k, via))
                         cur = cand[b].get(pfx)
                         if cur is None or self._bgp_better(k, cur[0], cfg[b].always_compare_med):
-                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, newcomms)
+                            cand[b][pfx] = (k, newpath, via, rel, a, internal, internal and nb_b.route_reflector_client, newcomms, newcl)
             new = {}
             for n in nodes:
-                cur = {p: ((), None, None, None, False, False, frozenset()) for p in local[n]}
-                for pfx, (_k, path, via, rel, frm, ib, fc, cm) in cand[n].items():
+                cur = {p: ((), None, None, None, False, False, frozenset(), frozenset()) for p in local[n]}
+                for pfx, (_k, path, via, rel, frm, ib, fc, cm, cl) in cand[n].items():
                     if pfx not in cur:
-                        cur[pfx] = (path, via, rel, frm, ib, fc, cm)
+                        cur[pfx] = (path, via, rel, frm, ib, fc, cm, cl)
                 for ag in cfg[n].aggregates:              # a summary exists while some more-specific route is in the table
                     agn = ipaddress.ip_network(ag.prefix)
                     more = [p for p in cur if p != agn and p.version == agn.version and p.subnet_of(agn)]
                     if more:
                         path = tuple(sorted({asn for p in more for asn in cur[p][0]})) if ag.as_set else ()
-                        cur[agn] = (path, None, None, None, False, False, frozenset())
+                        cur[agn] = (path, None, None, None, False, False, frozenset(), frozenset())
                 new[n] = cur
             if new != best:
                 best, changed = new, True
@@ -482,7 +571,7 @@ class Router:
                 break
         self.bgp_best = best
         for n in nodes:
-            for pfx, (path, via, _rel, _frm, ib, _fc, _cm) in best[n].items():
+            for pfx, (path, via, _rel, _frm, ib, _fc, _cm, _cl) in best[n].items():
                 if via is None:
                     continue
                 dist = self.net.nodes[n].bgp.ibgp_distance if ib else self.net.nodes[n].bgp.ebgp_distance

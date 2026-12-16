@@ -357,7 +357,7 @@ def check_routes(net: Net) -> list[D]:
             out.append(D("warning", "OSPF-NOIF", f"{n.name}: OSPF enabled but the node has no live L3 interface", n.name))
         if n.bgp and n.bgp.enabled and n.name in rt.rib:
             out.extend(_check_bgp(net, rt, n))
-        out.extend(_check_redistribute(n))
+        out.extend(_check_redistribute(n, net))
         out.extend(_check_acl(n))
         if net.forwards(n.name) and n.name in rt.rib and n.role in ("router", "firewall", "bng", "isp"):
             if not any(r.net.prefixlen == 0 for r in rt.rib[n.name]):
@@ -394,13 +394,17 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
                                      "(fine for a user LAN, a break on a link between routers)", f"{n},{o.node}"))
     used = set().union(*areas.values()) if areas else set()
     for area in sorted(used):
-        flags = {n: rt._ospf_stub(n, area) for n, s in areas.items() if area in s}
+        flags = {n: rt._ospf_flavor(n, area) for n, s in areas.items() if area in s}
         if len(set(flags.values())) > 1:
-            out.append(D("warning", "OSPF-STUB-MISMATCH", f"OSPF area {area} is a stub on {', '.join(sorted(n for n, f in flags.items() if f))} but not on "
-                         f"{', '.join(sorted(n for n, f in flags.items() if not f))}: routers must agree, so they will not become neighbours",
-                         ",".join(sorted(flags))))
+            kinds = {n: f or "normal" for n, f in flags.items()}
+            out.append(D("warning", "OSPF-STUB-MISMATCH", f"OSPF area {area} is configured differently: " + "; ".join(
+                f"{k} on {', '.join(sorted(n for n, v in kinds.items() if v == k))}" for k in sorted(set(kinds.values())))
+                + ": routers must agree (normal, stub or NSSA), so they will not become neighbours", ",".join(sorted(flags))))
     for area in sorted(used - {"0"}):
         abrs = [n for n, s in areas.items() if area in s and "0" in s]
+        if abrs and all(rt._ospf_flavor(n, area) == "nssa" for n in areas if area in areas[n]) and not any(nd.ospf.nssa_default_originate for nd in (net.nodes[x] for x in abrs)):
+            out.append(D("info", "OSPF-NSSA-NO-DEFAULT", f"OSPF area {area} is an NSSA and no ABR sets nssa_default_originate: routers inside know only the area's own routes "
+                         "and the inter-area routes, nothing for the rest of the world", ",".join(sorted(abrs))))
         if not abrs:
             out.append(D("warning", "OSPF-AREA-NO-ABR", f"OSPF area {area} has no router that is also in area 0 (no ABR): its networks cannot be "
                          "reached from other areas, and other areas' networks cannot be reached from it", ",".join(sorted(n for n, s in areas.items() if area in s))))
@@ -450,7 +454,7 @@ def _check_acl(n) -> list[D]:
     return out
 
 
-def _check_redistribute(n) -> list[D]:
+def _check_redistribute(n, net) -> list[D]:
     out = []
     o = n.ospf if n.ospf and n.ospf.enabled else None
     b = n.bgp if n.bgp and n.bgp.enabled else None
@@ -463,14 +467,16 @@ def _check_redistribute(n) -> list[D]:
                      "routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides "
                      "(deny what came from the other protocol)", n.name))
     have = {r.tag for r in n.routes if r.tag is not None}
+    anywhere = {r.tag for x in net.nodes.values() for r in x.routes if r.tag is not None} | \
+        {x.ospf.redistribute_tag for x in net.nodes.values() if x.ospf and x.ospf.redistribute_tag is not None}
     for who, c in (("OSPF", o), ("BGP", b)):
         if not c or not c.redistribute_deny_tags:
             continue
-        if "static" not in c.redistribute:
-            out.append(D("warning", "REDIST-TAG-UNUSED", f"{n.name}: {who} redistribute_deny_tags is set but {who} does not redistribute static routes, "
-                         "so the tags filter nothing (tags only apply to static routes)", n.name))
+        if "static" not in c.redistribute and "ospf" not in c.redistribute:
+            out.append(D("warning", "REDIST-TAG-UNUSED", f"{n.name}: {who} redistribute_deny_tags is set but {who} redistributes neither static nor OSPF routes, "
+                         "so the tags filter nothing (tags ride on static routes and on OSPF external routes)", n.name))
             continue
-        miss = [t for t in c.redistribute_deny_tags if t not in have]
+        miss = [t for t in c.redistribute_deny_tags if t not in have and not ("ospf" in c.redistribute and t in anywhere)]
         if miss:
             out.append(D("warning", "REDIST-TAG-UNUSED", f"{n.name}: {who} redistribute_deny_tags {', '.join(map(str, miss))} match no static route on this node "
                          "(a typo in the tag, or the route was removed)", n.name))
@@ -501,14 +507,27 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
     for c in b.community_local_pref:
         if c not in sent:
             out.append(D("warning", "BGP-COMMUNITY-UNUSED", f"{n.name}: community_local_pref {c} matches nothing: no neighbor in the topology attaches the community {c}", n.name))
+    if b.cluster_id is not None and not any(x.route_reflector_client for x in b.neighbors):
+        out.append(D("warning", "BGP-CLUSTER-NO-RR", f"{n.name}: cluster_id is set but no neighbor is a route_reflector_client, so this router is not a reflector", n.name))
     for nb in b.neighbors:
         if nb.route_reflector_client and nb.remote_as != b.asn:
             out.append(D("warning", "BGP-RR-EBGP", f"{n.name}: neighbor {nb.peer} is AS{nb.remote_as}, a different AS from AS{b.asn}: route_reflector_client "
                          "only applies to iBGP and is ignored here", n.name))
         _, who = rt.resolve(n.name, nb.peer)
+        if who is None:
+            who, _direct = rt.peer_node(n.name, nb)
         if who is None or who == n.name:
-            out.append(D("error", "BGP-PEER-DOWN", f"{n.name}: neighbor {nb.peer} (AS{nb.remote_as}): nobody alive on an attached segment owns that address", n.name))
+            far = rt.ip_owner(nb.peer)
+            if far and far != n.name:
+                why = ("set update_source (the interface the session is sourced from, usually a loopback)" if not nb.update_source
+                       else f"update_source {nb.update_source!r} is not an interface of {n.name} with an address" if rt.iface_ip(n.name, nb.update_source) is None
+                       else f"{n.name} has no route to {nb.peer}: advertise the loopback in the IGP or add a static route")
+                out.append(D("error", "BGP-LOOPBACK-DOWN", f"{n.name}: neighbor {nb.peer} is {far}, not on a shared segment: {why}", n.name))
+            else:
+                out.append(D("error", "BGP-PEER-DOWN", f"{n.name}: neighbor {nb.peer} (AS{nb.remote_as}): nobody alive owns that address", n.name))
             continue
+        if rt.resolve(n.name, nb.peer)[1] is None and nb.remote_as != b.asn and not nb.multihop:
+            out.append(D("error", "BGP-MULTIHOP", f"{n.name}: eBGP neighbor {nb.peer} is not on a shared segment: set multihop: true on both ends (and use update_source)", n.name))
         pb = net.nodes[who].bgp
         if not pb or not pb.enabled:
             out.append(D("error", "BGP-PEER-NO-BGP", f"{n.name}: neighbor {nb.peer} is {who}, which does not run BGP", n.name))
@@ -527,7 +546,7 @@ def _check_bgp(net: Net, rt: Router, n) -> list[D]:
 
 def _check_ibgp_mesh(net: Net, rt: Router, n) -> list[D]:
     """iBGP does not re-advertise what it learned from an iBGP peer, so every router of an AS that shares routes over iBGP
-    needs a session to every other one (or route reflectors, which are not modelled)."""
+    needs a session to every other one, or a route reflector between them."""
     asn = n.bgp.asn
     up = {a: {b for b, _ in rt.bgp_sessions.get(a, []) if net.nodes[b].bgp.asn == asn}
           for a in rt.bgp_sessions if net.nodes[a].bgp.asn == asn}
@@ -539,7 +558,7 @@ def _check_ibgp_mesh(net: Net, rt: Router, n) -> list[D]:
                 stack.append(m)
     clients = {}                                   # reflector -> its clients
     for r in seen:
-        clients[r] = {rt.resolve(r, nb.peer)[1] for nb in net.nodes[r].bgp.neighbors if nb.route_reflector_client}
+        clients[r] = {(rt.resolve(r, nb.peer)[1] or rt.peer_node(r, nb)[0]) for nb in net.nodes[r].bgp.neighbors if nb.route_reflector_client}
 
     def reflected(x, y):                           # a reflector peered with both, with at least one of them as its client, carries every route between them
         return any(r not in (x, y) and {x, y} <= up.get(r, set()) and (x in c or y in c) for r, c in clients.items())

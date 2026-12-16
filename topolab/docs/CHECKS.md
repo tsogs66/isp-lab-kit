@@ -13,16 +13,19 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `BGP-AGGREGATE-DUP` | warning | …: bgp aggregate … is listed more than once |
 | `BGP-AGGREGATE-INACTIVE` | warning | …: aggregate … is not originated: no more-specific route is in its BGP table |
 | `BGP-ASN-MISMATCH` | error | …: neighbor … is configured as AS… but … is AS… |
+| `BGP-CLUSTER-NO-RR` | warning | …: cluster_id is set but no neighbor is a route_reflector_client, so this router is not a reflector |
 | `BGP-COMMUNITY-UNUSED` | warning | …: community_local_pref … matches nothing: no neighbor in the topology attaches the community … |
 | `BGP-DUP-PEER` | error | …: neighbor … is configured more than once |
 | `BGP-IBGP-NOT-FULL-MESH` | warning | … and … are in the same iBGP group (AS…) but have no session between them: routes one learns over iBGP are not passed to the other. Peer them directly (full mesh) or make a router between them a route reflector |
 | `BGP-LEAK-RISK` | warning | … has … BGP sessions and no relationship or export filter on …: it may re-advertise one neighbour's routes to another and become an unintended transit |
+| `BGP-LOOPBACK-DOWN` | error | …: neighbor … is …, not on a shared segment: … |
 | `BGP-MAXPREFIX-HIT` | error | …: neighbor … offers … prefixes, over max_prefix …: the session is torn down and none of its routes are used |
+| `BGP-MULTIHOP` | error | …: eBGP neighbor … is not on a shared segment: set multihop: true on both ends (and use update_source) |
 | `BGP-NET-NOT-IN-RIB` | warning | …: bgp network … is not in the routing table (connected or static), so it is not originated |
 | `BGP-NETWORK-DUP` | warning | …: bgp network … is listed more than once |
 | `BGP-NO-NEIGHBORS` | warning | …: BGP is enabled but has no neighbors, so it exchanges nothing |
 | `BGP-ONE-SIDED` | error | …: … has no matching neighbor back to AS…, so the session never comes up |
-| `BGP-PEER-DOWN` | error | …: neighbor … (AS…): nobody alive on an attached segment owns that address |
+| `BGP-PEER-DOWN` | error | …: neighbor … (AS…): nobody alive owns that address |
 | `BGP-PEER-NO-BGP` | error | …: neighbor … is …, which does not run BGP |
 | `BGP-RR-EBGP` | warning | …: neighbor … is AS…, a different AS from AS…: route_reflector_client only applies to iBGP and is ignored here |
 | `DNAT-DUP` | error | …: …/… is forwarded twice on …: only one rule can own a port, so the second never applies |
@@ -76,15 +79,16 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |
 | `OSPF-NOIF` | warning | …: OSPF enabled but the node has no live L3 interface |
+| `OSPF-NSSA-NO-DEFAULT` | info | OSPF area … is an NSSA and no ABR sets nssa_default_originate: routers inside know only the area's own routes and the inter-area routes, nothing for the rest of the world |
 | `OSPF-PASSIVE-NEIGHBOR` | warning | …: … is passive but … runs OSPF on …: they will not form an adjacency (fine for a user LAN, a break on a link between routers) |
 | `OSPF-PASSIVE-UNKNOWN` | warning | …: passive interface … does not exist |
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |
-| `OSPF-STUB-MISMATCH` | warning | OSPF area … is a stub on … but not on …: routers must agree, so they will not become neighbours |
+| `OSPF-STUB-MISMATCH` | warning | OSPF area … is configured differently: …: routers must agree (normal, stub or NSSA), so they will not become neighbours |
 | `REDIST-DENY-UNUSED` | warning | …: … redistribute_deny … overlaps no route anywhere in the topology (a typo?) |
 | `REDIST-EMPTY` | warning | …: … redistributes static routes but the node has none |
 | `REDIST-LOOP` | warning | … redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides (deny what came from the other protocol) |
 | `REDIST-NO-PROTOCOL` | error | …: OSPF redistributes bgp but BGP is not enabled on this node |
-| `REDIST-TAG-UNUSED` | warning | …: … redistribute_deny_tags is set but … does not redistribute static routes, so the tags filter nothing (tags only apply to static routes) |
+| `REDIST-TAG-UNUSED` | warning | …: … redistribute_deny_tags is set but … redistributes neither static nor OSPF routes, so the tags filter nothing (tags ride on static routes and on OSPF external routes) |
 | `REF-DUP-IFACE` | error | node …: interface … declared twice |
 | `REF-DUP-LINK` | error | link id … used twice |
 | `REF-DUP-NAME` | error | … name … is used more than once |

@@ -262,6 +262,12 @@ class State:
                 item = (n.name, "svi", s.vlan)
                 uf.union(item, (n.name, "*bd*", s.vlan))
                 l3_items.append((item, n.name, f"{n.name}:svi{s.vlan}", s.vlan, s.addresses, s.vips, f"svi{s.vlan}"))
+        for n in net.nodes.values():             # a loopback is its own one-member segment: always up, on no cable
+            if n.name in failed_nodes:
+                continue
+            for i in n.interfaces:
+                if i.type == "loopback" and not i.shutdown and i.addresses:
+                    l3_items.append(((n.name, i.name, "lo"), n.name, f"{n.name}:{i.name}", 0, i.addresses, [], i.name))
         for item, node, label, vid, adds, vips, ifn in l3_items:
             if node in failed_nodes:
                 continue
