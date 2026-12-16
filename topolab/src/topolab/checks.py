@@ -642,6 +642,20 @@ def check_routes(net: Net) -> list[D]:
                 where = f"{r.from_}->{r.to}" if hasattr(r, "from_") else "acl"
                 out.append(D("warning", "ACL-FAMILY-MIX", f"{n.name}: {where} rule has an IPv4 and an IPv6 address (src {r.src}, dst {r.dst}): "
                              "no packet can match, so the rule never fires and is left out of the generated config. Write one rule per family", n.name))
+        seen_sn = set()
+        for sn in n.nat_static:
+            i = next((x for x in n.interfaces if x.name == sn.iface), None)
+            if i is None:
+                out.append(D("error", "NAT-STATIC-IFACE", f"{n.name}: static NAT {sn.outside} <-> {sn.inside}: interface {sn.iface!r} does not exist", n.name))
+            elif not any(a.split("/")[0] == sn.outside for a in list(i.addresses) + [x for s in i.subinterfaces for x in s.addresses]):
+                out.append(D("error", "NAT-STATIC-OUTSIDE", f"{n.name}: static NAT public address {sn.outside} is not an address of {sn.iface}: add it there (a second address is fine), "
+                             "or nothing answers for it", n.name))
+            if not any(sn.inside in ips for ips in rt.ips.values()):
+                out.append(D("warning", "NAT-STATIC-INSIDE", f"{n.name}: static NAT inside address {sn.inside} is not owned by any node", n.name))
+            for key in (("out", sn.outside), ("in", sn.inside)):
+                if key in seen_sn:
+                    out.append(D("error", "NAT-STATIC-DUP", f"{n.name}: static NAT {key[0]}side address {key[1]} is used twice: a 1:1 mapping is one to one", n.name))
+            seen_sn |= {("out", sn.outside), ("in", sn.inside)}
         seen_pf = set()
         for pf in n.port_forwards:
             key = (pf.iface, pf.proto, pf.port)

@@ -114,6 +114,10 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `NAT-IFACE` | error | …: nat interface … does not exist |
 | `NAT-NO-ADDR` | warning | …: nat interface … has no address to masquerade to |
 | `NAT-SOURCES-NO-NAT` | warning | …: nat_sources lists …, which is not in nat: nothing is masqueraded there, so the list does nothing |
+| `NAT-STATIC-DUP` | error | …: static NAT …side address … is used twice: a 1:1 mapping is one to one |
+| `NAT-STATIC-IFACE` | error | …: static NAT … <-> …: interface … does not exist |
+| `NAT-STATIC-INSIDE` | warning | …: static NAT inside address … is not owned by any node |
+| `NAT-STATIC-OUTSIDE` | error | …: static NAT public address … is not an address of …: add it there (a second address is fine), or nothing answers for it |
 | `OSPF-AREA-MISMATCH` | warning | … and … share … but it is area … on … and area … on …: they will not form an OSPF adjacency |
 | `OSPF-AREA-NO-ABR` | warning | OSPF area … has no router that is also in area 0 (no ABR): its networks cannot be reached from other areas, and other areas' networks cannot be reached from it |
 | `OSPF-AREA-NO-IF` | warning | …: OSPF area … lists networks that none of the node's interfaces is in, so the area is empty here |
