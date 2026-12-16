@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from .checks import validate
 from .net import Net
+from .pathmetrics import measure, sla_problem
 from .reach import blast, resolve_intents
 from .routing import Router
 
@@ -23,7 +24,10 @@ def _intents(net: Net) -> dict:
         if it.from_ not in net.nodes or it.to not in net.nodes:
             continue
         v = st.probe(it.from_, it.to, it.proto, it.port)
-        out[it.name] = {"ok": v.ok == (it.expect == "reachable"), "reachable": v.ok, "path": list(v.path), "reason": v.reason}
+        sla = sla_problem(net, st, it, v)
+        rtt = measure(net, v.path, st.failed_links, st.failed_nodes)["rtt_ms"] if v.ok and v.path else None
+        out[it.name] = {"ok": v.ok == (it.expect == "reachable") and sla is None, "reachable": v.ok, "path": list(v.path),
+                        "reason": v.reason or sla or "", "rtt": rtt}
     return out
 
 
@@ -41,7 +45,7 @@ def diff(old: Net, new: Net) -> dict:
         if add or rem:
             routes[n] = {"added": [list(x) for x in add], "removed": [list(x) for x in rem]}
     oi, ni = _intents(old), _intents(new)
-    intents = {"added": sorted(set(ni) - set(oi)), "removed": sorted(set(oi) - set(ni)), "broken": [], "fixed": [], "rerouted": []}
+    intents = {"added": sorted(set(ni) - set(oi)), "removed": sorted(set(oi) - set(ni)), "broken": [], "fixed": [], "rerouted": [], "latency": []}
     for name in sorted(set(oi) & set(ni)):
         a, b = oi[name], ni[name]
         if a["ok"] and not b["ok"]:
@@ -50,6 +54,8 @@ def diff(old: Net, new: Net) -> dict:
             intents["fixed"].append(name)
         elif a["ok"] and b["ok"] and a["path"] != b["path"]:
             intents["rerouted"].append({"name": name, "old": a["path"], "new": b["path"]})
+        if b["ok"] and a["rtt"] is not None and b["rtt"] is not None and a["rtt"] != b["rtt"]:
+            intents["latency"].append({"name": name, "old_ms": a["rtt"], "new_ms": b["rtt"]})
     od, nd = _diags(old), _diags(new)
     osp, nsp = set(i.failed[0] for i in blast(old).spofs), set(i.failed[0] for i in blast(new).spofs)
     d = {
@@ -87,6 +93,7 @@ def render(d: dict) -> str:
     i = d["intents"]
     sec("intents", [f"+ {x} (new)" for x in i["added"]] + [f"- {x} (gone)" for x in i["removed"]]
         + [f"BROKEN {x['name']}: {x['reason']}" for x in i["broken"]] + [f"fixed  {x}" for x in i["fixed"]]
+        + [f"rtt    {x['name']}: {x['old_ms']:g} ms => {x['new_ms']:g} ms round trip ({'slower' if x['new_ms'] > x['old_ms'] else 'faster'})" for x in i["latency"]]
         + [f"path   {x['name']}: {' > '.join(x['old'])}  =>  {' > '.join(x['new'])}" for x in i["rerouted"]])
     sec("diagnostics", [f"+ {x['level']} {x['code']}: {x['message']}" for x in d["diagnostics"]["new"]]
         + [f"- {x['level']} {x['code']}: {x['message']}" for x in d["diagnostics"]["resolved"]])

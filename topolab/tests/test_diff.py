@@ -75,3 +75,37 @@ def test_cli_exit_codes_and_json(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["links"]["removed"]
     assert main(["diff", str(old), str(new)]) == 1
     assert "regressions:" in capsys.readouterr().out
+
+
+def _sized_pair(old_lat, new_lat, **intent):
+    import copy as _c
+    from conftest import build
+    from test_pathmetrics import sized
+    nodes, links = sized()
+    d = {"nodes": nodes, "links": links, "intents": [{"name": "app", "from": "h1", "to": "h2", **intent}]}
+    new = _c.deepcopy(d)
+    for lk in d["links"]:
+        if lk.get("latency_ms") is not None and lk["id"] == "L2":
+            lk["latency_ms"] = old_lat
+    for lk in new["links"]:
+        if lk["id"] == "L2":
+            lk["latency_ms"] = new_lat
+    return build(**d), build(**new)
+
+
+def test_diff_reports_a_round_trip_change_on_an_unchanged_path():
+    a, b = _sized_pair(5, 8)
+    r = diff(a, b)
+    x = next(i for i in r["intents"]["latency"] if i["name"] == "app")
+    assert x["new_ms"] > x["old_ms"]
+    from topolab.diffing import render
+    assert "slower" in render(r)
+
+
+def test_diff_flags_a_latency_target_that_a_change_now_misses():
+    a, b = _sized_pair(5, 50, max_rtt_ms=30)
+    r = diff(a, b)
+    assert [i["name"] for i in r["intents"]["broken"]] == ["app"]
+    assert "above the 30 ms limit" in r["intents"]["broken"][0]["reason"]
+    assert any("app" in x for x in r["regressions"])
+    assert not diff(a, a)["intents"]["latency"]
