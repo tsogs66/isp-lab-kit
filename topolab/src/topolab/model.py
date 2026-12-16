@@ -631,6 +631,78 @@ class Suppress(Base):
     reason: str = Field(min_length=1, description="why this is accepted")
 
 
+class SubscriberProfile(Base):
+    name: str = Field(pattern=NAME_RE)
+    down_mbps: float = Field(gt=0, description="plan speed towards the subscriber")
+    up_mbps: float = Field(gt=0, description="plan speed from the subscriber")
+    auth: Literal["pppoe", "ipoe"] = Field("pppoe", description="pppoe: a session per subscriber, counted against the BNG's session limit; ipoe: DHCP, identified by option 82 / VLAN")
+    share: float = Field(1.0, gt=0, le=1, description="fraction of all subscribers on this plan (the shares should add up to 1)")
+
+
+class Cgnat(Base):
+    public_pools: list[str] = Field(description="public IPv4 blocks the CGNAT translates to, e.g. [203.0.113.0/28]")
+    private_pool: str = Field("100.64.0.0/10", description="address block subscribers get before translation (RFC 6598 shared space by default)")
+    ports_per_subscriber: int = Field(2000, ge=64, le=64512, description="TCP/UDP source ports reserved per subscriber on a public address (deterministic NAT block size)")
+    port_range_start: int = Field(1024, ge=1, le=65000, description="lowest translated port; the ports below it are not handed out")
+
+    @field_validator("public_pools")
+    @classmethod
+    def _pools(cls, v):
+        for p in v:
+            try:
+                n = ipaddress.ip_network(p, strict=True)
+            except ValueError as e:
+                raise ValueError(f"not a network (e.g. 203.0.113.0/28): {p!r}") from e
+            if n.version != 4:
+                raise ValueError(f"CGNAT pools are IPv4: {p}")
+        if not v:
+            raise ValueError("give at least one public pool")
+        return v
+
+    @field_validator("private_pool")
+    @classmethod
+    def _priv(cls, p):
+        try:
+            n = ipaddress.ip_network(p, strict=True)
+        except ValueError as e:
+            raise ValueError(f"not a network: {p!r}") from e
+        if n.version != 4:
+            raise ValueError("private_pool is IPv4")
+        return p
+
+
+class AccessNode(Base):
+    node: str
+    subscribers: Optional[int] = Field(None, ge=0, description="subscribers behind this OLT/DSLAM/switch; unset = the rest split evenly")
+
+
+class QinQPlan(Base):
+    s_vlan_start: int = Field(1000, ge=2, le=4094, description="outer (service) VLAN of the first access node; one per node after that")
+    c_vlan_start: int = Field(100, ge=2, le=4094, description="inner (customer) VLAN of the first subscriber on a node, counted up (c_vlan_mode: subscriber)")
+    c_vlan_mode: Literal["subscriber", "service"] = Field("subscriber", description="subscriber: one inner VLAN per subscriber (per-subscriber isolation); "
+                                                          "service: the inner VLAN names the service (internet, voice, TV) and is the same on every node")
+    services: dict[str, int] = Field(default_factory=dict, description="c_vlan_mode: service: service name -> inner VLAN")
+
+
+class Option82(Base):
+    circuit_id: str = Field("{node}/{port}:{svlan}.{cvlan}", description="what the access node writes into DHCP option 82 sub-option 1; fields: node, port, svlan, cvlan, n")
+    remote_id: str = Field("{node}", description="sub-option 2")
+
+
+class AccessPlan(Base):
+    bng: str = Field(description="the broadband gateway node that terminates subscribers")
+    subscribers: int = Field(ge=1)
+    profiles: list[SubscriberProfile] = Field(min_length=1)
+    access_nodes: list[AccessNode] = Field(default_factory=list)
+    online: float = Field(1.0, gt=0, le=1, description="fraction of subscribers with a session up at once (always-on PPPoE routers: close to 1)")
+    busy_hour_use: float = Field(0.1, gt=0, le=1, description="average busy-hour throughput as a fraction of the plan speed (5 to 15 percent is typical)")
+    uplink_mbps: Optional[float] = Field(None, gt=0, description="BNG upstream capacity; unset = the sum of bandwidth_mbps on the BNG's links with role isp or uplink")
+    max_sessions: Optional[int] = Field(None, ge=1, description="the BNG's PPPoE/IPoE session limit")
+    cgnat: Optional[Cgnat] = None
+    qinq: Optional[QinQPlan] = None
+    option82: Optional[Option82] = None
+
+
 class Topology(Base):
     schema_version: Literal[1] = 1
     meta: Meta = Field(default_factory=Meta)
@@ -641,6 +713,7 @@ class Topology(Base):
     intents: list[Intent] = Field(default_factory=list)
     scenarios: list[Scenario] = Field(default_factory=list)
     suppress: list[Suppress] = Field(default_factory=list, description="accepted findings that validate no longer reports")
+    access: Optional[AccessPlan] = Field(None, description="subscriber plan for an ISP edge: profiles, BNG sessions, oversubscription, CGNAT, QinQ, option 82")
 
 
 FORWARDING_ROLES = {"router", "firewall", "bng", "isp", "internet"}

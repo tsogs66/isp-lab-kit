@@ -1,0 +1,45 @@
+# A small ISP edge with a subscriber plan: two OLTs behind a BNG, CGNAT, QinQ and option 82 (planning figures, not measurements).
+meta:
+  name: isp-access
+  description: BNG with two OLTs, 4000 subscribers, CGNAT, QinQ
+
+nodes:
+  - name: core
+    role: isp
+    interfaces:
+      - {name: down, addresses: [198.51.100.1/30]}
+  - name: bng
+    role: bng
+    kind: routeros
+    interfaces:
+      - {name: up, addresses: [198.51.100.2/30]}
+      - {name: olt1, addresses: [10.99.1.1/30]}
+      - {name: olt2, addresses: [10.99.2.1/30]}
+    routes:
+      - {prefix: 0.0.0.0/0, via: 198.51.100.1}
+  - {name: olt1, role: olt, interfaces: [{name: up, addresses: [10.99.1.2/30]}]}
+  - {name: olt2, role: olt, interfaces: [{name: up, addresses: [10.99.2.2/30]}]}
+
+links:
+  - {id: U1, a: "core:down", b: "bng:up", role: uplink, bandwidth_mbps: 40000, description: 4 x 10G}
+  - {id: A1, a: "bng:olt1", b: "olt1:up", role: trunk, bandwidth_mbps: 10000}
+  - {id: A2, a: "bng:olt2", b: "olt2:up", role: trunk, bandwidth_mbps: 10000}
+
+access:
+  bng: bng
+  subscribers: 4000
+  online: 0.9
+  busy_hour_use: 0.03
+  max_sessions: 6000
+  profiles:
+    - {name: basic,   down_mbps: 100, up_mbps: 50,  share: 0.7, auth: pppoe}
+    - {name: premium, down_mbps: 300, up_mbps: 150, share: 0.25, auth: pppoe}
+    - {name: ipoe-business, down_mbps: 1000, up_mbps: 1000, share: 0.05, auth: ipoe}
+  access_nodes:
+    - {node: olt1}
+    - {node: olt2}
+  cgnat:
+    public_pools: [203.0.113.0/25]
+    ports_per_subscriber: 1000
+  qinq: {s_vlan_start: 1000, c_vlan_start: 100}
+  option82: {}

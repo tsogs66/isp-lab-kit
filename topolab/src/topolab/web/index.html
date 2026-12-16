@@ -74,7 +74,7 @@ function render(){
 }
 function drawTabs(){
   const t=[['problems','Problems '+data.diagnostics.filter(x=>x.level!='info').length],['intents','Intents '+data.intents.filter(i=>!i.ok).length+'/'+data.intents.length+' broken'],
-   ['blast','Blast radius'],['failover','Failover'],['routes','Routes'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
+   ['blast','Blast radius'],['failover','Failover'],['access','Access'],['routes','Routes'],['scen','Scenarios'],['stp','STP'],['cfg','Device config']];
   $('tabs').innerHTML=t.map(([k,l])=>`<button data-t="${k}" class="${k==tab?'on':''}">${esc(l)}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;drawTabs();drawBody()});
 }
@@ -104,6 +104,19 @@ function drawBody(){
     else h+='<table><tr><th></th><th>intent</th><th>estimated outage</th><th>how it is detected / what happens</th></tr>'+F.map(f=>`<tr><td><span class="pill ${!f.affected?'ok':f.recovered?'warning':'error'}">${!f.affected?'OK':f.recovered?'RE-ROUTES':'DOWN'}</span></td><td>${esc(f.intent)}<div class="mut">${esc(f.from)} → ${esc(f.to)}</div></td><td>${!f.affected?'0':f.recovered?(f.outage_ms>=1000?(f.outage_ms/1000).toFixed(2)+' s':f.outage_ms+' ms'):'does not recover'}</td><td class="mut">${esc(f.mechanism)}${f.path_after?'<div>now '+esc(f.path_after.join(' → '))+'</div>':''}</td></tr>`).join('')+'</table>';
     if(F&&(data.lags||[]).length)h+='<p><b>Link aggregates that lose a member</b></p><table><tr><th>LAG</th><th>members up</th><th>capacity</th><th>noticed</th><th>effect</th></tr>'+data.lags.map(l=>`<tr><td>${esc(l.node)}:${esc(l.lag)} <span class="mut">${esc(l.mode||'')}</span></td><td>${l.up}/${l.members}</td><td>${l.mbit_before?esc(l.mbit_before+' → '+(l.mbit_after||0)+' Mbit/s'):'–'}</td><td class="mut">${l.detect_ms==null?'never':l.detect_ms>=1000?(l.detect_ms/1000)+' s':l.detect_ms+' ms'} · ${esc(l.mechanism)}</td><td>${esc(l.outage)}</td></tr>`).join('')+'</table>';
     if(F)h+='<p class="mut">Estimate from configured timers (RSTP about 1 s, classic STP 30 s); ignores MAC relearning and FIB programming.</p>';
+  }else if(tab=='access'){
+    const A=data.access;
+    if(!A)h+='<p class="mut">No <code>access:</code> section in this topology. Add one (subscriber profiles, CGNAT, QinQ, option 82) to plan the BNG, the uplink and the address space.</p>';
+    else{
+      const b=A.bandwidth,s=A.sessions,fm=x=>x==null?'unknown':Number(x).toLocaleString();
+      h+='<table><tr><th>profile</th><th>subscribers</th><th>down / up Mbit/s</th><th>auth</th></tr>'+Object.entries(A.rows).map(([k,v])=>`<tr><td>${esc(k)}</td><td>${v.subscribers}</td><td>${v.down_mbps} / ${v.up_mbps}</td><td>${esc(v.auth)}</td></tr>`).join('')+'</table>';
+      h+=`<table><tr><th>uplink</th><td>${fm(b.uplink_mbps)} Mbit/s</td></tr><tr><th>committed down</th><td>${fm(b.committed_down_mbps)} Mbit/s${b.oversubscription?' ('+b.oversubscription+':1 over the uplink)':''}</td></tr><tr><th>busy hour</th><td>${fm(b.busy_hour_down_mbps)} Mbit/s${b.busy_hour_utilisation_pct!=null?' ('+b.busy_hour_utilisation_pct+'% of the uplink)':''}</td></tr><tr><th>sessions</th><td>${s.total}${s.limit?' of '+s.limit+' ('+s.used_pct+'%)':''}</td></tr></table>`;
+      const c=A.cgnat;
+      if(c&&c.subscribers_per_ip!=null)h+=`<p><b>CGNAT</b>: ${c.subscribers_per_ip} subscribers per public address; need ${c.addresses_needed}, have ${c.public_addresses} (${c.headroom_pct}% headroom).</p>`;
+      if(A.vlans.length)h+='<table><tr><th>access node</th><th>subscribers</th><th>S-VLAN</th><th>C-VLAN</th></tr>'+A.vlans.map(v=>`<tr><td>${esc(v.node)}</td><td>${v.subscribers}</td><td>${v.s_vlan}</td><td>${v.c_vlan_first!=null?v.c_vlan_first+'-'+v.c_vlan_last:esc(Object.entries(v.services).map(e=>e.join('=')).join(', '))}</td></tr>`).join('')+'</table>';
+      if(A.option82.length)h+='<p class="mut">option 82 examples: '+A.option82.map(o=>esc(o.circuit_id)).join(' · ')+'</p>';
+      h+='<p class="mut">'+A.notes.map(esc).join('<br>')+'</p>';
+    }
   }else if(tab=='routes'){
     const R=data.routes||{},names=Object.keys(R);
     if(!names.length)h+='<p class="mut">No router has a live routing table.</p>';

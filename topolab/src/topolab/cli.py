@@ -552,6 +552,25 @@ def cmd_convergence(a) -> int:
     return 1 if any(o.affected and not o.recovered for o in res) else 0
 
 
+def cmd_access(a) -> int:
+    from . import access
+    net = _load(a)
+    if net.t.access is None:
+        print("no `access:` section in this file (see docs/SCHEMA.md)", file=sys.stderr)
+        return 2
+    p = access.plan(net)
+    diags = [d for d in validate(net.t) if d.where.startswith("access") or d.code.startswith(("ACCESS-", "CGNAT-", "QINQ-", "DHCP82-")) or d.where in (v["node"] for v in p.vlans)]
+    if a.json:
+        print(json.dumps({**p.as_dict(), "diagnostics": [{"level": d.level, "code": d.code, "message": d.message, "where": d.where} for d in diags]}, indent=2))
+    else:
+        print(access.render(p, net))
+        for d in diags:
+            print(f"  {d.level.upper():7} {d.code}: {d.message}")
+        if a.config:
+            print("\n".join(["", "RouterOS starting point:"] + ["  " + x for x in p.config]))
+    return 1 if any(d.level == "error" for d in diags) else 0
+
+
 def cmd_config_diff(a) -> int:
     import difflib
     from . import nativecfg
@@ -903,6 +922,12 @@ def main(argv=None) -> int:
     s.add_argument("-o", "--output", metavar="DIR", help="write one file per node instead of printing")
     s.add_argument("--check", action="store_true", help="check the generated text for undefined or duplicated route-maps, prefix-lists and firewall rules (exit 1 on an error)")
     s.set_defaults(fn=cmd_config)
+
+    s = sub.add_parser("access", help="ISP access plan: subscriber profiles, BNG sessions, uplink oversubscription, CGNAT sizing, QinQ VLAN plan, DHCP option 82 (from the file's `access:` section)")
+    s.add_argument("file")
+    s.add_argument("--json", action="store_true")
+    s.add_argument("--config", action="store_true", help="also print a RouterOS starting point (PPP profiles, PPPoE server, QinQ interfaces)")
+    s.set_defaults(fn=cmd_access)
 
     s = sub.add_parser("convergence", help="estimate how long each intent is down after a failure, from the timers in the topology (carrier, BFD, OSPF dead, BGP hold, VRRP/CARP)")
     s.add_argument("file")

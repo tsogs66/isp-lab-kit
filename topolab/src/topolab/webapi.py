@@ -93,6 +93,9 @@ def analyze(text: str, fail=()) -> dict:
         from . import convergence
         out["failover"] = [o.as_dict() for o in convergence.estimate(net, fn, fl)]
         out["lags"] = convergence.lag_impacts(net, fn, fl)
+    if net.t.access is not None:
+        from . import access
+        out["access"] = access.plan(net).as_dict()
     out["suppressed"] = [{"code": s.code, "where": s.where, "reason": s.reason} for s in net.t.suppress]
     rt = Router(st)
     for it_ in out["intents"]:

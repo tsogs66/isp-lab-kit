@@ -5,6 +5,15 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 
 | code | level | message |
 |---|---|---|
+| `ACCESS-BNG-MISSING` | error | access.bng … is not a node |
+| `ACCESS-BNG-SESSIONS` | error/warning | … sessions against a limit of … |
+| `ACCESS-BUSY-HOUR` | error/warning | busy-hour demand … Mbit/s is above the … Mbit/s uplink |
+| `ACCESS-NO-SESSION-LIMIT` | info | max_sessions is not set: check the BNG's PPPoE session limit against the subscriber count |
+| `ACCESS-NO-UPLINK` | info | the BNG's uplink capacity is unknown: set access.uplink_mbps or bandwidth_mbps on its isp/uplink links |
+| `ACCESS-NODE-MISSING` | error | access_nodes: … is not a node |
+| `ACCESS-OVERSUB` | warning | …:1 oversubscription of the uplink (committed … Mbit/s over …); residential networks are usually planned at 20:1 or less |
+| `ACCESS-SHARE-SUM` | warning | profile shares add up to …, not 1: they are scaled to fit |
+| `ACCESS-SUBS-MISMATCH` | error | access nodes state … subscribers but the plan has … |
 | `ACL-DEFAULT-DENY-EMPTY` | warning | …: acl_default is deny and no rule permits anything, so all transit traffic is blocked |
 | `ACL-NOFORWARD` | warning | …: has an ACL but does not forward traffic (ACLs filter transit traffic only), so it has no effect |
 | `ACL-PERMIT-ALL` | warning | …: rule … permits all transit traffic, so the default deny never applies and the rules after it do nothing |
@@ -29,6 +38,13 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `BGP-PEER-DOWN` | error | …: neighbor … (AS…): nobody alive owns that address |
 | `BGP-PEER-NO-BGP` | error | …: neighbor … is …, which does not run BGP |
 | `BGP-RR-EBGP` | warning | …: neighbor … is AS…, a different AS from AS…: route_reflector_client only applies to iBGP and is ignored here |
+| `CGNAT-BLOCK-TOO-BIG` | error | ports_per_subscriber does not fit in the usable port range |
+| `CGNAT-NOT-SHARED-SPACE` | info | … is outside 100.64.0.0/10 (RFC 6598): it can clash with subscribers' own LAN ranges |
+| `CGNAT-POOL-SMALL` | error | the public pools hold … addresses = … subscribers at … ports each; … need … addresses |
+| `CGNAT-POOL-TIGHT` | warning | only …% headroom in the CGNAT pool |
+| `CGNAT-PORTS-LOW` | warning | … ports per subscriber: a browser tab or a phone app can open dozens of flows; expect failures |
+| `CGNAT-PRIVATE-SMALL` | error | private_pool … has … addresses for … subscribers |
+| `DHCP82-NO-IPOE` | info | option 82 is set but no profile uses ipoe; PPPoE identifies subscribers by login, not by option 82 |
 | `DNAT-DUP` | error | …: …/… is forwarded twice on …: only one rule can own a port, so the second never applies |
 | `DNAT-IFACE` | error | …: port forward …/…: interface … does not exist |
 | `DNAT-RISKY-PORT` | warning | …: …/… (…) is published to the outside; reach it through a VPN (WireGuard or similar) instead of forwarding it |
@@ -87,6 +103,11 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |
 | `OSPF-STUB-MISMATCH` | warning | OSPF area … is configured differently: …: routers must agree (normal, stub or NSSA), so they will not become neighbours |
 | `OSPF-TIMER-MISMATCH` | warning | … (hello …s, dead …s) and … (hello …s, dead …s) share a network but use different OSPF timers: they never become neighbours |
+| `QINQ-CVLAN-EXHAUSTED` | error | … needs C-VLANs up to … for … subscribers (max 4094): split the node's subscribers across more S-VLANs |
+| `QINQ-MTU` | info | QinQ adds 4 bytes to every frame and PPPoE takes 8 of the payload: carry 1522-byte frames or more on the access network and use PPPoE MTU 1492 |
+| `QINQ-NO-SERVICES` | warning | c_vlan_mode is service but no services are listed |
+| `QINQ-SVLAN-RANGE` | error | S-VLAN … for … is above 4094: lower s_vlan_start or use fewer access nodes |
+| `QINQ-VLAN-CLASH` | warning | S-VLAN … is also a VLAN defined under vlans |
 | `REDIST-DENY-UNUSED` | warning | …: … redistribute_deny … overlaps no route anywhere in the topology (a typo?) |
 | `REDIST-EMPTY` | warning | …: … redistributes static routes but the node has none |
 | `REDIST-LOOP` | warning | … redistributes BGP into OSPF and OSPF into BGP and does not filter both directions: routes can be fed back and forth. Redistribute one way, or set redistribute_deny on both sides (deny what came from the other protocol) |

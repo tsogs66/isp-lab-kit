@@ -209,6 +209,24 @@ def _build(net: Net) -> str:
                          ", ".join(o.name for o in lost) or "-"))
         L += _table(["if this fails", "worst recovered outage", "detected by", "intents that stay down"], rows)
 
+    if t.access is not None:
+        from . import access
+        p = access.plan(net)
+        b, s = p.bandwidth, p.sessions
+        L += ["## Access plan", "", f"{t.access.subscribers} subscribers on {t.access.bng}. Planning figures from the `access:` section, not measurements.", ""]
+        L += _table(["profile", "subscribers", "down / up Mbit/s", "auth"], [(k, v["subscribers"], f"{v['down_mbps']:g} / {v['up_mbps']:g}", v["auth"]) for k, v in p.rows.items()])
+        L += _table(["measure", "value"], [("committed down / up", f"{b['committed_down_mbps']:g} / {b['committed_up_mbps']:g} Mbit/s"),
+                                           ("busy-hour down", f"{b['busy_hour_down_mbps']:g} Mbit/s"),
+                                           ("uplink", f"{b['uplink_mbps']:g} Mbit/s" if b["uplink_mbps"] else "unknown"),
+                                           ("oversubscription", f"{b['oversubscription']:g}:1" if b["oversubscription"] else "-"),
+                                           ("sessions", f"{s['total']}" + (f" of {s['limit']}" if s["limit"] else ""))])
+        if p.cgnat:
+            c = p.cgnat
+            L += _table(["CGNAT", "value"], [("subscribers per public address", c["subscribers_per_ip"]), ("addresses needed / available", f"{c['addresses_needed']} / {c['public_addresses']}"),
+                                             ("private pool", f"{c['private_addresses']} addresses")])
+        if p.vlans:
+            L += _table(["access node", "subscribers", "S-VLAN", "C-VLAN"], [(v["node"], v["subscribers"], v["s_vlan"], f"{v['c_vlan_first']}-{v['c_vlan_last']}" if "c_vlan_first" in v else ", ".join(f"{k}={x}" for k, x in v["services"].items())) for v in p.vlans])
+
     sc = run_scenarios(net)
     if sc:
         L += ["## Scenarios", ""] + _table(["scenario", "result"], [(r.name, "pass" if r.passed else "FAIL") for r in sc])
