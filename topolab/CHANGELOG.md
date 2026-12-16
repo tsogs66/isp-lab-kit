@@ -30,6 +30,7 @@ adopt and provision backends, have never been run against real devices or infras
 - Not verified on a real Proxmox host; image names and sizes are estimates to check against each project's documentation.
 
 ### Routing engine
+- Intent checks: `INT-DUP-NAME` (error: two intents with one name, which scenarios, diff and the report look up by name) and `INT-PORT-PROTO` (warning: a port without tcp/udp); the intent port is validated as 1-65535.
 - ACL: check `ACL-PORT-PROTO` (a rule with a port but no tcp/udp proto), and the rule port is validated as 1-65535 when the file loads.
 - `topolab diff` now counts a missed latency or bandwidth target as a broken intent (a regression), and lists intents whose round-trip time changed (`rtt  app: 24 ms => 30 ms round trip (slower)`).
 - Check `BGP-RR-EBGP` (warning): `route_reflector_client` set on an eBGP neighbour, where it has no effect.

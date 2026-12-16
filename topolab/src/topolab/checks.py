@@ -497,6 +497,14 @@ def check_intents(net: Net) -> list[D]:
     from .reach import resolve_intents
     out = []
     st = net.state()
+    seen = set()
+    for it in net.t.intents:
+        if it.name in seen:
+            out.append(D("error", "INT-DUP-NAME", f"intent name {it.name!r} is used more than once: scenarios, diff and the report refer to intents by name", it.name))
+        seen.add(it.name)
+        if it.port is not None and it.proto not in ("tcp", "udp"):
+            out.append(D("warning", "INT-PORT-PROTO", f"intent {it.name}: has a port but "
+                         + ("no proto" if it.proto is None else f"proto {it.proto}") + ": set proto tcp or udp, otherwise the port is not what is tested", it.name))
     for it in resolve_intents(net):
         for ep in (it.from_, it.to):
             if ep not in net.nodes:

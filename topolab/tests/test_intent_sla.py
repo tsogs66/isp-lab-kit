@@ -45,3 +45,20 @@ def test_a_failure_that_forces_the_slow_path_breaks_the_target():
 def test_plain_unreachable_intents_ignore_targets():
     d = topo(expect="unreachable", max_rtt_ms=1)
     assert "INT-SLA" not in codes(d)
+
+
+def test_duplicate_intent_names_are_an_error():
+    d = topo()
+    d["intents"] = [{"name": "app", "from": "h1", "to": "h2"}, {"name": "app", "from": "h2", "to": "h1"}]
+    hits = [x for x in validate(from_dict(d)) if x.code == "INT-DUP-NAME"]
+    assert len(hits) == 1 and hits[0].level == "error"
+    assert "INT-DUP-NAME" not in codes(topo())
+
+
+def test_an_intent_port_needs_tcp_or_udp_and_a_valid_number():
+    import pytest
+    assert "INT-PORT-PROTO" in codes(topo(port=443))
+    assert "INT-PORT-PROTO" in codes(topo(proto="icmp", port=8))
+    assert "INT-PORT-PROTO" not in codes(topo(proto="tcp", port=443))
+    with pytest.raises(Exception):
+        from_dict(topo(proto="tcp", port=99999))
