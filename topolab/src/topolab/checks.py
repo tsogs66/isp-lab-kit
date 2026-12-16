@@ -294,7 +294,13 @@ def check_routes(net: Net) -> list[D]:
             names = {i.name for i in n.interfaces} | {f"svi{s.vlan}" for s in n.svis}
             if x not in names:
                 out.append(D("error", "NAT-IFACE", f"{n.name}: nat interface {x!r} does not exist", n.name))
+        seen_pf = set()
         for pf in n.port_forwards:
+            key = (pf.iface, pf.proto, pf.port)
+            if key in seen_pf:
+                out.append(D("error", "DNAT-DUP", f"{n.name}: {pf.proto}/{pf.port} is forwarded twice on {pf.iface}: only one rule can own a port, "
+                             "so the second never applies", n.name))
+            seen_pf.add(key)
             if not any(i.name == pf.iface for i in n.interfaces):
                 out.append(D("error", "DNAT-IFACE", f"{n.name}: port forward {pf.proto}/{pf.port}: interface {pf.iface!r} does not exist", n.name))
             if not any(pf.to in ips for ips in rt.ips.values()):

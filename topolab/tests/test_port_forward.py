@@ -64,3 +64,20 @@ def test_native_config():
     assert "action=dst-nat to-addresses=10.0.0.10" in str(generate(t, "fw", "routeros").__dict__)
     assert 'tcp dport 443 dnat to 10.0.0.10' in str(generate(t, "fw", "linux").__dict__)
     assert "Port Forward" in str(generate(t, "fw", "pfsense").__dict__)
+
+
+def test_the_same_port_forwarded_twice_is_an_error():
+    d = topo(PF)
+    d["nodes"][0]["port_forwards"].append({"iface": "wan", "port": 443, "to": "10.0.0.11"})
+    hits = [x for x in validate(from_dict(d)) if x.code == "DNAT-DUP"]
+    assert len(hits) == 1 and hits[0].level == "error"
+    d2 = topo(PF)
+    d2["nodes"][0]["port_forwards"].append({"iface": "wan", "port": 443, "proto": "udp", "to": "10.0.0.10"})   # other protocol: fine
+    assert not [x for x in validate(from_dict(d2)) if x.code == "DNAT-DUP"]
+
+
+def test_a_service_port_must_be_a_real_port():
+    d = topo()
+    d["nodes"][1]["services"] = [{"name": "web", "port": 70000}]
+    with pytest.raises(Exception):
+        from_dict(d)

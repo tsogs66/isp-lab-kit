@@ -1349,6 +1349,8 @@
           "type": "string"
         },
         "port": {
+          "maximum": 65535,
+          "minimum": 1,
           "title": "Port",
           "type": "integer"
         },
