@@ -70,7 +70,7 @@ def analyze(text: str, fail=()) -> dict:
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,
-                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled, "nat": bool(n.nat)}
+                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled, "nat": bool(n.nat), "interfaces": [{"name": i.name} for i in n.interfaces]}
                   for n in net.t.nodes],
         "links": links,
         "diagnostics": [d.as_dict() for d in diags],
@@ -153,6 +153,17 @@ def plan_add(text: str, spec: dict) -> dict:
         return {"ok": True, **_plan(text, AddSpec.from_dict(spec)).as_dict()}
     except (PlanError, TopologyError) as e:
         return {"ok": False, "error": str(e)}
+
+
+def edit(text: str, op: dict) -> dict:
+    """One validated edit of the topology text (add or remove a device or cable, set an interface or device field): the new YAML, a one-line summary and
+    the diagnostics the edit adds or clears. An edit that would make the topology invalid is refused with the reason."""
+    from .edit import EditError, apply_edit
+    try:
+        r = apply_edit(text, op)
+    except EditError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "yaml": r.new_yaml, "summary": r.summary, "added": [list(x) for x in r.added], "removed": [list(x) for x in r.removed]}
 
 
 def config(text: str, node: str = "", vendor: str = "") -> dict:

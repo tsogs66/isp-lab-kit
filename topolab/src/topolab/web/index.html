@@ -28,8 +28,8 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 #modal{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
 #modal div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(900px,92vw);height:80vh;display:flex;flex-direction:column;padding:10px;gap:8px}
 #modal textarea{flex:1;background:#0b121a;color:#cfe0f1;border:1px solid var(--line);font:12px ui-monospace,monospace;padding:8px}
-#add{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
-#add>div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(1100px,95vw);height:88vh;display:grid;grid-template-columns:330px 1fr;overflow:hidden}
+#add,#edt{display:none;position:fixed;inset:0;background:#000a;align-items:center;justify-content:center}
+#add>div,#edt>div{background:var(--panel);border:1px solid var(--line);border-radius:8px;width:min(1100px,95vw);height:88vh;display:grid;grid-template-columns:330px 1fr;overflow:hidden}
 #af{padding:12px;overflow:auto;border-right:1px solid var(--line)}#ar{padding:10px 14px;overflow:auto}
 #af label{display:block;margin:8px 0 2px;color:var(--mut);font-size:12px}
 #af select,#af input{width:100%;background:#0b121a;color:var(--fg);border:1px solid var(--line);border-radius:5px;padding:4px 6px;font:inherit}
@@ -39,12 +39,13 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 </style></head><body>
 <header><h1>topolab</h1>
 <button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
-<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
+<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bEdit" title="connect devices, remove a device or cable, set an interface address">Edit…</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
 <span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
 <main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
 <section id="right"><div id="dia"></div><div id="lower"><div id="tabs"></div><div id="body"></div></div></section></main>
 <div id="modal"><div><b id="mt"></b><textarea id="mx" readonly></textarea><span id="mn" class="mut"></span><button id="mh" style="display:none">Save as HTML</button><button id="ms">Save</button><button id="mc">Close</button></div></div>
+<div id="edt"><div style="display:block;overflow:auto;padding:14px;width:min(640px,95vw);height:auto;max-height:88vh"><div id="ef"></div></div></div>
 <div id="add"><div><div id="af"></div><div id="ar"><span class="mut">Pick a device, where it plugs in and what it may reach, then Preview.</span></div></div></div>
 <script>
 const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -747,6 +748,35 @@ async function preview(){
 }
 function applyPlan(){if(!PLAN||!PLAN.ok)return;ed.value=PLAN.new_yaml;fail.clear();$('add').style.display='none';analyze()}
 $('bAdd').onclick=openAdd;
+// ---- edit: validated one-step edits through /api/edit (comments in the YAML are kept; an invalid edit is refused with the reason)
+let EDM='';
+async function doEdit(op){
+  const r=await post('/api/edit',{yaml:ed.value,op});
+  if(!r.ok){$('eMsg').innerHTML=`<div class="pill error">${esc(r.error)}</div>`;return}
+  ed.value=r.yaml;fail.clear();analyze();
+  const d=a=>a.length?'<ul>'+a.map(x=>`<li class="${x[0]=='error'?'sec':''}">${esc(x[0])} ${esc(x[1])}: ${esc(x[2])}</li>`).join('')+'</ul>':'';
+  openEdit(`<div class="pill ok">${esc(r.summary)}</div>${r.added.length?'<div class="mut">New problems</div>'+d(r.added):''}${r.removed.length?'<div class="mut">Cleared</div>'+d(r.removed):''}`);
+}
+async function openEdit(msg){
+  const t=await post('/api/analyze',{yaml:ed.value,fail:[]});
+  if(!t.nodes){alert('Fix the YAML first');return}
+  const names=t.nodes.map(n=>n.name),opt=a=>a.map(x=>`<option>${esc(x)}</option>`).join(''),links=t.links.map(l=>l.id);
+  $('ef').innerHTML=`<b>Edit the topology</b> <span class="mut">one step at a time; comments in the YAML are kept</span><div id="eMsg" style="margin:8px 0">${msg||''}</div>
+  <h3>Connect two devices</h3><div class="row"><select id="eA">${opt(names)}</select><input id="eAi" placeholder="interface (auto)" size="12"> ↔ <select id="eB">${opt(names)}</select><input id="eBi" placeholder="interface (auto)" size="12"><button id="eCon" class="on">Connect</button></div>
+  <h3>Set an interface</h3><div class="row"><select id="eN">${opt(names)}</select><select id="eI"></select><input id="eAd" placeholder="addresses, comma separated" size="28"><input id="eV" placeholder="VLAN" size="5"><button id="eSet" class="on">Apply</button></div>
+  <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
+  <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
+  const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
+  $('eN').onchange=ifs;ifs();
+  if(names.length>1)$('eB').selectedIndex=1;
+  $('eCon').onclick=()=>{const ep=(n,i)=>i.trim()?n+':'+i.trim():n;doEdit({op:'add_link',a:ep($('eA').value,$('eAi').value),b:ep($('eB').value,$('eBi').value)})};
+  $('eSet').onclick=()=>{const s={};if($('eAd').value.trim())s.addresses=$('eAd').value.split(',').map(x=>x.trim()).filter(Boolean);if($('eV').value.trim())s.vlan=+$('eV').value;doEdit({op:'set_interface',node:$('eN').value,name:$('eI').value,set:s})};
+  $('eDl').onclick=()=>{if($('eRl').value&&confirm('Remove cable '+$('eRl').value+'?'))doEdit({op:'remove_link',id:$('eRl').value})};
+  $('eDn').onclick=()=>{if(confirm('Remove '+$('eRn').value+' and its cables?'))doEdit({op:'remove_node',node:$('eRn').value})};
+  $('eClose').onclick=()=>$('edt').style.display='none';
+  $('edt').style.display='flex';
+}
+$('bEdit').onclick=()=>openEdit('');
 (async()=>{
   // The Labs page hands over a generated topology through localStorage (same origin, one-shot) and opens /#from-labs.
   let handed=null;
