@@ -769,6 +769,7 @@ async function openEdit(msg){
   <h3>Firewall rule (ACL)</h3><div class="row"><select id="aN">${opt(names)}</select><select id="aA"><option>deny</option><option>permit</option></select><input id="aS" placeholder="src (any)" size="14"><input id="aD" placeholder="dst (any)" size="14"><select id="aP"><option value="">any proto</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="aPt" placeholder="port" size="5"><button id="aAdd" class="on">Add rule</button></div>
   <div class="row"><input id="aI" placeholder="rule number (0 = first)" size="20"><button id="aDel">Remove rule</button><select id="aDf"><option>permit</option><option>deny</option></select><button id="aSet">Set default action</button> <span class="mut">for the device above</span></div>
   <h3>VLAN</h3><div class="row"><input id="vI" placeholder="id" size="5"><input id="vN" placeholder="name" size="12"><input id="vS" placeholder="subnet (optional)" size="18"><button id="vAdd" class="on">Add VLAN</button><button id="vDel">Remove VLAN (by id)</button></div>
+  <h3>Rename a device / set cable speed</h3><div class="row"><select id="rN">${opt(names)}</select> → <input id="rT" placeholder="new name" size="14"><button id="rGo" class="on">Rename</button> <select id="lK">${opt(links)}</select><input id="lB" placeholder="Mbit/s" size="7"><input id="lL" placeholder="latency ms" size="9"><button id="lSet">Set cable</button></div>
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
   <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
   const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
@@ -786,6 +787,8 @@ async function openEdit(msg){
   $('aSet').onclick=()=>doEdit({op:'set_acl_default',node:$('aN').value,default:$('aDf').value});
   $('vAdd').onclick=()=>doEdit(nz({op:'add_vlan',id:$('vI').value.trim(),name:$('vN').value.trim(),subnet:$('vS').value.trim()}));
   $('vDel').onclick=()=>doEdit({op:'remove_vlan',id:$('vI').value.trim()});
+  $('rGo').onclick=()=>{if($('rT').value.trim())doEdit({op:'rename_node',node:$('rN').value,to:$('rT').value.trim()})};
+  $('lSet').onclick=()=>{const s={};if($('lB').value.trim())s.bandwidth_mbps=+$('lB').value;if($('lL').value.trim())s.latency_ms=+$('lL').value;if($('lK').value&&Object.keys(s).length)doEdit({op:'set_link',id:$('lK').value,set:s})};
   $('eClose').onclick=()=>$('edt').style.display='none';
   $('edt').style.display='flex';
 }
