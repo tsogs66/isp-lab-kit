@@ -105,6 +105,23 @@ def _stp_unsupported(cfg, n, ports, what, root=True, bpdu=True, edge=True, cost=
                 cfg.notes.append(f"{p.name}: stp.{key} is not generated for {what}; set it with the platform's own tools")
 
 
+def _stp_extra(n, name):
+    """(port priority or None, loop guard, UDLD) the node configures for the port `name`."""
+    st = n.stp
+    if not st.enabled:
+        return None, False, False
+    return st.port_priority.get(name), name in st.loop_guard, name in st.udld
+
+
+def _stp_extra_unsupported(cfg, n, ports, what, prio=False, loop=False, udld=False):
+    ok = {"port_priority": prio, "loop_guard": loop, "udld": udld}
+    for p in ports:
+        pr, lg, ud = _stp_extra(n, p.name)
+        for key, on in (("port_priority", pr is not None), ("loop_guard", lg), ("udld", ud)):
+            if on and not ok[key]:
+                cfg.notes.append(f"{p.name}: stp.{key} is not generated for {what}; set it with the platform's own tools")
+
+
 def _instances_note(cfg, n, what):
     if n.stp.enabled and n.stp.mode in ("mstp", "pvst") and n.stp.instances:
         cfg.notes.append(f"stp.instances: {what} has no per-VLAN or multiple spanning trees, so all VLANs share one tree here. "
@@ -123,6 +140,7 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
         ln += [f"ovs-vsctl set bridge {br} rstp_enable=true other_config:rstp-priority={n.stp.priority}"]
         _instances_note(cfg, n, "Open vSwitch")
         _stp_unsupported(cfg, n, ports, "Open vSwitch", root=False, bpdu=False, edge=True, cost=True)
+        _stp_extra_unsupported(cfg, n, ports, "Open vSwitch", prio=True)
     cfg.sections.append(("bridge and spanning tree", ln))
     ln = []
     for p in ports:
@@ -142,6 +160,9 @@ def _ovs(cx: _Ctx, cfg: Config) -> Config:
             ln.append(f"ovs-vsctl set port {p.name} other_config:rstp-path-cost={c}")
         if e:
             ln.append(f"ovs-vsctl set port {p.name} other_config:rstp-admin-edge=true")
+        pr = _stp_extra(n, p.name)[0]
+        if pr is not None:
+            ln.append(f"ovs-vsctl set port {p.name} other_config:rstp-port-priority={pr}")
         if p.shutdown:
             ln.append(f"ip link set {p.name} down")
         if p.mtu != 1500:
@@ -171,6 +192,7 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
         cfg.notes.append("the Linux bridge implements classic STP only (no RSTP/MSTP); use Open vSwitch for RSTP")
         _instances_note(cfg, n, "the Linux bridge")
         _stp_unsupported(cfg, n, ports, "the Linux bridge (no portfast)", root=False, bpdu=False, edge=True, cost=False)
+        _stp_extra_unsupported(cfg, n, ports, "the Linux bridge", prio=True)
     cfg.sections.append(("bridge", ln))
     ln = []
     for p in ports:
@@ -182,8 +204,10 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
             ln.append(f"ip link set {p.name} up")
         ln += [f"ip link set {p.name} master {br}", f"ip link set {p.name} {'down' if p.shutdown else 'up'}", f"bridge vlan del dev {p.name} vid 1"]
         c, r, b, e = _stp_port(n, p.name)
-        if c is not None or r or b:
-            ln.append(f"bridge link set dev {p.name}" + (f" cost {c}" if c is not None else "") + (" root_block on" if r else "") + (" guard on" if b else ""))
+        pr = _stp_extra(n, p.name)[0]
+        if c is not None or r or b or pr is not None:
+            ln.append(f"bridge link set dev {p.name}" + (f" cost {c}" if c is not None else "") + (f" priority {pr // 4}" if pr is not None else "")
+                      + (" root_block on" if r else "") + (" guard on" if b else ""))
         if p.mode == "access":
             ln.append(f"bridge vlan add dev {p.name} vid {p.vlan} pvid untagged")
         else:
@@ -205,7 +229,8 @@ def _linux_sw(cx: _Ctx, cfg: Config) -> Config:
 # ---------------------------------------------------------------------------- RouterOS 7
 def _ros_stp(n, name):
     c, r, b, e = _stp_port(n, name)
-    return ([f" path-cost={c}"] if c is not None else []) + ([" bpdu-guard=yes"] if b else []) + ([" edge=yes"] if e else [])
+    pr = _stp_extra(n, name)[0]
+    return ([f" path-cost={c}"] if c is not None else []) + ([f" priority=0x{pr:x}"] if pr is not None else []) + ([" bpdu-guard=yes"] if b else []) + ([" edge=yes"] if e else [])
 
 
 def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
@@ -225,6 +250,7 @@ def _ros_sw(cx: _Ctx, cfg: Config) -> Config:
     elif n.stp.enabled and n.stp.mode == "pvst" and n.stp.instances:
         cfg.notes.append("stp.instances: RouterOS has no PVST; mode pvst is configured as RSTP with one tree. Use mode mstp for per-VLAN roots")
     _stp_unsupported(cfg, n, ports, "RouterOS (no root guard)", root=False, bpdu=True, edge=True, cost=True)
+    _stp_extra_unsupported(cfg, n, ports, "RouterOS", prio=True)
     ln = []
     for p in ports:
         if p.members:
@@ -275,6 +301,7 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
         ln += [f"set interfaces bridge {br} stp", f"set interfaces bridge {br} priority {n.stp.priority}"]
         _instances_note(cfg, n, "VyOS")
         _stp_unsupported(cfg, n, ports, "VyOS (no portfast)", root=True, bpdu=True, edge=False, cost=True)
+        _stp_extra_unsupported(cfg, n, ports, "VyOS", prio=True)
         if (n.stp.hello_time, n.stp.forward_delay, n.stp.max_age) != (2, 15, 20):
             ln += [f"set interfaces bridge {br} hello-time {n.stp.hello_time}", f"set interfaces bridge {br} forwarding-delay {n.stp.forward_delay}",
                    f"set interfaces bridge {br} max-age {n.stp.max_age}"]
@@ -292,6 +319,9 @@ def _vyos_sw(cx: _Ctx, cfg: Config) -> Config:
         c, r, bg, e = _stp_port(n, p.name)
         if c is not None:
             ln.append(f"{b} cost {c}")
+        pr = _stp_extra(n, p.name)[0]
+        if pr is not None:
+            ln.append(f"{b} priority {pr // 4}")
         if r:
             ln.append(f"{b} root-guard")
         if bg:
@@ -367,6 +397,13 @@ def _cisco(cx: _Ctx, cfg: Config) -> Config:
         c, r, b, e = _stp_port(n, p.name)
         if c is not None:
             ln.append(f" spanning-tree cost {c}")
+        pr, lg, ud = _stp_extra(n, p.name)
+        if pr is not None:
+            ln.append(f" spanning-tree port-priority {pr}")
+        if lg:
+            ln.append(" spanning-tree guard loop")
+        if ud:
+            ln.append(" udld port aggressive")
         if r:
             ln.append(" spanning-tree guard root")
         if b:

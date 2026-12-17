@@ -2498,6 +2498,30 @@
           },
           "title": "Edge Ports",
           "type": "array"
+        },
+        "port_priority": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "per-port priority (port name -> 0 to 240, multiples of 16, default 128). Chooses between parallel links of equal cost to the same neighbour: the link whose port on the upstream bridge has the lower number carries the traffic, the other is blocked",
+          "title": "Port Priority",
+          "type": "object"
+        },
+        "loop_guard": {
+          "description": "ports with loop guard: a root or alternate port that stops receiving BPDUs goes to a loop-inconsistent state instead of forwarding. Use it on ports toward the root, never together with root guard",
+          "items": {
+            "type": "string"
+          },
+          "title": "Loop Guard",
+          "type": "array"
+        },
+        "udld": {
+          "description": "ports with UDLD (aggressive): a one-way fibre or copper link is detected and the port shut down before it can form a loop",
+          "items": {
+            "type": "string"
+          },
+          "title": "Udld",
+          "type": "array"
         }
       },
       "title": "StpConfig",

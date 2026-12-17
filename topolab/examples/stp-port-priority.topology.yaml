@@ -1,0 +1,43 @@
+# Two parallel trunks between a distribution switch (the root) and an access switch. Both cost the same, so the port priority on the root
+# decides which one carries traffic: the second link wins because its port on sw-dist has the lower number (64 against the default 128).
+# Loop guard protects the access switch's root port and UDLD watches both fibres.
+meta:
+  name: stp-port-priority
+  description: STP port priority, loop guard and UDLD; try `topolab stp` and `topolab config sw-acc --vendor cisco`
+
+vlans:
+  - {id: 10, name: users, subnet: 10.10.0.0/24, gateway: 10.10.0.1}
+
+nodes:
+  - name: sw-dist
+    role: switch
+    forwards: true
+    stp:
+      enabled: true
+      mode: rstp
+      priority: 4096
+      port_priority: {down-b: 64}
+      udld: [down-a, down-b]
+    svis:
+      - {vlan: 10, addresses: [10.10.0.1/24]}
+    interfaces:
+      - {name: down-a, mode: trunk, allowed: [10]}
+      - {name: down-b, mode: trunk, allowed: [10]}
+  - name: sw-acc
+    role: switch
+    stp:
+      enabled: true
+      mode: rstp
+      priority: 32768
+      loop_guard: [up-a, up-b]
+      udld: [up-a, up-b]
+    interfaces:
+      - {name: up-a, mode: trunk, allowed: [10]}
+      - {name: up-b, mode: trunk, allowed: [10]}
+      - {name: pc, mode: access, vlan: 10}
+  - {name: pc, role: client, gateway: 10.10.0.1, interfaces: [{name: eth0, addresses: [10.10.0.10/24]}]}
+
+links:
+  - {id: fibre-a, a: "sw-dist:down-a", b: "sw-acc:up-a", role: trunk}
+  - {id: fibre-b, a: "sw-dist:down-b", b: "sw-acc:up-b", role: trunk}
+  - {id: pc-acc, a: "pc:eth0", b: "sw-acc:pc"}

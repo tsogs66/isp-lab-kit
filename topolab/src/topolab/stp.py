@@ -143,11 +143,13 @@ def bridge_priority(net: Net, node: str, vid) -> int:
     return s.priority
 
 
-def _solve(edges, stp_nodes, bid, cost_over=None):
+def _solve(edges, stp_nodes, bid, cost_over=None, port_prio=None):
     """Spanning tree over `edges`: (roots, root_of, ids of the tree links, blocked ports, root ports).
 
-    `cost_over` maps (node, port) to a path cost that replaces the speed-based default when a frame enters `node` through `port`."""
+    `cost_over` maps (node, port) to a path cost that replaces the speed-based default when a frame enters `node` through `port`.
+    `port_prio` maps (node, port) to a port priority (default 128): between equal-cost parallel links the one whose port on the upstream bridge has the lower number wins."""
     cost_over = cost_over or {}
+    port_prio = port_prio or {}
     root_ports = {}
     adj = defaultdict(list)
     for e in edges:
@@ -170,11 +172,11 @@ def _solve(edges, stp_nodes, bid, cost_over=None):
         root = min(comp, key=bid)
         roots.append(root)
         dist = {root: 0}
-        pq = [(0, bid(root), root, None)]
+        pq = [(0, bid(root), 0, (), root, None)]
         best = {}
         done = set()
         while pq:
-            d, _, n, via = heapq.heappop(pq)
+            d, _, _, _, n, via = heapq.heappop(pq)
             if n in done:
                 continue
             done.add(n)
@@ -184,10 +186,11 @@ def _solve(edges, stp_nodes, bid, cost_over=None):
                 root_ports[n] = via.a_port if via.a == n else via.b_port
             for m, e in sorted(adj[n], key=lambda t: (t[0], t[1].link_ids)):
                 nd = d + cost_over.get((m, e.a_port if e.a == m else e.b_port), e.cost)
-                if m not in done and (m not in dist or nd < dist[m] or (nd == dist[m] and bid(n) < bid(best[m][0]))):
+                key = (nd, bid(n), port_prio.get((n, e.a_port if e.a == n else e.b_port), 128), e.link_ids)
+                if m not in done and (m not in best or key < best[m][2]):
                     dist[m] = nd
-                    best[m] = (n, e)
-                    heapq.heappush(pq, (nd, bid(n), m, e))
+                    best[m] = (n, e, key)
+                    heapq.heappush(pq, (*key, m, e))
     blocked = []
     for e in edges:
         if e.a in stp_nodes and e.b in stp_nodes and e.link_ids not in tree:
@@ -201,6 +204,7 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
     stp_nodes = {n for n in net.nodes if net.nodes[n].stp.enabled and net.bridging(n)}
     order = sorted(stp_nodes)
     cost_over = {(n, port): c for n in stp_nodes for port, c in net.nodes[n].stp.port_cost.items()}
+    port_prio = {(n, port): c for n in stp_nodes for port, c in net.nodes[n].stp.port_priority.items()}
     all_vids = sorted({v for e in edges for v in e.vids}, key=str)
     # VLANs whose bridges all have the same priorities share one tree; without instances that is every VLAN
     groups: dict = defaultdict(list)
@@ -213,7 +217,7 @@ def run_stp(net: Net, failed_nodes=frozenset(), failed_links=frozenset()) -> Stp
         prio = dict(zip(order, vec))
         gv = set(vids)
         ge = [e for e in edges if e.vids & gv]
-        roots, root_of, tree, blocked, rports = _solve(ge, stp_nodes, lambda n, prio=prio: (prio[n], n), cost_over)
+        roots, root_of, tree, blocked, rports = _solve(ge, stp_nodes, lambda n, prio=prio: (prio[n], n), cost_over, port_prio)
         bset = {tuple(b[0]) for b in blocked}
         for e in ge:
             member[e.link_ids] += 1
