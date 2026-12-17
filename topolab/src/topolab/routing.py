@@ -63,6 +63,11 @@ class Verdict:
     fail: Optional[dict] = None        # same shape as Trace.fail plus leg: forward | reply (what a fixer needs to act)
 
 
+def s_ok(p, s) -> bool:
+    """True when prefix `p` lies inside summary `s` (same address family)."""
+    return p.version == s.version and p.subnet_of(s)
+
+
 def _spf_local(adj, src, area):
     """Costs from src inside one area only: {(node, area): cost}."""
     dist, pq, done = {(src, area): 0}, [(0, src)], set()
@@ -408,10 +413,19 @@ class Router:
             for p in nets - ext:
                 if p.version == ver:
                     origins.append((n, p, self._ospf_area(n, str(p)), 0, False, None))
+            summ_ext = [ipaddress.ip_network(x, strict=False) for x in cfg.summary_address]
+            out_ext, folded = set(), set()
             for p in ext:
+                s = next((s for s in sorted(summ_ext, key=lambda z: z.prefixlen) if s_ok(p, s)), None)
+                if s is None:
+                    out_ext.add(p)
+                else:
+                    folded.add(s)                              # the summary replaces every external route inside it
+            out_ext |= folded
+            for p in out_ext:
                 if p.version == ver:
                     origins.append((n, p, None, cfg.redistribute_metric, False, None))
-                    tg = cfg.redistribute_tag if cfg.redistribute_tag is not None else self._route_tag(n, p)
+                    tg = cfg.redistribute_tag if cfg.redistribute_tag is not None else (None if p in folded else self._route_tag(n, p))
                     if tg is not None:
                         otag[(n, p)] = tg
             if "0" in areas_of[n]:                       # an ABR of a stub area sends it a default route instead of the externals

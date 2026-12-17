@@ -338,6 +338,8 @@ class Ospf(Base):
     passive_interfaces: list[str] = Field(default_factory=list, description="interfaces (or subinterfaces like eth0.10) whose subnet is still advertised "
                                           "but that form no OSPF adjacency: the usual setting for user LANs")
     ranges: list[OspfRange] = Field(default_factory=list, description="inter-area route summarisation on an ABR (OSPF `area range`)")
+    summary_address: list[str] = Field(default_factory=list, description="external route summarisation on the router that redistributes (OSPF `summary-address`): every external route "
+                                       "this router originates inside one of these prefixes is replaced by the prefix itself, so the rest of the network carries one route instead of many")
     redistribute: list[Literal["connected", "static", "bgp"]] = Field(
         default_factory=list, description="also advertise these routes of this node into OSPF")
     redistribute_deny: list[str] = Field(
@@ -379,6 +381,11 @@ class Ospf(Base):
         if v is not None and not re.fullmatch(r"[!-~]{1,16}", v):
             raise ValueError("auth_key must be 1 to 16 printable characters without spaces")
         return v
+
+    @field_validator("summary_address")
+    @classmethod
+    def _summ(cls, v):
+        return [str(ipaddress.ip_network(x, strict=False)) for x in v]
 
     @field_validator("stub_areas", "nssa_areas", "no_summary_areas", mode="before")
     @classmethod

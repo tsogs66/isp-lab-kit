@@ -1865,6 +1865,14 @@
           "title": "Ranges",
           "type": "array"
         },
+        "summary_address": {
+          "description": "external route summarisation on the router that redistributes (OSPF `summary-address`): every external route this router originates inside one of these prefixes is replaced by the prefix itself, so the rest of the network carries one route instead of many",
+          "items": {
+            "type": "string"
+          },
+          "title": "Summary Address",
+          "type": "array"
+        },
         "redistribute": {
           "description": "also advertise these routes of this node into OSPF",
           "items": {
