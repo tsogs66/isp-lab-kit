@@ -426,3 +426,167 @@ def from_cml(text: str) -> Imported:
                 i["vlan"] = 1
     return Imported(b.build({"name": _clean((doc.get("lab") or {}).get("title") or "imported-cml", re.compile(r"[^A-Za-z0-9_. -]"), "imported-cml"),
                              "description": "imported from a CML lab file"}), notes)
+
+
+# ---------------------------------------------------------------------------- EVE-NG and draw.io
+def _xml_root(text: str):
+    """Parse XML from a file we did not write: documents that declare entities or a DTD are refused (entity expansion tricks)."""
+    import xml.etree.ElementTree as ET
+    if re.search(r"<!(DOCTYPE|ENTITY)", text, re.I):
+        raise ValueError("the XML declares a DTD or entities; refusing to read it")
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError as e:
+        raise ValueError(f"not well-formed XML: {e}") from e
+
+
+def _eve_role(template: str, ntype: str) -> tuple:
+    t = (template or "").lower()
+    if ntype == "vpcs" or t == "vpcs":
+        return "client", None
+    if any(x in t for x in ("l2", "switch", "nxos", "nexus")) and "asa" not in t:
+        return "switch", None
+    if any(x in t for x in ("asa", "fortinet", "fortigate", "paloalto", "pfsense", "opnsense", "checkpoint", "sophos", "firewall")):
+        return "firewall", None
+    if any(x in t for x in ("linux", "docker", "ubuntu", "alpine", "win", "server", "centos", "debian", "kali")):
+        return "server", "linux"
+    if "vyos" in t:
+        return "router", "vyos"
+    if "mikrotik" in t or "routeros" in t:
+        return "router", "routeros"
+    return "router", None
+
+
+def from_eve(text: str) -> Imported:
+    """An EVE-NG lab (.unl XML) -> topology skeleton. Nodes keep their template as the role; each bridge network with two interfaces becomes a cable, one with
+    more becomes a switch (all ports in VLAN 1), and a `pnet` cloud becomes an `internet` node. Addresses and configurations are not in the file."""
+    notes: list = []
+    root = _xml_root(text)
+    if root.tag != "lab":
+        raise ValueError("not an EVE-NG lab file (the root element is not <lab>)")
+    nodes = root.findall("./topology/nodes/node")
+    if not nodes:
+        raise ValueError("no nodes in this EVE-NG lab")
+    nets = {n.get("id"): n for n in root.findall("./topology/networks/network")}
+    b = _Builder(notes)
+    members: dict = {}                     # network id -> [(node key, interface name)]
+    for nd in nodes:
+        role, kind = _eve_role(nd.get("template"), nd.get("type"))
+        key = "n" + str(nd.get("id"))
+        b.node(key, nd.get("name") or key, role, **({"kind": kind} if kind else {}))
+        for itf in nd.findall("interface"):
+            if itf.get("type", "ethernet") != "ethernet":
+                notes.append(f"{nd.get('name')}: {itf.get('type')} interface {itf.get('name')!r} is not imported (only ethernet links are)")
+                continue
+            iname = itf.get("name") or f"e{itf.get('id')}"
+            b.iface(key, iname)
+            if itf.get("network_id") not in (None, "", "0"):
+                members.setdefault(itf.get("network_id"), []).append((key, iname))
+    for nid, ms in members.items():
+        net = nets.get(nid)
+        if net is None:
+            notes.append(f"network {nid} is not defined in the file; its {len(ms)} interface(s) are not connected")
+            continue
+        if (net.get("type") or "").startswith("pnet"):
+            b.node("cloud" + nid, net.get("name") or f"cloud{nid}", "internet")
+            for k, i in ms:
+                b.link(k, i, "cloud" + nid, f"eth{len(b.nodes['cloud' + nid]['interfaces'])}")
+        elif len(ms) == 2:
+            b.link(ms[0][0], ms[0][1], ms[1][0], ms[1][1])
+        elif len(ms) > 2:
+            sw = "sw" + nid
+            b.node(sw, net.get("name") or f"net{nid}", "switch")
+            notes.append(f"network {net.get('name') or nid} joins {len(ms)} nodes: imported as a switch with every port in VLAN 1")
+            for k, i in ms:
+                port = f"p{len(b.nodes[sw]['interfaces']) + 1}"
+                b.iface(sw, port, mode="access", vlan=1)
+                b.link(k, i, sw, port)
+        else:
+            notes.append(f"network {net.get('name') or nid} has a single interface; not a cable")
+    for key, n in b.nodes.items():
+        if n["role"] == "switch":
+            for i in n["interfaces"]:
+                i.setdefault("mode", "access")
+                if i["mode"] == "access":
+                    i.setdefault("vlan", 1)
+    notes.append("EVE-NG labs carry no addresses or configuration: add them to the skeleton")
+    return Imported(b.build({"name": _clean(root.get("name") or "imported-eve", re.compile(r"[^A-Za-z0-9_. -]"), "imported-eve"),
+                             "description": "imported from an EVE-NG lab file"}), notes)
+
+
+def _drawio_model(root):
+    """The mxGraphModel element of a draw.io file, also when the diagram is stored compressed (base64 of raw-deflated, URL-encoded XML)."""
+    import base64
+    import urllib.parse
+    import zlib
+    if root.tag == "mxGraphModel":
+        return root
+    dg = root.find(".//diagram") if root.tag != "diagram" else root
+    if dg is None:
+        raise ValueError("no <diagram> in this draw.io file")
+    m = dg.find("mxGraphModel")
+    if m is not None:
+        return m
+    if not (dg.text or "").strip():
+        raise ValueError("the draw.io diagram is empty")
+    try:
+        xml = urllib.parse.unquote(zlib.decompress(base64.b64decode(dg.text.strip()), -15).decode("utf-8"))
+    except Exception as e:                                   # a bad base64, zlib or utf-8 payload is all the same to the caller
+        raise ValueError(f"cannot read the compressed draw.io diagram: {e}") from e
+    return _xml_root(xml)
+
+
+def _plain(label: str) -> list:
+    """The lines of a draw.io label with any HTML removed."""
+    import html
+    s = re.sub(r"<br\s*/?>|</(div|p)>", "\n", label or "", flags=re.I)
+    s = html.unescape(re.sub(r"<[^>]+>", "", s))
+    return [x.strip() for x in s.splitlines() if x.strip()]
+
+
+_NAME_ROLE = (("sw", "switch"), ("fw", "firewall"), ("firewall", "firewall"), ("switch", "switch"), ("router", "router"), ("rtr", "router"), ("isp", "isp"),
+              ("internet", "internet"), ("wan", "internet"), ("olt", "olt"), ("bng", "bng"), ("srv", "server"), ("server", "server"), ("pc", "client"), ("host", "host"))
+
+
+def from_drawio(text: str) -> Imported:
+    """A draw.io (diagrams.net) file -> topology skeleton: every box is a node (first line of its label is the name, a second line that is a known role sets the role,
+    otherwise the role is guessed from the name), every connector between two boxes is a cable. An edge label like `eth0 - ge-0/0/1` names the two interfaces
+    (the first for the source box); otherwise interfaces are numbered. Addresses in labels are not imported."""
+    notes: list = []
+    top = _xml_root(text)
+    model = _drawio_model(top)
+    dg = top.find(".//diagram") if top.tag != "diagram" else top
+    cells = model.findall(".//mxCell")
+    verts = {c.get("id"): c for c in cells if c.get("vertex") == "1" and c.get("value") and _plain(c.get("value"))}
+    edges = [c for c in cells if c.get("edge") == "1"]
+    if not verts:
+        raise ValueError("no labelled boxes in this draw.io file")
+    b = _Builder(notes)
+    for cid, c in verts.items():
+        lines = _plain(c.get("value"))
+        role = lines[1].lower() if len(lines) > 1 and lines[1].lower() in _ROLES else None
+        if role is None:
+            low = lines[0].lower()
+            role = next((r for p, r in _NAME_ROLE if low.startswith(p)), "host")
+            notes.append(f"{lines[0]}: role {role!r} was guessed from its name (put the role on the second line of the label to set it)")
+        b.node(cid, lines[0], role)
+    used = 0
+    for e in edges:
+        s, t = e.get("source"), e.get("target")
+        if s not in verts or t not in verts:
+            notes.append(f"connector {e.get('id')}: not attached to two boxes; skipped")
+            continue
+        lab = " ".join(_plain(e.get("value")))
+        lab = re.sub(r"\s*\([^)]*\)\s*$", "", lab)
+        m = re.match(r"^(\S+)\s+-\s+(\S+)$", lab)
+        ia, ib = (m.group(1), m.group(2)) if m else (f"eth{len(b.nodes[s]['interfaces'])}", f"eth{len(b.nodes[t]['interfaces'])}")
+        b.link(s, ia, t, ib)
+        used += 1
+    for n in b.nodes.values():
+        if n["role"] == "switch":
+            for i in n["interfaces"]:
+                i.setdefault("mode", "access")
+                i.setdefault("vlan", 1)
+    notes.append("draw.io files carry no addresses or configuration: add them to the skeleton")
+    name = (dg.get("name") if dg is not None else None) or "imported-drawio"
+    return Imported(b.build({"name": _clean(name, re.compile(r"[^A-Za-z0-9_. -]"), "imported-drawio"), "description": "imported from a draw.io file"}), notes)
