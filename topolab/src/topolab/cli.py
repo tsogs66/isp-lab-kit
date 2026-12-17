@@ -688,8 +688,10 @@ def cmd_edit(a) -> int:
     from .edit import EditError, apply_edit
     try:
         op = json.loads(a.op)
+        if isinstance(op, list):                      # several edits at once: all or nothing
+            op = {"op": "batch", "ops": op}
         if not isinstance(op, dict):
-            raise ValueError("the edit must be a JSON object")
+            raise ValueError("the edit must be a JSON object or a list of them")
         text = open(a.file, encoding="utf-8").read()
         r = apply_edit(text, op)
     except (OSError, ValueError, EditError) as e:
@@ -1120,7 +1122,7 @@ def main(argv=None) -> int:
 
     s = sub.add_parser("edit", help="apply one validated edit to a topology.yaml (comments kept): add/remove a device or cable, set an interface or device field")
     s.add_argument("file")
-    s.add_argument("--op", required=True, help='JSON, e.g. \'{"op":"add_link","a":"pc:eth0","b":"sw"}\'; ops: add_node remove_node add_link remove_link set_interface set_node')
+    s.add_argument("--op", required=True, help='JSON, e.g. \'{"op":"add_link","a":"pc:eth0","b":"sw"}\'; ops: add_node remove_node rename_node add_link remove_link set_link set_interface set_node add_intent remove_intent add_acl remove_acl set_acl_default add_vlan remove_vlan; a JSON list applies several, all or nothing')
     s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
     s.set_defaults(fn=cmd_edit)
 

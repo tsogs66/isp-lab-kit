@@ -14,7 +14,10 @@ from .checks import validate
 from .loader import TopologyError, from_dict
 
 OPS = ("add_node", "remove_node", "add_link", "remove_link", "set_interface", "set_node",
-       "add_intent", "remove_intent", "add_acl", "remove_acl", "set_acl_default", "add_vlan", "remove_vlan")
+       "add_intent", "remove_intent", "add_acl", "remove_acl", "set_acl_default", "add_vlan", "remove_vlan",
+       "rename_node", "set_link", "batch")
+LINK_FIELDS = {"role": str, "vlan": int, "description": str, "latency_ms": float, "bandwidth_mbps": float}
+_FREE_TEXT = ("description", "comment", "purpose")
 INTENT_FIELDS = ("proto", "port", "max_rtt_ms", "min_bandwidth_mbps")
 ACL_FIELDS = ("src", "dst", "proto", "port", "comment", "log", "in_if", "out_if")
 VLAN_FIELDS = ("subnet", "gateway", "purpose")
@@ -99,11 +102,72 @@ def _endpoint(doc, ep: str, vlan=None):
     return nname, iname, created
 
 
+# fields whose bare value is a device name; elsewhere a bare value equal to a device name (a BGP relationship "peer", say) is left alone
+_BARE_KEYS = {"from", "to", "members", "servers", "bng", "node", "nodes", "switch", "olt", "router", "host", "gateway_node", "upstream"}
+
+
+def _ref(v: str, old: str, new: str, key=None) -> str:
+    """`old:interface` and the scenario form `node:old` become the new name; a bare `old` only under a field that holds device names."""
+    if v == old:
+        return new if key in _BARE_KEYS else v
+    if v.startswith(old + ":"):
+        return new + v[len(old):]
+    if v == "node:" + old:
+        return "node:" + new
+    return v
+
+
+def _rename(obj, old: str, new: str, key=None) -> int:
+    """Rewrite every reference to device `old` in the document: a bare value equal to it, or `old:interface`. Free text and unrelated `name` fields are left alone."""
+    n = 0
+    if isinstance(obj, dict):
+        for k in list(obj.keys()):
+            v = obj[k]
+            if isinstance(v, str):
+                if k in _FREE_TEXT or k == "name":
+                    continue
+                nv = _ref(v, old, new, k)
+                if nv != v:
+                    obj[k] = nv
+                    n += 1
+            else:
+                n += _rename(v, old, new, k)
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            if isinstance(v, str):
+                if key in _FREE_TEXT:
+                    continue
+                nv = _ref(v, old, new, key)
+                if nv != v:
+                    obj[i] = nv
+                    n += 1
+            else:
+                n += _rename(v, old, new, key)
+    return n
+
+
 def apply_edit(text: str, op: dict) -> EditResult:
     """Apply one edit (a dict with `op` and its arguments) to the YAML text. Raises EditError with a plain reason when it cannot be done."""
     kind = op.get("op")
     if kind not in OPS:
         raise EditError(f"unknown edit {kind!r}; use one of {', '.join(OPS)}")
+    if kind == "batch":
+        steps = op.get("ops")
+        if not isinstance(steps, list) or not steps or not all(isinstance(s, dict) for s in steps):
+            raise EditError("the batch edit needs 'ops': a non-empty list of edits")
+        if any(s.get("op") == "batch" for s in steps):
+            raise EditError("a batch cannot contain another batch")
+        cur, parts = text, []
+        for k, s in enumerate(steps, 1):
+            try:
+                r = apply_edit(cur, s)
+            except EditError as e:
+                raise EditError(f"step {k} ({s.get('op')}): {e}; nothing was changed") from e
+            cur = r.new_yaml
+            parts.append(r.summary)
+        before = {(d.level, d.code, d.message) for d in validate(from_dict(_load_dict(text)))}
+        after = {(d.level, d.code, d.message) for d in validate(from_dict(_load_dict(cur)))}
+        return EditResult(cur, f"{len(steps)} edits: " + "; ".join(parts), sorted(after - before), sorted(before - after))
     try:
         doc = _load(text)
     except PlanError as e:
@@ -249,6 +313,32 @@ def apply_edit(text: str, op: dict) -> EditResult:
                 raise EditError(f"no VLAN {op['id']}")
             vl.remove(hit[0])
             summary = f"removed VLAN {op['id']}"
+    elif kind == "rename_node":
+        _need(op, "node", "to")
+        n = _node(doc, op["node"])
+        if n is None:
+            raise EditError(f"no device called {op['node']!r}")
+        if _node(doc, op["to"]) is not None:
+            raise EditError(f"there is already a device called {op['to']!r}")
+        k = _rename(doc, op["node"], op["to"])
+        n["name"] = op["to"]
+        summary = f"renamed {op['node']} to {op['to']} ({k} reference(s) updated)"
+    elif kind == "set_link":
+        if not op.get("id") and not (op.get("a") and op.get("b")):
+            raise EditError("the set_link edit needs 'id', or 'a' and 'b'")
+        hit = [l for l in (links or []) if (op.get("id") and l.get("id") == op["id"]) or
+               (op.get("a") and {str(l["a"]), str(l["b"])} == {op["a"], op["b"]})]
+        if not hit:
+            raise EditError("no such cable")
+        for k, v in (op.get("set") or {}).items():
+            if k not in LINK_FIELDS:
+                raise EditError(f"cable field {k!r} cannot be set here; use one of {', '.join(LINK_FIELDS)}")
+            hit[0][k] = v
+        for k in op.get("unset") or []:
+            if k not in LINK_FIELDS:
+                raise EditError(f"cable field {k!r} cannot be unset here")
+            hit[0].pop(k, None)
+        summary = f"updated cable {hit[0].get('id') or str(hit[0]['a']) + ' - ' + str(hit[0]['b'])}"
     else:                                   # set_node
         _need(op, "node")
         n = _node(doc, op["node"])

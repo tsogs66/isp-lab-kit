@@ -168,3 +168,59 @@ def test_vlan_edits():
     assert not _names(r2.new_yaml, "vlans")
     with pytest.raises(EditError):
         apply_edit(BASE, {"op": "remove_vlan", "id": 99})
+
+
+def test_rename_node_keeps_every_example_consistent():
+    """Renaming a device in each shipped example must leave the diagnostics exactly as they were."""
+    import glob
+    import os
+    for f in sorted(glob.glob(os.path.join(os.path.dirname(__file__), "..", "examples", "*.topology.yaml"))):
+        text = open(f).read()
+        doc = yaml.safe_load(text)
+        for name in [n["name"] for n in doc["nodes"]]:
+            r = apply_edit(text, {"op": "rename_node", "node": name, "to": "zz-" + name})
+            # the same problems before and after: only the name (and so the order of names) inside a message changes
+            assert sorted((a, b) for a, b, _ in r.added) == sorted((a, b) for a, b, _ in r.removed), (os.path.basename(f), name, r.added, r.removed)
+            assert "zz-" + name in [n["name"] for n in yaml.safe_load(r.new_yaml)["nodes"]]
+
+
+def test_rename_refusals_and_comments():
+    r = apply_edit(BASE, {"op": "rename_node", "node": "fw", "to": "edge"})
+    assert "edge:lan" in r.new_yaml and "fw" not in r.new_yaml.replace("# edge firewall", "") and "# edge firewall" in r.new_yaml
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "rename_node", "node": "fw", "to": "sw"})
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "rename_node", "node": "nope", "to": "x"})
+
+
+def test_set_link_and_batch():
+    r = apply_edit(BASE, {"op": "set_link", "id": "L1", "set": {"bandwidth_mbps": 1000, "latency_ms": 0.5, "role": "uplink"}})
+    lk = yaml.safe_load(r.new_yaml)["links"][0]
+    assert lk["bandwidth_mbps"] == 1000 and lk["role"] == "uplink"
+    r = apply_edit(r.new_yaml, {"op": "set_link", "a": "sw:p1", "b": "fw:lan", "unset": ["role"]})
+    assert "role" not in yaml.safe_load(r.new_yaml)["links"][0]
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "set_link", "id": "L1", "set": {"a": "x"}})
+    ops = [{"op": "add_node", "name": "sw2", "role": "switch"}, {"op": "add_link", "a": "sw:p9", "b": "sw2"},
+           {"op": "add_intent", "name": "pc-fw", "from": "pc", "to": "fw"}]
+    b = apply_edit(BASE, {"op": "batch", "ops": ops})
+    d = yaml.safe_load(b.new_yaml)
+    assert any(n["name"] == "sw2" for n in d["nodes"]) and d["intents"][0]["name"] == "pc-fw" and b.summary.startswith("3 edits")
+    with pytest.raises(EditError, match="step 2"):
+        apply_edit(BASE, {"op": "batch", "ops": [ops[0], {"op": "add_link", "a": "ghost", "b": "sw2"}]})
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "batch", "ops": []})
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "batch", "ops": [{"op": "batch", "ops": ops}]})
+
+
+def test_cli_list_is_a_batch(tmp_path):
+    import json
+    from topolab.cli import main
+    f = tmp_path / "t.yaml"
+    f.write_text(BASE)
+    ops = json.dumps([{"op": "add_node", "name": "sw2", "role": "switch"}, {"op": "rename_node", "node": "sw2", "to": "sw-b"}])
+    assert main(["edit", str(f), "--op", ops, "-w"]) == 0 and "sw-b" in f.read_text() and "sw2" not in f.read_text()
+    before = f.read_text()
+    bad = json.dumps([{"op": "add_node", "name": "x", "role": "switch"}, {"op": "remove_node", "node": "ghost"}])
+    assert main(["edit", str(f), "--op", bad, "-w"]) == 2 and f.read_text() == before
