@@ -22,7 +22,7 @@ INTENT_FIELDS = ("proto", "port", "max_rtt_ms", "min_bandwidth_mbps")
 ACL_FIELDS = ("src", "dst", "proto", "port", "comment", "log", "in_if", "out_if")
 VLAN_FIELDS = ("subnet", "gateway", "purpose")
 IFACE_FIELDS = {"addresses": list, "mode": str, "vlan": int, "native": int, "allowed": None, "shutdown": bool, "ospf_cost": int, "ospf_network": str,
-                "ospf_priority": int, "mtu": int, "vips": list, "description": str}
+                "ospf_priority": int, "mtu": int, "vips": list, "description": str, "lag_mode": str, "lacp_rate": str}
 NODE_FIELDS = {"gateway": str, "gateway6": str, "role": str, "description": str}
 
 

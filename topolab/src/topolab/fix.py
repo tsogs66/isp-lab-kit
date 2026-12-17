@@ -63,6 +63,33 @@ def _candidates(text: str, topo, diags) -> list:
             if sp and li.link.bandwidth_mbps > min(sp):
                 out.append(("L2-BW-SPEED", f"set the bandwidth of {li.id} to the {min(sp)} Mbit/s its slower port runs at",
                             {"op": "set_link", "id": li.id, "set": {"bandwidth_mbps": min(sp)}}))
+    seen_pairs = set()
+    for d in diags:
+        if d.code == "L2-LAG-MODE":
+            m = re.match(r"(\S+):(\S+) is (\S+) but (\S+):(\S+) is (\S+)$", d.message)
+            if m and frozenset(((m[1], m[2]), (m[4], m[5]))) not in seen_pairs:
+                seen_pairs.add(frozenset(((m[1], m[2]), (m[4], m[5]))))
+                out.append(("L2-LAG-MODE", f"make {m[4]}:{m[5]} {m[3]} like {m[1]}:{m[2]}", {"op": "set_interface", "node": m[4], "name": m[5], "set": {"lag_mode": m[3]}}))
+        elif d.code == "L2-LAG-LACP-RATE":
+            m = re.match(r"(\S+):(\S+) sends LACPDUs (\S+) but (\S+):(\S+) sends them (\S+):", d.message)
+            if m:
+                slow = (m[1], m[2]) if m[3] == "slow" else (m[4], m[5])
+                out.append(("L2-LAG-LACP-RATE", f"set {slow[0]}:{slow[1]} to fast LACPDUs like its peer", {"op": "set_interface", "node": slow[0], "name": slow[1], "set": {"lacp_rate": "fast"}}))
+        elif d.code == "INT-SELF":
+            m = re.match(r"intent (.+?): from and to are the same", d.message)
+            if m:
+                out.append(("INT-SELF", f"remove intent {m[1]} (it tests a device against itself)", {"op": "remove_intent", "name": m[1]}))
+        elif d.code == "INT-DUP-PAIR":
+            m = re.match(r"intents (.+?) and (.+?) test the same thing", d.message)
+            if m:
+                out.append(("INT-DUP-PAIR", f"remove intent {m[2]} (it repeats {m[1]})", {"op": "remove_intent", "name": m[2]}))
+    shadow = []
+    for d in diags:
+        m = re.match(r"(\S+): rule #(\d+) .*already matches everything it would", d.message) if d.code == "ACL-SHADOWED" else None
+        if m:
+            shadow.append((m[1], int(m[2]) - 1))
+    for node, idx in sorted(shadow, key=lambda t: (t[0], -t[1])):      # highest index first, so removing one never shifts the next
+        out.append(("ACL-SHADOWED", f"{node}: remove ACL rule #{idx + 1}, which an earlier rule already covers", {"op": "remove_acl", "node": node, "index": idx}))
     if "ACL-PORT-PROTO" in codes:
         for n in topo.nodes:
             for i, r in enumerate(n.acl):
