@@ -13,7 +13,11 @@ from .addplan import PlanError, _dump, _ensure_list, _flow, _iface, _load, _node
 from .checks import validate
 from .loader import TopologyError, from_dict
 
-OPS = ("add_node", "remove_node", "add_link", "remove_link", "set_interface", "set_node")
+OPS = ("add_node", "remove_node", "add_link", "remove_link", "set_interface", "set_node",
+       "add_intent", "remove_intent", "add_acl", "remove_acl", "set_acl_default", "add_vlan", "remove_vlan")
+INTENT_FIELDS = ("proto", "port", "max_rtt_ms", "min_bandwidth_mbps")
+ACL_FIELDS = ("src", "dst", "proto", "port", "comment", "log", "in_if", "out_if")
+VLAN_FIELDS = ("subnet", "gateway", "purpose")
 IFACE_FIELDS = {"addresses": list, "mode": str, "vlan": int, "native": int, "allowed": None, "shutdown": bool, "ospf_cost": int, "ospf_network": str,
                 "ospf_priority": int, "mtu": int, "vips": list, "description": str}
 NODE_FIELDS = {"gateway": str, "gateway6": str, "role": str, "description": str}
@@ -169,6 +173,82 @@ def apply_edit(text: str, op: dict) -> EditResult:
                 raise EditError(f"interface field {k!r} cannot be unset here")
             i.pop(k, None)
         summary = f"updated {op['node']}:{op['name']}"
+    elif kind in ("add_intent", "remove_intent"):
+        ints = doc.get("intents")
+        if kind == "add_intent":
+            _need(op, "name", "from", "to")
+            if any(i.get("name") == op["name"] for i in ints or []):
+                raise EditError(f"there is already an intent called {op['name']!r}")
+            it = {"name": op["name"], "from": op["from"], "to": op["to"], "expect": op.get("expect") or "reachable"}
+            for k in INTENT_FIELDS:
+                if op.get(k) not in (None, ""):
+                    it[k] = op[k]
+            if ints is None:
+                doc["intents"] = ints = CommentedSeq()
+            ints.append(_flow(it))
+            summary = f"added intent {op['name']}: {op['from']} -> {op['to']} ({it['expect']})"
+        else:
+            _need(op, "name")
+            hit = [i for i in ints or [] if i.get("name") == op["name"]]
+            if not hit:
+                raise EditError(f"no intent called {op['name']!r}")
+            ints.remove(hit[0])
+            summary = f"removed intent {op['name']}"
+    elif kind in ("add_acl", "remove_acl", "set_acl_default"):
+        _need(op, "node")
+        n = _node(doc, op["node"])
+        if n is None:
+            raise EditError(f"no device called {op['node']!r}")
+        if kind == "set_acl_default":
+            _need(op, "default")
+            n["acl_default"] = op["default"]
+            summary = f"{op['node']}: default ACL action is now {op['default']}"
+        elif kind == "add_acl":
+            _need(op, "action")
+            rule = {"action": op["action"]}
+            for k in ACL_FIELDS:
+                if op.get(k) not in (None, ""):
+                    rule[k] = op[k]
+            acl = _ensure_list(n, "acl")
+            pos = op.get("position")
+            if pos is None or int(pos) >= len(acl):
+                acl.append(_flow(rule))
+            else:
+                acl.insert(max(int(pos), 0), _flow(rule))
+            summary = f"{op['node']}: added ACL rule {op['action']} {rule.get('src', 'any')} -> {rule.get('dst', 'any')}"
+        else:
+            acl = n.get("acl") or []
+            try:
+                idx = int(op["index"])
+                if not 0 <= idx < len(acl):
+                    raise IndexError
+            except (KeyError, TypeError, ValueError, IndexError):
+                raise EditError(f"the remove_acl edit needs 'index' between 0 and {len(acl) - 1}") from None
+            acl.pop(idx)
+            if not acl:
+                n.pop("acl", None)
+            summary = f"{op['node']}: removed ACL rule {idx}"
+    elif kind in ("add_vlan", "remove_vlan"):
+        vl = doc.get("vlans")
+        if kind == "add_vlan":
+            _need(op, "id", "name")
+            if any(int(v.get("id")) == int(op["id"]) for v in vl or []):
+                raise EditError(f"VLAN {op['id']} already exists")
+            v = {"id": int(op["id"]), "name": op["name"]}
+            for k in VLAN_FIELDS:
+                if op.get(k) not in (None, ""):
+                    v[k] = op[k]
+            if vl is None:
+                doc["vlans"] = vl = CommentedSeq()
+            vl.append(_flow(v))
+            summary = f"added VLAN {op['id']} {op['name']}"
+        else:
+            _need(op, "id")
+            hit = [v for v in vl or [] if int(v.get("id")) == int(op["id"])]
+            if not hit:
+                raise EditError(f"no VLAN {op['id']}")
+            vl.remove(hit[0])
+            summary = f"removed VLAN {op['id']}"
     else:                                   # set_node
         _need(op, "node")
         n = _node(doc, op["node"])
