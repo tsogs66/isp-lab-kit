@@ -166,6 +166,17 @@ def edit(text: str, op: dict) -> dict:
     return {"ok": True, "yaml": r.new_yaml, "summary": r.summary, "added": [list(x) for x in r.added], "removed": [list(x) for x in r.removed]}
 
 
+def fixes(text: str) -> dict:
+    """Suggested fixes for some of the problems in the topology, each as an edit for /api/edit that has been tried and clears its problem."""
+    from .edit import EditError
+    from .fix import suggest_fixes
+    try:
+        fx = suggest_fixes(text)
+    except EditError as e:
+        return {"ok": False, "error": str(e)}
+    return {"ok": True, "fixes": [{"code": f.code, "title": f.title, "op": f.op, "clears": f.clears, "adds": f.adds} for f in fx]}
+
+
 def config(text: str, node: str = "", vendor: str = "") -> dict:
     """Native router/firewall config for one node (first router/firewall/bng when node is empty), plus the choices for the UI."""
     from . import nativecfg

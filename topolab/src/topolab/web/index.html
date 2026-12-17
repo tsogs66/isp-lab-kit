@@ -791,6 +791,7 @@ async function openEdit(msg){
   if(!t.nodes){alert('Fix the YAML first');return}
   const names=t.nodes.map(n=>n.name),opt=a=>a.map(x=>`<option>${esc(x)}</option>`).join(''),links=t.links.map(l=>l.id);
   $('ef').innerHTML=`<b>Edit the topology</b> <span class="mut">one step at a time; comments in the YAML are kept</span><div id="eMsg" style="margin:8px 0">${msg||''}</div>
+  <div id="eFix"></div>
   <h3>Connect two devices</h3><div class="row"><select id="eA">${opt(names)}</select><input id="eAi" placeholder="interface (auto)" size="12"> ↔ <select id="eB">${opt(names)}</select><input id="eBi" placeholder="interface (auto)" size="12"><button id="eCon" class="on">Connect</button></div>
   <h3>Set an interface</h3><div class="row"><select id="eN">${opt(names)}</select><select id="eI"></select><input id="eAd" placeholder="addresses, comma separated" size="28"><input id="eV" placeholder="VLAN" size="5"><button id="eSet" class="on">Apply</button></div>
   <h3>Intent (a connectivity requirement)</h3><div class="row"><input id="iN" placeholder="name" size="12"><select id="iF">${opt(names)}</select> → <select id="iT">${opt(names)}</select><select id="iX"><option>reachable</option><option>unreachable</option></select><select id="iP"><option value="">any</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="iPt" placeholder="port" size="5"><button id="iAdd" class="on">Add intent</button></div>
@@ -818,6 +819,9 @@ async function openEdit(msg){
   $('vDel').onclick=()=>doEdit({op:'remove_vlan',id:$('vI').value.trim()});
   $('rGo').onclick=()=>{if($('rT').value.trim())doEdit({op:'rename_node',node:$('rN').value,to:$('rT').value.trim()})};
   $('lSet').onclick=()=>{const s={};if($('lB').value.trim())s.bandwidth_mbps=+$('lB').value;if($('lL').value.trim())s.latency_ms=+$('lL').value;if($('lK').value&&Object.keys(s).length)doEdit({op:'set_link',id:$('lK').value,set:s})};
+  post('/api/fixes',{yaml:ed.value}).then(f=>{if(!f.ok||!f.fixes.length||!$('eFix'))return;
+    $('eFix').innerHTML='<h3>Suggested fixes</h3>'+f.fixes.map((x,i)=>`<div class="row"><span class="mut">${esc(x.code)}</span> ${esc(x.title)} <button data-fix="${i}" class="on">Apply</button></div>`).join('');
+    $('eFix').querySelectorAll('button').forEach(b=>b.onclick=()=>doEdit(f.fixes[+b.dataset.fix].op))});
   $('eClose').onclick=()=>$('edt').style.display='none';
   $('edt').style.display='flex';
 }
