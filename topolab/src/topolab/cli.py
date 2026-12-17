@@ -710,6 +710,48 @@ def cmd_edit(a) -> int:
     return 0
 
 
+def cmd_fix(a) -> int:
+    from .edit import EditError, apply_edit
+    from .fix import combine, suggest_fixes
+    try:
+        text = open(a.file, encoding="utf-8").read()
+        fx = suggest_fixes(text)
+    except (OSError, EditError) as e:
+        print(f"fix failed: {e}", file=sys.stderr)
+        return 2
+    if not fx:
+        print("no fixes to suggest (only some problems have one: undefined VLANs, MTU and bandwidth mismatches, an ACL port without a protocol)", file=sys.stderr)
+        return 0
+    for k, f in enumerate(fx, 1):
+        print(f"{k}. [{f.code}] {f.title}")
+    if not a.apply:
+        print(f"apply with: topolab fix {a.file} --apply 1 [-w]  (a number, a list like 1,3, or all)", file=sys.stderr)
+        return 0
+    try:
+        picks = list(range(len(fx))) if a.apply == "all" else [int(x) - 1 for x in a.apply.split(",")]
+        if any(not 0 <= p < len(fx) for p in picks):
+            raise ValueError
+    except ValueError:
+        print(f"--apply takes a number from 1 to {len(fx)}, a list like 1,3, or all", file=sys.stderr)
+        return 2
+    try:
+        r = apply_edit(text, combine([fx[p].op for p in picks]))
+    except EditError as e:
+        print(f"fix failed: {e}", file=sys.stderr)
+        return 2
+    print(r.summary, file=sys.stderr)
+    for lv, code, msg in r.removed:
+        print(f"  fixed {lv.upper():7} {code}: {msg}", file=sys.stderr)
+    for lv, code, msg in r.added:
+        print(f"  new   {lv.upper():7} {code}: {msg}", file=sys.stderr)
+    if a.write:
+        open(a.file, "w", encoding="utf-8").write(r.new_yaml)
+        print(f"written: {a.file}", file=sys.stderr)
+    else:
+        print(r.new_yaml, end="")
+    return 0
+
+
 def cmd_catalog(a) -> int:
     from .catalog import TEMPLATES
     for t in TEMPLATES.values():
@@ -1125,6 +1167,12 @@ def main(argv=None) -> int:
     s.add_argument("--op", required=True, help='JSON, e.g. \'{"op":"add_link","a":"pc:eth0","b":"sw"}\'; ops: add_node remove_node rename_node add_link remove_link set_link set_interface set_node add_intent remove_intent add_acl remove_acl set_acl_default add_vlan remove_vlan; a JSON list applies several, all or nothing')
     s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
     s.set_defaults(fn=cmd_edit)
+
+    s = sub.add_parser("fix", help="suggest fixes for the problems that have one (undefined VLANs, MTU and bandwidth mismatches, ACL port without protocol); --apply picks them")
+    s.add_argument("file")
+    s.add_argument("--apply", help="which suggestions to apply: a number, a list like 1,3, or all")
+    s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
+    s.set_defaults(fn=cmd_fix)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")

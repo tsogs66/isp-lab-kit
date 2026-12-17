@@ -105,6 +105,8 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                     if not isinstance(spec, dict):
                         return self._send(400, b'{"error":"spec must be an object"}')
                     res = webapi.plan_add(text, spec)
+                elif self.path == "/api/fixes":
+                    res = webapi.fixes(text)
                 elif self.path == "/api/edit":
                     op = req.get("op")
                     if not isinstance(op, dict):

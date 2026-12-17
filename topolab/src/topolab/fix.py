@@ -1,0 +1,94 @@
+"""Suggested fixes for some of the problems `validate` reports, as edits for `topolab edit` / the Edit dialog.
+
+A fix is only offered when applying it really clears a problem of the code it targets and adds no new error: each candidate is run through
+`apply_edit` first, so a suggestion is never worse than the file it started from. Nothing is written here; the caller applies the edit it picks.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+import yaml
+
+from .checks import validate
+from .edit import EditError, apply_edit
+from .loader import TopologyError, from_dict
+from .net import Net
+
+
+@dataclass
+class Fix:
+    code: str              # the problem this clears
+    title: str             # what the fix does, in one line
+    op: dict               # the edit to apply (an `apply_edit` operation)
+    clears: list = field(default_factory=list)    # problems the edit removes: (level, code, message)
+    adds: list = field(default_factory=list)      # problems it adds (never an error)
+
+
+def _plain(text: str) -> dict:
+    import yaml
+    return yaml.safe_load(text)
+
+
+def combine(ops: list) -> dict:
+    """One edit that applies the given ones in order, all or nothing (a fix that is itself a batch is flattened)."""
+    flat = []
+    for o in ops:
+        flat.extend(o["ops"] if o.get("op") == "batch" else [o])
+    return flat[0] if len(flat) == 1 else {"op": "batch", "ops": flat}
+
+
+def _candidates(text: str, topo, diags) -> list:
+    """(code, title, op) for every fix that might clear a reported problem."""
+    out, codes = [], {d.code for d in diags}
+    net = Net(topo)
+    if "L2-VLAN-UNDEFINED" in codes:
+        seen = set()
+        for d in diags:
+            m = re.match(r"VLAN (\d+) is used but not defined", d.message) if d.code == "L2-VLAN-UNDEFINED" else None
+            if m and int(m.group(1)) not in seen:
+                seen.add(int(m.group(1)))
+                v = int(m.group(1))
+                out.append(("L2-VLAN-UNDEFINED", f"define VLAN {v} (name vlan{v})", {"op": "add_vlan", "id": v, "name": f"vlan{v}"}))
+    for li in net.links:
+        if not li.resolved:
+            continue
+        ea, eb = net.eff(li.a_node, li.a_if), net.eff(li.b_node, li.b_if)
+        if "L2-MTU" in codes and ea.mtu != eb.mtu and net.iface(li.a_node, li.a_if) and net.iface(li.b_node, li.b_if):
+            low, hi = ((li.a_node, li.a_if, ea.mtu), (li.b_node, li.b_if, eb.mtu)) if ea.mtu < eb.mtu else ((li.b_node, li.b_if, eb.mtu), (li.a_node, li.a_if, ea.mtu))
+            out.append(("L2-MTU", f"raise the MTU of {low[0]}:{low[1]} from {low[2]} to {hi[2]} to match {hi[0]}:{hi[1]}",
+                        {"op": "set_interface", "node": low[0], "name": low[1], "set": {"mtu": hi[2]}}))
+        if "L2-BW-SPEED" in codes and li.link.bandwidth_mbps is not None:
+            sp = [x for x in (net.iface(li.a_node, li.a_if).speed, net.iface(li.b_node, li.b_if).speed) if x]
+            if sp and li.link.bandwidth_mbps > min(sp):
+                out.append(("L2-BW-SPEED", f"set the bandwidth of {li.id} to the {min(sp)} Mbit/s its slower port runs at",
+                            {"op": "set_link", "id": li.id, "set": {"bandwidth_mbps": min(sp)}}))
+    if "ACL-PORT-PROTO" in codes:
+        for n in topo.nodes:
+            for i, r in enumerate(n.acl):
+                if r.port is not None and r.proto is None:
+                    rule = {k: v for k, v in r.model_dump(exclude_none=True).items() if k not in ("proto",) and not (k == "log" and not v)
+                            and not (k in ("src", "dst") and v == "any")}
+                    out.append(("ACL-PORT-PROTO", f"{n.name}: rule #{i + 1} has port {r.port} but no protocol: make it tcp",
+                                {"op": "batch", "ops": [{"op": "remove_acl", "node": n.name, "index": i},
+                                                        {"op": "add_acl", "node": n.name, "position": i, **rule, "proto": "tcp"}]}))
+    return out
+
+
+def suggest_fixes(text: str) -> list[Fix]:
+    """Fixes for the problems in `text` that this module knows how to clear. Raises EditError when the text is not a valid topology."""
+    try:
+        topo = from_dict(_plain(text))
+    except (TopologyError, TypeError, AttributeError, ValueError, yaml.YAMLError) as e:
+        raise EditError(f"the topology is not valid, so no fixes can be suggested: {e}") from e
+    diags = validate(topo)
+    fixes = []
+    for code, title, op in _candidates(text, topo, diags):
+        try:
+            r = apply_edit(text, op)
+        except EditError:
+            continue
+        if not any(x[1] == code for x in r.removed) or any(x[0] == "error" for x in r.added):
+            continue
+        fixes.append(Fix(code, title, op, [list(x) for x in r.removed], [list(x) for x in r.added]))
+    return fixes
