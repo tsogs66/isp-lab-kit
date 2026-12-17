@@ -492,11 +492,12 @@ def _check_stp_ports(net: Net, res) -> list[D]:
         on_edge |= {(e.a, e.a_port), (e.b, e.b_port)}
     for n in net.nodes.values():
         s = n.stp
-        named = [(k, p) for k, lst in (("port_cost", list(s.port_cost)), ("root_guard", s.root_guard), ("bpdu_guard", s.bpdu_guard), ("edge_ports", s.edge_ports)) for p in lst]
+        named = [(k, p) for k, lst in (("port_cost", list(s.port_cost)), ("root_guard", s.root_guard), ("bpdu_guard", s.bpdu_guard), ("edge_ports", s.edge_ports),
+                                          ("port_priority", list(s.port_priority)), ("loop_guard", s.loop_guard), ("udld", s.udld)) for p in lst]
         if not named:
             continue
         if not (s.enabled and net.bridging(n.name)):
-            out.append(D("warning", "STP-PORT-NO-STP", f"{n.name}: per-port STP settings (port_cost, root_guard, bpdu_guard, edge_ports) are set but STP is not enabled on this bridge, so they do nothing", n.name))
+            out.append(D("warning", "STP-PORT-NO-STP", f"{n.name}: per-port STP settings (port_cost, port_priority, root_guard, loop_guard, bpdu_guard, udld, edge_ports) are set but STP is not enabled on this bridge, so they do nothing", n.name))
             continue
         for kind, port in named:
             i = net.iface(n.name, port)
@@ -513,8 +514,18 @@ def _check_stp_ports(net: Net, res) -> list[D]:
             if kind == "root_guard" and any(inst.root_ports and inst.root_ports.get(n.name) == port for inst in res.instances):
                 out.append(D("error", "STP-ROOT-GUARD-ROOT-PORT", f"{n.name}:{port} has root guard but is this bridge's path to the root: root guard would block it and cut {n.name} off. "
                              "Put root guard on the ports that face away from the root", n.name))
-            if kind == "port_cost" and (n.name, port) not in on_edge:
-                out.append(D("info", "STP-PORT-COST-UNUSED", f"{n.name}:{port} has a port_cost but is not on a link between two bridges, so it never changes the tree", n.name))
+            if kind == "loop_guard":
+                if port in s.root_guard:
+                    out.append(D("error", "STP-GUARD-CONFLICT", f"{n.name}:{port} has both root guard and loop guard: they exclude each other (root guard is for ports facing away from the root, "
+                                 "loop guard for the port toward it)", n.name))
+                useful = any((inst.root_ports and inst.root_ports.get(n.name) == port) or any(b[1] == n.name and b[2] == port for b in inst.blocked) for inst in res.instances)
+                if not useful and (n.name, port) in on_edge:
+                    out.append(D("info", "STP-LOOP-GUARD-DESIGNATED", f"{n.name}:{port} has loop guard but is neither this bridge's root port nor a blocked (alternate) port, so it does nothing today. "
+                                 "Loop guard protects the ports a bridge would use to reach the root", n.name))
+            if kind == "udld" and peers.get((n.name, port)) and not toward:
+                out.append(D("info", "STP-UDLD-HOST-PORT", f"{n.name}:{port} runs UDLD but faces no STP bridge ({', '.join(sorted(set(peers[(n.name, port)])))}): UDLD only helps on links between switches", n.name))
+            if kind in ("port_cost", "port_priority") and (n.name, port) not in on_edge:
+                out.append(D("info", "STP-PORT-COST-UNUSED", f"{n.name}:{port} has a {kind} but is not on a link between two bridges, so it never changes the tree", n.name))
     return out
 
 

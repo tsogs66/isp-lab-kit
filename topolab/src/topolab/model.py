@@ -202,6 +202,19 @@ class StpConfig(Base):
                                   "letting a customer or edge switch become root. Use it on ports facing switches you do not control")
     bpdu_guard: list[str] = Field(default_factory=list, description="ports with BPDU guard: the port shuts down if it ever receives a BPDU. Use it on host-facing edge ports")
     edge_ports: list[str] = Field(default_factory=list, description="edge ports (portfast): forward at once without waiting for STP. Never use one toward another switch")
+    port_priority: dict[str, int] = Field(default_factory=dict, description="per-port priority (port name -> 0 to 240, multiples of 16, default 128). Chooses between parallel links of equal cost "
+                                          "to the same neighbour: the link whose port on the upstream bridge has the lower number carries the traffic, the other is blocked")
+    loop_guard: list[str] = Field(default_factory=list, description="ports with loop guard: a root or alternate port that stops receiving BPDUs goes to a loop-inconsistent state "
+                                  "instead of forwarding. Use it on ports toward the root, never together with root guard")
+    udld: list[str] = Field(default_factory=list, description="ports with UDLD (aggressive): a one-way fibre or copper link is detected and the port shut down before it can form a loop")
+
+    @field_validator("port_priority")
+    @classmethod
+    def _pprio(cls, v):
+        for k, c in v.items():
+            if not 0 <= c <= 240 or c % 16:
+                raise ValueError(f"port_priority {k}: {c} must be a multiple of 16 from 0 to 240")
+        return v
 
     @field_validator("port_cost")
     @classmethod
