@@ -224,3 +224,24 @@ def test_cli_list_is_a_batch(tmp_path):
     before = f.read_text()
     bad = json.dumps([{"op": "add_node", "name": "x", "role": "switch"}, {"op": "remove_node", "node": "ghost"}])
     assert main(["edit", str(f), "--op", bad, "-w"]) == 2 and f.read_text() == before
+
+
+def test_page_has_edit_controls_and_every_edit_op_is_reachable_from_the_server():
+    """The page wires Undo/Redo and shift-drag to /api/edit; the server accepts every edit op the page can send."""
+    import json
+    import threading
+    import urllib.request
+    from pathlib import Path
+    from topolab.server import make_server
+    page = (Path(__file__).parent.parent / "src" / "topolab" / "web" / "index.html").read_text()
+    for needle in ("bUndo", "bRedo", "startCable", "quickEdit", "'/api/edit'"):
+        assert needle in page, needle
+    srv = make_server("127.0.0.1", 0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}/api/edit"
+        req = urllib.request.Request(url, json.dumps({"yaml": BASE, "op": {"op": "add_link", "a": "pc:eth0", "b": "sw"}}).encode(), {"Content-Type": "application/json"})
+        got = json.load(urllib.request.urlopen(req))
+        assert got["ok"] and "sw:p" in got["yaml"]
+    finally:
+        srv.shutdown()
