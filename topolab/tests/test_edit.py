@@ -119,3 +119,52 @@ def test_edit_in_webapi_cli_and_server(tmp_path, capsys):
     assert main(["edit", str(f), "--op", op]) == 0 and f.read_text() == base          # no -w: file untouched
     assert main(["edit", str(f), "--op", op, "-w"]) == 0 and "10.1.0.9/24" in f.read_text()
     assert main(["edit", str(f), "--op", "[1]"]) == 2
+
+
+def _names(y, key):
+    return [x for x in (yaml.safe_load(y).get(key) or [])]
+
+
+def test_intent_edits():
+    r = apply_edit(BASE, {"op": "add_intent", "name": "lan-wan", "from": "fw", "to": "pc", "expect": "unreachable", "proto": "tcp", "port": 22})
+    it = _names(r.new_yaml, "intents")[0]
+    assert it["from"] == "fw" and it["expect"] == "unreachable" and it["port"] == 22
+    with pytest.raises(EditError):
+        apply_edit(r.new_yaml, {"op": "add_intent", "name": "lan-wan", "from": "fw", "to": "pc"})      # duplicate name
+    bad = apply_edit(BASE, {"op": "add_intent", "name": "x", "from": "fw", "to": "ghost"})              # unknown device: allowed, reported
+    assert [x[1] for x in bad.added] == ["INT-NODE"]
+    r2 = apply_edit(r.new_yaml, {"op": "remove_intent", "name": "lan-wan"})
+    assert not _names(r2.new_yaml, "intents")
+    assert "# the office" in r2.new_yaml and "# edge firewall" in r2.new_yaml
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "remove_intent", "name": "nope"})
+
+
+def test_acl_edits():
+    r = apply_edit(BASE, {"op": "add_acl", "node": "fw", "action": "deny", "src": "10.1.0.0/24", "dst": "10.0.0.0/24", "proto": "tcp", "port": 23, "comment": "no telnet"})
+    r = apply_edit(r.new_yaml, {"op": "add_acl", "node": "fw", "action": "permit", "position": 0, "dst": "10.0.0.0/24"})
+    acl = next(n for n in _names(r.new_yaml, "nodes") if n["name"] == "fw")["acl"]
+    assert [a["action"] for a in acl] == ["permit", "deny"] and acl[1]["port"] == 23
+    r = apply_edit(r.new_yaml, {"op": "set_acl_default", "node": "fw", "default": "deny"})
+    assert next(n for n in _names(r.new_yaml, "nodes") if n["name"] == "fw")["acl_default"] == "deny"
+    r = apply_edit(r.new_yaml, {"op": "remove_acl", "node": "fw", "index": 0})
+    assert len(next(n for n in _names(r.new_yaml, "nodes") if n["name"] == "fw")["acl"]) == 1
+    with pytest.raises(EditError):
+        apply_edit(r.new_yaml, {"op": "remove_acl", "node": "fw", "index": 5})
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "add_acl", "node": "fw", "action": "deny", "src": "not-an-ip"})
+    warn = apply_edit(BASE, {"op": "add_acl", "node": "fw", "action": "deny", "port": 80})             # a port needs a protocol: reported
+    assert [x[1] for x in warn.added] == ["ACL-PORT-PROTO"]
+
+
+def test_vlan_edits():
+    r = apply_edit(BASE, {"op": "add_vlan", "id": 20, "name": "guests", "subnet": "10.20.0.0/24"})
+    assert _names(r.new_yaml, "vlans")[0]["id"] == 20
+    with pytest.raises(EditError):
+        apply_edit(r.new_yaml, {"op": "add_vlan", "id": 20, "name": "again"})
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "add_vlan", "id": 5000, "name": "bad"})
+    r2 = apply_edit(r.new_yaml, {"op": "remove_vlan", "id": 20})
+    assert not _names(r2.new_yaml, "vlans")
+    with pytest.raises(EditError):
+        apply_edit(BASE, {"op": "remove_vlan", "id": 99})
