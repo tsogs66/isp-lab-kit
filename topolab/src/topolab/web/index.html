@@ -39,8 +39,8 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 </style></head><body>
 <header><h1>topolab</h1>
 <button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
-<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bEdit" title="connect devices, remove a device or cable, set an interface address">Edit…</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
-<span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it</span><button id="bClear">Clear failures</button><span id="status">…</span>
+<button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bUndo" title="undo the last edit made with Edit… or shift-drag" disabled>↶</button><button id="bRedo" title="redo" disabled>↷</button><button id="bEdit" title="connect devices, remove a device or cable, set an interface address">Edit…</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
+<span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it; shift-drag between two devices to cable them</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
 <main><section id="left"><div id="err"></div><textarea id="ed" spellcheck="false"></textarea></section>
 <section id="right"><div id="dia"></div><div id="lower"><div id="tabs"></div><div id="body"></div></div></section></main>
@@ -199,8 +199,25 @@ function drawDiagram(){
       `<rect x="${p.x-52}" y="${p.y-17}" width="104" height="34" rx="${n.role=='switch'||n.role=='olt'?4:15}" fill="${down?'#3a1620':'#16212d'}" stroke="${stroke}" stroke-width="${down||n.severity?2.5:1.5}" ${down?'stroke-dasharray="5 3"':''}/>`+
       `<text x="${p.x}" y="${p.y-2}" text-anchor="middle" style="font-weight:600">${esc(n.name)}</text><text x="${p.x}" y="${p.y+11}" text-anchor="middle" style="font-size:9px;fill:#8aa0b5">${esc(n.role)}${n.stp?' · stp':''}</text></g>`});
   $('dia').innerHTML=s+'</svg>';
-  $('dia').querySelectorAll('.n').forEach(g=>g.onclick=()=>toggle('node:'+g.dataset.n));
+  $('dia').querySelectorAll('.n').forEach(g=>{g.onclick=e=>{if(!e.shiftKey)toggle('node:'+g.dataset.n)};g.onpointerdown=e=>startCable(e,g)});
   $('dia').querySelectorAll('.l').forEach(g=>g.onclick=()=>toggle('link:'+g.dataset.id));
+}
+// shift-drag from one device to another cables them (an edit through /api/edit; Undo reverts it)
+function startCable(e,g){
+  if(!e.shiftKey||e.button)return;
+  e.preventDefault();e.stopPropagation();
+  const svg=$('dia').querySelector('svg'),r=svg.getBoundingClientRect(),from=g.dataset.n,p=layout().pos[from];
+  const ln=document.createElementNS('http://www.w3.org/2000/svg','line');
+  ln.setAttribute('x1',p.x);ln.setAttribute('y1',p.y);ln.setAttribute('x2',p.x);ln.setAttribute('y2',p.y);
+  ln.setAttribute('stroke','#4c8dff');ln.setAttribute('stroke-width','2');ln.setAttribute('stroke-dasharray','6 4');ln.style.pointerEvents='none';svg.appendChild(ln);
+  const mv=ev=>{ln.setAttribute('x2',ev.clientX-r.left);ln.setAttribute('y2',ev.clientY-r.top)};
+  const up=ev=>{
+    window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);ln.remove();
+    const el=document.elementFromPoint(ev.clientX,ev.clientY),to=el&&el.closest&&el.closest('.n');
+    if(to&&to.dataset.n!==from)quickEdit({op:'add_link',a:from,b:to.dataset.n});
+    else $('hint').textContent='shift-drag from one device onto another to cable them';
+  };
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);
 }
 function toggle(f){fail.has(f)?fail.delete(f):fail.add(f);analyze()}
 ed.addEventListener('input',sched);
@@ -749,11 +766,23 @@ async function preview(){
 function applyPlan(){if(!PLAN||!PLAN.ok)return;ed.value=PLAN.new_yaml;fail.clear();$('add').style.display='none';analyze()}
 $('bAdd').onclick=openAdd;
 // ---- edit: validated one-step edits through /api/edit (comments in the YAML are kept; an invalid edit is refused with the reason)
-let EDM='';
+let HIST=[],REDO=[];
+function updHist(){$('bUndo').disabled=!HIST.length;$('bRedo').disabled=!REDO.length}
+function pushHist(){HIST.push(ed.value);if(HIST.length>100)HIST.shift();REDO=[];updHist()}
+function restore(from,to){if(!from.length)return;to.push(ed.value);ed.value=from.pop();fail.clear();analyze();updHist()}
+$('bUndo').onclick=()=>restore(HIST,REDO);$('bRedo').onclick=()=>restore(REDO,HIST);
+// one edit without the dialog (used by shift-drag); the result is shown in the hint line
+async function quickEdit(op){
+  const r=await post('/api/edit',{yaml:ed.value,op});
+  if(!r.ok){$('hint').textContent=r.error;return}
+  pushHist();ed.value=r.yaml;fail.clear();analyze();
+  const bad=r.added.filter(x=>x[0]=='error').length;
+  $('hint').textContent=r.summary+(r.added.length?` — ${r.added.length} new problem(s)${bad?' ('+bad+' error)':''}, see Problems`:'');
+}
 async function doEdit(op){
   const r=await post('/api/edit',{yaml:ed.value,op});
   if(!r.ok){$('eMsg').innerHTML=`<div class="pill error">${esc(r.error)}</div>`;return}
-  ed.value=r.yaml;fail.clear();analyze();
+  pushHist();ed.value=r.yaml;fail.clear();analyze();
   const d=a=>a.length?'<ul>'+a.map(x=>`<li class="${x[0]=='error'?'sec':''}">${esc(x[0])} ${esc(x[1])}: ${esc(x[2])}</li>`).join('')+'</ul>':'';
   openEdit(`<div class="pill ok">${esc(r.summary)}</div>${r.added.length?'<div class="mut">New problems</div>'+d(r.added):''}${r.removed.length?'<div class="mut">Cleared</div>'+d(r.removed):''}`);
 }
