@@ -820,6 +820,20 @@ def _check_ospf_areas(net: Net, rt: Router, st) -> list[D]:
         if not abrs:
             out.append(D("warning", "OSPF-AREA-NO-ABR", f"OSPF area {area} has no router that is also in area 0 (no ABR): its networks cannot be "
                          "reached from other areas, and other areas' networks cannot be reached from it", ",".join(sorted(n for n, s in areas.items() if area in s))))
+    for n in sorted(areas):
+        o = rt.net.nodes[n].ospf
+        for sa in o.summary_address:
+            pfx = ipaddress.ip_network(sa, strict=False)
+            ext = set(rt._redistributed(n, o.redistribute, o.redistribute_deny, o.redistribute_deny_tags))
+            if o.default_originate:
+                ext |= {ipaddress.ip_network("0.0.0.0/0"), ipaddress.ip_network("::/0")}
+            inside = [p for p in ext if p.version == pfx.version and p.subnet_of(pfx)]
+            if not o.redistribute and not o.default_originate:
+                out.append(D("warning", "OSPF-SUMMARY-NO-REDISTRIBUTE", f"{n}: summary_address {sa} summarises external routes, but this router redistributes nothing into OSPF, so it does nothing", n))
+            elif not inside:
+                out.append(D("warning", "OSPF-SUMMARY-UNUSED", f"{n}: summary_address {sa} covers none of the external routes this router originates, so it is never advertised", n))
+            elif len(inside) == 1 and inside[0] == pfx:
+                out.append(D("info", "OSPF-SUMMARY-SAME", f"{n}: summary_address {sa} equals the one external route it covers, so it summarises nothing", n))
     for n, s in sorted(areas.items()):
         for rg in rt.net.nodes[n].ospf.ranges:
             if not (rg.area in s and "0" in s):

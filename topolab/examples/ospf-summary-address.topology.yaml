@@ -1,0 +1,29 @@
+# An edge router sells three customer blocks, each a static discard route redistributed into OSPF. summary_address makes it advertise
+# one 10.50.0.0/16 external route instead of the two /24s inside it; the 10.60.0.0/24 block is outside the summary and stays on its own.
+# Try `topolab routes examples/ospf-summary-address.topology.yaml` and compare the core router's table with and without the summary.
+meta:
+  name: ospf-summary-address
+  description: OSPF external route summarisation (summary-address) on the redistributing router
+
+nodes:
+  - name: edge
+    role: router
+    ospf:
+      enabled: true
+      networks: [172.16.0.0/30]
+      redistribute: [static]
+      summary_address: [10.50.0.0/16]
+    routes:
+      - {prefix: 10.50.0.0/24, discard: true}
+      - {prefix: 10.50.1.0/24, discard: true}
+      - {prefix: 10.60.0.0/24, discard: true}
+    interfaces:
+      - {name: core, addresses: [172.16.0.1/30]}
+  - name: core
+    role: router
+    ospf: {enabled: true}
+    interfaces:
+      - {name: edge, addresses: [172.16.0.2/30]}
+
+links:
+  - {id: edge-core, a: "edge:core", b: "core:edge"}

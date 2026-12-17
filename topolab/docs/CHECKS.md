@@ -141,6 +141,9 @@ A finding you have accepted can be listed under `suppress:` in the topology (war
 | `OSPF-PASSIVE-UNKNOWN` | warning | …: passive interface … does not exist |
 | `OSPF-RANGE-NOT-ABR` | warning | … has an OSPF range for area … (…) but is not an ABR for it (it needs interfaces in area 0 and in that area): the range does nothing |
 | `OSPF-STUB-MISMATCH` | warning | OSPF area … is configured differently: …: routers must agree (normal, stub or NSSA), so they will not become neighbours |
+| `OSPF-SUMMARY-NO-REDISTRIBUTE` | warning | …: summary_address … summarises external routes, but this router redistributes nothing into OSPF, so it does nothing |
+| `OSPF-SUMMARY-SAME` | info | …: summary_address … equals the one external route it covers, so it summarises nothing |
+| `OSPF-SUMMARY-UNUSED` | warning | …: summary_address … covers none of the external routes this router originates, so it is never advertised |
 | `OSPF-TIMER-MISMATCH` | warning | … (hello …s, dead …s) and … (hello …s, dead …s) share a network but use different OSPF timers: they never become neighbours |
 | `QINQ-CVLAN-EXHAUSTED` | error | … needs C-VLANs up to … for … subscribers (max 4094): split the node's subscribers across more S-VLANs |
 | `QINQ-MTU` | info | QinQ adds 4 bytes to every frame and PPPoE takes 8 of the payload: carry 1522-byte frames or more on the access network and use PPPoE MTU 1492 |

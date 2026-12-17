@@ -554,6 +554,9 @@ def _vyos(cx: _Ctx) -> Config:
             cx.notes.append("nssa_default_originate: VyOS has no per-area default-information-originate switch for an NSSA; an ABR of an NSSA sends type-7 default only if "
                             "the platform does so by default. Check `show ip ospf database nssa-external`, or originate a default with a static route and `default-information originate`")
         ln += [f"set protocols ospf area {r.area} range {r.prefix}" for r in n.ospf.ranges]
+        if n.ospf.summary_address:
+            cx.notes.append("OSPF summary_address " + ", ".join(n.ospf.summary_address) + ": not generated for VyOS (the command differs between releases); on the FRR underneath it is "
+                            "`summary-address <prefix>` in `router ospf`, so add it with `vtysh` or check the VyOS documentation for your version")
         ln += [f"set protocols ospf passive-interface {cx.rn(x)}" for x in n.ospf.passive_interfaces]
         rid = _router_id(cx)
         if rid:
@@ -847,6 +850,9 @@ def _ros(cx: _Ctx) -> Config:
         cx.notes.append("OSPF redistribute_deny " + ", ".join(n.ospf.redistribute_deny) + ": add reject rules for these prefixes to the redistribution filter chain of the OSPF instance")
     if n.ospf and n.ospf.enabled and n.ospf.redistribute and n.ospf.redistribute_metric != 20:
         cx.notes.append(f"OSPF redistribute_metric {n.ospf.redistribute_metric}: set it on the redistribute entries of the OSPF instance (RouterOS default is 20)")
+    if n.ospf and n.ospf.enabled and n.ospf.summary_address:
+        cx.notes.append("OSPF summary_address " + ", ".join(n.ospf.summary_address) + ": RouterOS has no direct equivalent; advertise the summary with a static route (or blackhole) "
+                        "and redistribute it, and do not redistribute the more-specifics")
     if n.ospf and n.ospf.enabled and n.ospf.ranges:
         cx.notes.append("OSPF ranges " + ", ".join(f"area {r.area} {r.prefix}" for r in n.ospf.ranges)
                         + ": add an area range for each on this ABR (RouterOS 7: /routing ospf area range); not generated, check the syntax on your version")
@@ -1114,6 +1120,8 @@ def _linux(cx: _Ctx) -> Config:
         _ospf_notes(cx, True)
         ln = ["router ospf", f" ospf router-id {_router_id(cx)}"] if _router_id(cx) else ["router ospf"]
         ln += [f" network {p} area {_area_of(n, p)}" for p in (n.ospf.networks or cx.networks())]
+        ln += [f" area {r.area} range {r.prefix}" for r in n.ospf.ranges]
+        ln += [f" summary-address {x}" for x in n.ospf.summary_address]
         ln += [f" area {a} stub" + (" no-summary" if a in n.ospf.no_summary_areas else "") for a in _stub_areas(n)]
         ln += [f" area {a} nssa" + (f" translate-{n.ospf.nssa_translator}" if n.ospf.nssa_translator != "candidate" else "") + (" no-summary" if a in n.ospf.no_summary_areas else "")
                + (" default-information-originate" if n.ospf.nssa_default_originate else "") for a in n.ospf.nssa_areas]
