@@ -1,0 +1,187 @@
+"""Small, validated edits of a topology.yaml: add or remove a device or cable, set an interface, set a device field.
+
+The text is edited with ruamel.yaml, so comments and layout are kept. An edit that would make the topology invalid is refused and nothing is changed.
+The web UI's Edit dialog and `topolab edit` both call `apply_edit`; it writes nothing itself.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from ruamel.yaml.comments import CommentedMap, CommentedSeq
+
+from .addplan import PlanError, _dump, _ensure_list, _flow, _iface, _load, _node
+from .checks import validate
+from .loader import TopologyError, from_dict
+
+OPS = ("add_node", "remove_node", "add_link", "remove_link", "set_interface", "set_node")
+IFACE_FIELDS = {"addresses": list, "mode": str, "vlan": int, "native": int, "allowed": None, "shutdown": bool, "ospf_cost": int, "ospf_network": str,
+                "ospf_priority": int, "mtu": int, "vips": list, "description": str}
+NODE_FIELDS = {"gateway": str, "gateway6": str, "role": str, "description": str}
+
+
+class EditError(ValueError):
+    pass
+
+
+@dataclass
+class EditResult:
+    new_yaml: str
+    summary: str
+    added: list = field(default_factory=list)      # new diagnostics the edit causes: (level, code, message)
+    removed: list = field(default_factory=list)    # diagnostics it clears
+
+
+def _need(op: dict, *keys):
+    for k in keys:
+        if op.get(k) in (None, ""):
+            raise EditError(f"the {op.get('op')} edit needs {k!r}")
+
+
+def _split(ep: str):
+    return (ep.split(":", 1) + [None])[:2] if ":" in ep else (ep, None)
+
+
+def _free_name(node, prefix="eth"):
+    used = {i["name"] for i in node.get("interfaces") or []}
+    k = 0
+    while f"{prefix}{k}" in used:
+        k += 1
+    return f"{prefix}{k}"
+
+
+def _plain(v):
+    return list(v) if isinstance(v, (list, tuple)) else v
+
+
+def _check(doc, original_yaml: str) -> tuple:
+    text = _dump(doc)
+    try:
+        topo = from_dict(_load_dict(text))
+    except TopologyError as e:
+        raise EditError(f"the edit would make the topology invalid: {e}") from e
+    before = {(d.level, d.code, d.message) for d in validate(from_dict(_load_dict(original_yaml)))}
+    after = {(d.level, d.code, d.message) for d in validate(topo)}
+    return text, sorted(after - before), sorted(before - after)
+
+
+def _load_dict(text: str) -> dict:
+    import yaml
+    return yaml.safe_load(text)
+
+
+def _ensure_iface(node, name, **kw):
+    i = _iface(node, name)
+    if i is None:
+        i = CommentedMap()
+        i["name"] = name
+        for k, v in kw.items():
+            i[k] = v
+        ifs = _ensure_list(node, "interfaces")
+        ifs.append(_flow(dict(i)))
+        i = ifs[-1]
+    return i
+
+
+def _endpoint(doc, ep: str, vlan=None):
+    nname, iname = _split(ep)
+    node = _node(doc, nname)
+    if node is None:
+        raise EditError(f"no device called {nname!r}")
+    iname = iname or _free_name(node)
+    created = _iface(node, iname) is None
+    if created:
+        kw = {"mode": "access", "vlan": int(vlan or 1)} if node.get("role") in ("switch", "olt") else {}
+        _ensure_iface(node, iname, **kw)
+    return nname, iname, created
+
+
+def apply_edit(text: str, op: dict) -> EditResult:
+    """Apply one edit (a dict with `op` and its arguments) to the YAML text. Raises EditError with a plain reason when it cannot be done."""
+    kind = op.get("op")
+    if kind not in OPS:
+        raise EditError(f"unknown edit {kind!r}; use one of {', '.join(OPS)}")
+    try:
+        doc = _load(text)
+    except PlanError as e:
+        raise EditError(str(e)) from e
+    nodes, links = doc["nodes"], doc.get("links")
+    if kind == "add_node":
+        _need(op, "name", "role")
+        if _node(doc, op["name"]) is not None:
+            raise EditError(f"there is already a device called {op['name']!r}")
+        n = CommentedMap()
+        n["name"], n["role"] = op["name"], op["role"]
+        nodes.append(n)
+        summary = f"added {op['role']} {op['name']}"
+    elif kind == "remove_node":
+        _need(op, "node")
+        n = _node(doc, op["node"])
+        if n is None:
+            raise EditError(f"no device called {op['node']!r}")
+        nodes.remove(n)
+        gone = [l for l in (links or []) if op["node"] in (str(l["a"]).split(":")[0], str(l["b"]).split(":")[0])]
+        for l in gone:
+            links.remove(l)
+        summary = f"removed {op['node']} and {len(gone)} cable(s)"
+    elif kind == "add_link":
+        _need(op, "a", "b")
+        a, ai, ca = _endpoint(doc, op["a"], op.get("vlan"))
+        b, bi, cb = _endpoint(doc, op["b"], op.get("vlan"))
+        if a == b and ai == bi:
+            raise EditError("a cable cannot join an interface to itself")
+        links = doc.get("links")
+        if links is None:
+            doc["links"] = links = CommentedSeq()
+        used = {str(l["a"]) for l in links} | {str(l["b"]) for l in links}
+        for ep in (f"{a}:{ai}", f"{b}:{bi}"):
+            if ep in used:
+                raise EditError(f"{ep} already has a cable")
+        lk = {"a": f"{a}:{ai}", "b": f"{b}:{bi}"}
+        for k in ("id", "role", "vlan", "bandwidth_mbps", "latency_ms"):
+            if op.get(k) not in (None, ""):
+                lk[k] = op[k]
+        links.append(_flow(lk))
+        summary = f"cabled {a}:{ai} to {b}:{bi}" + (" (new interfaces: " + ", ".join(x for x, c in ((f'{a}:{ai}', ca), (f'{b}:{bi}', cb)) if c) + ")" if ca or cb else "")
+    elif kind == "remove_link":
+        if not op.get("id") and not (op.get("a") and op.get("b")):
+            raise EditError("the remove_link edit needs 'id', or 'a' and 'b'")
+        hit = [l for l in (links or []) if (op.get("id") and l.get("id") == op["id"]) or
+               (op.get("a") and {str(l["a"]), str(l["b"])} == {op["a"], op["b"]})]
+        if not hit:
+            raise EditError("no such cable")
+        for l in hit:
+            links.remove(l)
+        summary = f"removed cable {hit[0].get('id') or str(hit[0]['a']) + ' - ' + str(hit[0]['b'])}"
+    elif kind == "set_interface":
+        _need(op, "node", "name")
+        n = _node(doc, op["node"])
+        if n is None:
+            raise EditError(f"no device called {op['node']!r}")
+        i = _iface(n, op["name"])
+        if i is None:
+            raise EditError(f"{op['node']} has no interface {op['name']!r}")
+        for k, v in (op.get("set") or {}).items():
+            if k not in IFACE_FIELDS:
+                raise EditError(f"interface field {k!r} cannot be set here; use one of {', '.join(IFACE_FIELDS)}")
+            i[k] = _flow(_plain(v)) if isinstance(v, (list, tuple)) else v
+        for k in op.get("unset") or []:
+            if k not in IFACE_FIELDS:
+                raise EditError(f"interface field {k!r} cannot be unset here")
+            i.pop(k, None)
+        summary = f"updated {op['node']}:{op['name']}"
+    else:                                   # set_node
+        _need(op, "node")
+        n = _node(doc, op["node"])
+        if n is None:
+            raise EditError(f"no device called {op['node']!r}")
+        for k, v in (op.get("set") or {}).items():
+            if k not in NODE_FIELDS:
+                raise EditError(f"device field {k!r} cannot be set here; use one of {', '.join(NODE_FIELDS)}")
+            n[k] = v
+        for k in op.get("unset") or []:
+            if k not in NODE_FIELDS:
+                raise EditError(f"device field {k!r} cannot be unset here")
+            n.pop(k, None)
+        summary = f"updated {op['node']}"
+    new, added, removed = _check(doc, text)
+    return EditResult(new, summary, added, removed)

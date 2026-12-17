@@ -684,6 +684,30 @@ def cmd_export(a) -> int:
     return 0
 
 
+def cmd_edit(a) -> int:
+    from .edit import EditError, apply_edit
+    try:
+        op = json.loads(a.op)
+        if not isinstance(op, dict):
+            raise ValueError("the edit must be a JSON object")
+        text = open(a.file, encoding="utf-8").read()
+        r = apply_edit(text, op)
+    except (OSError, ValueError, EditError) as e:
+        print(f"edit failed: {e}", file=sys.stderr)
+        return 2
+    print(f"{r.summary}", file=sys.stderr)
+    for lv, code, msg in r.added:
+        print(f"  new   {lv.upper():7} {code}: {msg}", file=sys.stderr)
+    for lv, code, msg in r.removed:
+        print(f"  fixed {lv.upper():7} {code}: {msg}", file=sys.stderr)
+    if a.write:
+        open(a.file, "w", encoding="utf-8").write(r.new_yaml)
+        print(f"written: {a.file}", file=sys.stderr)
+    else:
+        print(r.new_yaml, end="")
+    return 0
+
+
 def cmd_catalog(a) -> int:
     from .catalog import TEMPLATES
     for t in TEMPLATES.values():
@@ -1093,6 +1117,12 @@ def main(argv=None) -> int:
     s.add_argument("--script", action="store_true", help="print host-prep shell commands instead of the document (never run by topolab)")
     s.add_argument("-o", "--output")
     s.set_defaults(fn=cmd_blueprint)
+
+    s = sub.add_parser("edit", help="apply one validated edit to a topology.yaml (comments kept): add/remove a device or cable, set an interface or device field")
+    s.add_argument("file")
+    s.add_argument("--op", required=True, help='JSON, e.g. \'{"op":"add_link","a":"pc:eth0","b":"sw"}\'; ops: add_node remove_node add_link remove_link set_interface set_node')
+    s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
+    s.set_defaults(fn=cmd_edit)
 
     s = sub.add_parser("schema", help="write the JSON Schema for topology.yaml")
     s.add_argument("-o", "--output")
