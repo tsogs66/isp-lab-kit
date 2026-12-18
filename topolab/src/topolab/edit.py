@@ -15,10 +15,11 @@ from .loader import TopologyError, from_dict
 
 OPS = ("add_node", "remove_node", "add_link", "remove_link", "set_interface", "set_node",
        "add_intent", "remove_intent", "add_acl", "remove_acl", "set_acl_default", "add_vlan", "remove_vlan",
-       "rename_node", "set_link", "batch")
+       "rename_node", "set_link", "add_scenario", "remove_scenario", "batch")
 LINK_FIELDS = {"role": str, "vlan": int, "description": str, "latency_ms": float, "bandwidth_mbps": float}
 _FREE_TEXT = ("description", "comment", "purpose")
 INTENT_FIELDS = ("proto", "port", "max_rtt_ms", "min_bandwidth_mbps")
+EXPECT_FIELDS = ("intent", "from", "to", "reachable", "max_outage_ms")
 ACL_FIELDS = ("src", "dst", "proto", "port", "comment", "log", "in_if", "out_if")
 VLAN_FIELDS = ("subnet", "gateway", "purpose")
 IFACE_FIELDS = {"addresses": list, "mode": str, "vlan": int, "native": int, "allowed": None, "shutdown": bool, "ospf_cost": int, "ospf_network": str,
@@ -258,6 +259,42 @@ def apply_edit(text: str, op: dict) -> EditResult:
                 raise EditError(f"no intent called {op['name']!r}")
             ints.remove(hit[0])
             summary = f"removed intent {op['name']}"
+    elif kind in ("add_scenario", "remove_scenario"):
+        scs = doc.get("scenarios")
+        _need(op, "name")
+        if kind == "add_scenario":
+            if any(s.get("name") == op["name"] for s in scs or []):
+                raise EditError(f"there is already a scenario called {op['name']!r}")
+            fail = op.get("fail") or []
+            if not isinstance(fail, list) or not all(isinstance(x, str) for x in fail):
+                raise EditError("'fail' is a list such as [\"node:fw\", \"link:fw-sw\"]")
+            sc = {"name": op["name"]}
+            if op.get("description"):
+                sc["description"] = op["description"]
+            sc["fail"] = list(fail)
+            exp = op.get("expect") or []
+            if not isinstance(exp, list) or not all(isinstance(x, dict) for x in exp):
+                raise EditError("'expect' is a list of {intent: NAME} or {from: A, to: B}, each with optional reachable / max_outage_ms")
+            clean = []
+            for x in exp:
+                bad = [k for k in x if k not in EXPECT_FIELDS]
+                if bad:
+                    raise EditError(f"an expect entry cannot set {', '.join(bad)} (allowed: {', '.join(EXPECT_FIELDS)})")
+                clean.append(dict(x))
+            if clean:
+                sc["expect"] = clean
+            if scs is None:
+                doc["scenarios"] = scs = CommentedSeq()
+            scs.append(_flow(sc))
+            summary = f"added scenario {op['name']} (fails {', '.join(fail) or 'nothing'}, {len(clean)} expectation(s))"
+        else:
+            hit = [s for s in scs or [] if s.get("name") == op["name"]]
+            if not hit:
+                raise EditError(f"no scenario called {op['name']!r}")
+            scs.remove(hit[0])
+            if not scs:
+                doc.pop("scenarios", None)
+            summary = f"removed scenario {op['name']}"
     elif kind in ("add_acl", "remove_acl", "set_acl_default"):
         _need(op, "node")
         n = _node(doc, op["node"])

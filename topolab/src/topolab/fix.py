@@ -15,6 +15,7 @@ from .checks import _ifnames, validate
 from .edit import EditError, apply_edit
 from .loader import TopologyError, from_dict
 from .net import Net
+from .reach import resolve_intents
 
 
 @dataclass
@@ -100,6 +101,19 @@ def _candidates(text: str, topo, diags) -> list:
                                          ("max_rtt_ms", it.max_rtt_ms), ("min_bandwidth_mbps", it.min_bandwidth_mbps)) if v is not None}
                 out.append(("INT-PORT-PROTO", f"intent {it.name}: has port {it.port} but no tcp/udp protocol: make it tcp (the intent moves to the end of the list)",
                             {"op": "batch", "ops": [{"op": "remove_intent", "name": it.name}, {"op": "add_intent", **spec, "proto": "tcp"}]}))
+    if "SCENARIO-NO-EXPECT" in codes:
+        its = resolve_intents(net)
+        for sc in topo.scenarios:
+            if sc.expect or not sc.fail:
+                continue
+            st = net.state([f.split(":", 1)[1] for f in sc.fail if f.startswith("node:")], [f.split(":", 1)[1] for f in sc.fail if f.startswith("link:")])
+            keep = [i for i in its if i.from_ in net.nodes and i.to in net.nodes and st.reachable(i.from_, i.to) == (i.expect == "reachable")]
+            if keep:
+                new = {"op": "add_scenario", "name": sc.name, "fail": list(sc.fail), "expect": [{"intent": i.name, **({} if i.expect == "reachable" else {"reachable": False})} for i in keep]}
+                if sc.description:
+                    new["description"] = sc.description
+                out.append(("SCENARIO-NO-EXPECT", f"scenario {sc.name}: expect the {len(keep)} intent(s) that still hold with {', '.join(sc.fail)} failed (of {len(its)})",
+                            {"op": "batch", "ops": [{"op": "remove_scenario", "name": sc.name}, new]}))
     dead = []
     if "ACL-IF-MISSING" in codes or "ACL-FAMILY-MIX" in codes:
         for n in topo.nodes:
