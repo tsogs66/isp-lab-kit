@@ -70,7 +70,7 @@ def analyze(text: str, fail=()) -> dict:
     out = {
         "ok": True, "name": net.t.meta.name,
         "nodes": [{"name": n.name, "role": n.role, "kind": n.kind or "", "model": n.model or "", "alive": n.name not in fn,
-                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled, "nat": bool(n.nat), "interfaces": [{"name": i.name} for i in n.interfaces]}
+                   "severity": sev.get(n.name, ""), "ha": net.ha_of.get(n.name, ""), "stp": n.stp.enabled, "nat": bool(n.nat), "position": n.position, "interfaces": [{"name": i.name} for i in n.interfaces]}
                   for n in net.t.nodes],
         "links": links,
         "diagnostics": [d.as_dict() for d in diags],

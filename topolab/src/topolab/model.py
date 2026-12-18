@@ -737,6 +737,7 @@ class Node(Base):
     gateway: Optional[str] = Field(None, description="default gateway of non-routing nodes (IPv4 or IPv6)")
     gateway6: Optional[str] = Field(None, description="IPv6 default gateway for a dual-stack node whose `gateway` is IPv4")
     ha_group: Optional[str] = None
+    position: Optional[list[int]] = Field(None, description="where the web UI diagram draws this device, [x, y] in pixels; set by dragging a device, and ignored by every check, export and generated config")
     stp: StpConfig = Field(default_factory=StpConfig)
     bfd: BfdConfig = Field(default_factory=BfdConfig, description="BFD timers used by this node's BFD sessions")
     interfaces: list[Interface] = Field(default_factory=list)
@@ -771,6 +772,13 @@ class Node(Base):
     @classmethod
     def _gw(cls, s):
         return _ip_addr(s) if s is not None else s
+
+    @field_validator("position")
+    @classmethod
+    def _position(cls, v):
+        if v is not None and (len(v) != 2 or not all(0 <= c <= 20000 for c in v)):
+            raise ValueError("position is [x, y], each from 0 to 20000")
+        return v
 
     @field_validator("gateway6")
     @classmethod

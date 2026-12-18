@@ -24,7 +24,7 @@ ACL_FIELDS = ("src", "dst", "proto", "port", "comment", "log", "in_if", "out_if"
 VLAN_FIELDS = ("subnet", "gateway", "purpose")
 IFACE_FIELDS = {"addresses": list, "mode": str, "vlan": int, "native": int, "allowed": None, "shutdown": bool, "ospf_cost": int, "ospf_network": str,
                 "ospf_priority": int, "mtu": int, "vips": list, "description": str, "lag_mode": str, "lacp_rate": str}
-NODE_FIELDS = {"gateway": str, "gateway6": str, "role": str, "description": str}
+NODE_FIELDS = {"gateway": str, "gateway6": str, "role": str, "description": str, "position": list}
 
 
 class EditError(ValueError):
@@ -384,7 +384,7 @@ def apply_edit(text: str, op: dict) -> EditResult:
         for k, v in (op.get("set") or {}).items():
             if k not in NODE_FIELDS:
                 raise EditError(f"device field {k!r} cannot be set here; use one of {', '.join(NODE_FIELDS)}")
-            n[k] = v
+            n[k] = _flow(v) if isinstance(v, list) else v
         for k in op.get("unset") or []:
             if k not in NODE_FIELDS:
                 raise EditError(f"device field {k!r} cannot be unset here")
