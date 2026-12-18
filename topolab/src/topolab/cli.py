@@ -720,7 +720,7 @@ def cmd_fix(a) -> int:
         print(f"fix failed: {e}", file=sys.stderr)
         return 2
     if not fx:
-        print("no fixes to suggest (only some problems have one: undefined VLANs, MTU and bandwidth mismatches, an ACL port without a protocol)", file=sys.stderr)
+        print("no fixes to suggest (only some problems have one: see `topolab fix --help`)", file=sys.stderr)
         return 0
     for k, f in enumerate(fx, 1):
         print(f"{k}. [{f.code}] {f.title}")
@@ -1168,7 +1168,7 @@ def main(argv=None) -> int:
     s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
     s.set_defaults(fn=cmd_edit)
 
-    s = sub.add_parser("fix", help="suggest fixes for the problems that have one (undefined VLANs, MTU and bandwidth mismatches, ACL port without protocol); --apply picks them")
+    s = sub.add_parser("fix", help="suggest fixes for the problems that have one (undefined VLANs, MTU and bandwidth mismatches, LAG mode and LACP rate mismatches, shadowed ACL rules, ACL port without protocol, duplicate intents); --apply picks them")
     s.add_argument("file")
     s.add_argument("--apply", help="which suggestions to apply: a number, a list like 1,3, or all")
     s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")

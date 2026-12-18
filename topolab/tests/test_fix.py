@@ -103,3 +103,59 @@ def test_webapi_and_cli(tmp_path, capsys):
     g = tmp_path / "bad.yaml"
     g.write_text("nodes: [")
     assert main(["fix", str(g)]) == 2
+
+
+LAGS = """meta: {name: lags}
+nodes:
+  - name: A
+    role: switch
+    interfaces:
+      - {name: bond0, type: lag, lag_mode: lacp, lacp_rate: fast, mode: trunk}
+      - {name: e1, lag: bond0}
+      - {name: e2, lag: bond0}
+  - name: B
+    role: switch
+    interfaces:
+      - {name: bond0, type: lag, lag_mode: lacp, lacp_rate: slow, mode: trunk}
+      - {name: e1, lag: bond0}
+      - {name: e2, lag: bond0}
+  - name: C
+    role: router
+    acl:
+      - {action: permit, src: 10.0.0.0/8}
+      - {action: deny, src: 10.1.0.0/16}
+      - {action: permit, src: 10.2.0.0/16}
+      - {action: deny}
+    interfaces: [{name: e, addresses: [10.9.0.1/24]}]
+  - {name: h1, role: client, interfaces: [{name: e, addresses: [10.9.0.5/24]}]}
+links:
+  - {id: L1, a: "A:e1", b: "B:e1"}
+  - {id: L2, a: "A:e2", b: "B:e2"}
+  - {a: "C:e", b: "h1:e"}
+intents:
+  - {name: one, from: h1, to: C}
+  - {name: two, from: h1, to: C}
+  - {name: self, from: C, to: C}
+"""
+
+
+def test_lag_rate_shadowed_acl_and_duplicate_intents():
+    by = {}
+    for f in suggest_fixes(LAGS):
+        by.setdefault(f.code, []).append(f)
+    assert by["L2-LAG-LACP-RATE"][0].op == {"op": "set_interface", "node": "B", "name": "bond0", "set": {"lacp_rate": "fast"}}
+    assert [f.op["index"] for f in by["ACL-SHADOWED"]] == [2, 1]                       # highest first, so removing one never shifts the next
+    assert by["INT-DUP-PAIR"][0].op == {"op": "remove_intent", "name": "two"}
+    assert by["INT-SELF"][0].op == {"op": "remove_intent", "name": "self"}
+    text = apply_edit(LAGS, combine([f.op for fs in by.values() for f in fs])).new_yaml
+    left = set(codes(text))
+    assert not left & {"L2-LAG-LACP-RATE", "ACL-SHADOWED", "INT-DUP-PAIR", "INT-SELF"}
+    acl = yaml.safe_load(text)["nodes"][2]["acl"]
+    assert [(r["action"], r.get("src")) for r in acl] == [("permit", "10.0.0.0/8"), ("deny", None)]
+
+
+def test_lag_mode_mismatch_fix():
+    text = LAGS.replace("lag_mode: lacp, lacp_rate: slow", "lag_mode: static, lacp_rate: slow")
+    f = next(f for f in suggest_fixes(text) if f.code == "L2-LAG-MODE")
+    assert f.op["set"] == {"lag_mode": "lacp"} or f.op["set"] == {"lag_mode": "static"}
+    assert "L2-LAG-MODE" not in codes(apply_edit(text, f.op).new_yaml)
