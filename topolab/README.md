@@ -56,6 +56,7 @@ topolab import-ipplan ../reference/ipplan.json            # bring in the kit's V
 topolab import-clab lab.clab.yml -o topology.yaml --check # Containerlab file -> skeleton (+ what could not be mapped)
 topolab import-cml lab.yaml -o topology.yaml              # CML 2 lab export -> skeleton (IOS-style config parsed)
 topolab import-eve lab.unl -o topology.yaml                 # EVE-NG lab -> skeleton (nodes, cables, shared networks as switches)
+topolab new     leaf-spine --size 4 -o fabric.yaml   # a starter topology: small-office, dual-wan, campus or leaf-spine (no name lists them); checked, with intents and failure scenarios
 topolab edit    topology.yaml --op '{"op":"add_link","a":"pc:eth0","b":"sw"}' -w   # one validated edit (comments kept; refused if it would break the topology; prints the problems it adds or clears)
 topolab edit    topology.yaml --op '{"op":"add_acl","node":"fw","action":"deny","dst":"10.0.0.0/24","proto":"tcp","port":23}' -w   # also add_intent/remove_intent, remove_acl, set_acl_default, add_vlan/remove_vlan
 topolab fix     topology.yaml [--apply 1,2|all] [-w]   # fixes for problems that have one (undefined VLAN, MTU/bandwidth mismatch, LAG mode/LACP rate mismatch, shadowed ACL rule, ACL port without protocol, duplicate intent); each is tried before it is offered

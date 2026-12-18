@@ -76,7 +76,7 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 return self._send(413, b'{"error":"too large"}')
             if "application/json" not in (self.headers.get("Content-Type") or ""):
                 return self._send(415, b'{"error":"json only"}')
-            if self.path == "/api/labs/build":        # needs no topology
+            if self.path in ("/api/labs/build", "/api/new"):        # need no topology
                 try:
                     req = json.loads(self.rfile.read(n) or b"{}")
                     if not isinstance(req, dict):
@@ -84,7 +84,7 @@ def make_server(host="127.0.0.1", port=8080, preload: str | None = None) -> Thre
                 except (ValueError, TypeError):
                     return self._send(400, b'{"error":"body must be a JSON object"}')
                 try:
-                    res = webapi.labs_build(req)
+                    res = webapi.labs_build(req) if self.path == "/api/labs/build" else webapi.new_topology(str(req.get("template") or ""), req.get("size"))
                 except Exception as e:
                     res = {"ok": False, "error": f"internal error: {type(e).__name__}: {e}"}
                 return self._send(200, json.dumps(res).encode())

@@ -166,6 +166,17 @@ def edit(text: str, op: dict) -> dict:
     return {"ok": True, "yaml": r.new_yaml, "summary": r.summary, "added": [list(x) for x in r.added], "removed": [list(x) for x in r.removed]}
 
 
+def new_topology(template: str = "", size=None) -> dict:
+    """The list of starter templates (no `template`), or the topology.yaml text of one at a size."""
+    from . import templates
+    if not template:
+        return {"ok": True, "templates": templates.listing()}
+    try:
+        return {"ok": True, "yaml": templates.build(template, size if size in (None, "") else int(size))}
+    except (templates.TemplateError, TypeError, ValueError) as e:
+        return {"ok": False, "error": str(e)}
+
+
 def fixes(text: str) -> dict:
     """Suggested fixes for some of the problems in the topology, each as an edit for /api/edit that has been tried and clears its problem."""
     from .edit import EditError

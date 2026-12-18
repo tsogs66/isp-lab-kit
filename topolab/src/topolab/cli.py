@@ -710,6 +710,25 @@ def cmd_edit(a) -> int:
     return 0
 
 
+def cmd_new(a) -> int:
+    from . import templates
+    if not a.template:
+        for t in templates.TEMPLATES.values():
+            print(f"{t.name:12} {t.summary}  (size = {t.size_label}, {t.size_min} to {t.size_max}, default {t.size_default})")
+        return 0
+    try:
+        text = templates.build(a.template, a.size)
+    except templates.TemplateError as e:
+        print(f"new failed: {e}", file=sys.stderr)
+        return 2
+    if a.output:
+        open(a.output, "w", encoding="utf-8").write(text)
+        print(f"written: {a.output}", file=sys.stderr)
+    else:
+        print(text, end="")
+    return 0
+
+
 def cmd_fix(a) -> int:
     from .edit import EditError, apply_edit
     from .fix import combine, suggest_fixes
@@ -1167,6 +1186,12 @@ def main(argv=None) -> int:
     s.add_argument("--op", required=True, help='JSON, e.g. \'{"op":"add_link","a":"pc:eth0","b":"sw"}\'; ops: add_node remove_node rename_node add_link remove_link set_link set_interface set_node add_intent remove_intent add_acl remove_acl set_acl_default add_vlan remove_vlan; a JSON list applies several, all or nothing')
     s.add_argument("-w", "--write", action="store_true", help="write the result back to the file (default: print it)")
     s.set_defaults(fn=cmd_edit)
+
+    s = sub.add_parser("new", help="start a topology from a template (small-office, dual-wan, campus, leaf-spine); no name lists them")
+    s.add_argument("template", nargs="?")
+    s.add_argument("--size", type=int, help="how many hosts, access switches or leaves (see the list for each template's meaning and range)")
+    s.add_argument("-o", "--output", help="write the file instead of printing it")
+    s.set_defaults(fn=cmd_new)
 
     s = sub.add_parser("fix", help="suggest fixes for the problems that have one (undefined VLANs, MTU and bandwidth mismatches, LAG mode and LACP rate mismatches, shadowed ACL rules, ACL port without protocol, duplicate intents); --apply picks them")
     s.add_argument("file")
