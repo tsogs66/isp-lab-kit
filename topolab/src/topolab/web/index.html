@@ -199,7 +199,7 @@ function drawDiagram(){
       `<rect x="${p.x-52}" y="${p.y-17}" width="104" height="34" rx="${n.role=='switch'||n.role=='olt'?4:15}" fill="${down?'#3a1620':'#16212d'}" stroke="${stroke}" stroke-width="${down||n.severity?2.5:1.5}" ${down?'stroke-dasharray="5 3"':''}/>`+
       `<text x="${p.x}" y="${p.y-2}" text-anchor="middle" style="font-weight:600">${esc(n.name)}</text><text x="${p.x}" y="${p.y+11}" text-anchor="middle" style="font-size:9px;fill:#8aa0b5">${esc(n.role)}${n.stp?' · stp':''}</text></g>`});
   $('dia').innerHTML=s+'</svg>';
-  $('dia').querySelectorAll('.n').forEach(g=>{g.onclick=e=>{if(!e.shiftKey)toggle('node:'+g.dataset.n)};g.onpointerdown=e=>startCable(e,g)});
+  $('dia').querySelectorAll('.n').forEach(g=>{g.onclick=e=>{if(!e.shiftKey)toggle('node:'+g.dataset.n)};g.onpointerdown=e=>startCable(e,g);g.ondblclick=e=>{e.preventDefault();openEdit('',g.dataset.n)}});
   $('dia').querySelectorAll('.l').forEach(g=>g.onclick=()=>toggle('link:'+g.dataset.id));
 }
 // shift-drag from one device to another cables them (an edit through /api/edit; Undo reverts it)
@@ -792,9 +792,9 @@ async function doEdit(op){
   if(!r.ok){$('eMsg').innerHTML=`<div class="pill error">${esc(r.error)}</div>`;return}
   pushHist();ed.value=r.yaml;fail.clear();analyze();
   const d=a=>a.length?'<ul>'+a.map(x=>`<li class="${x[0]=='error'?'sec':''}">${esc(x[0])} ${esc(x[1])}: ${esc(x[2])}</li>`).join('')+'</ul>':'';
-  openEdit(`<div class="pill ok">${esc(r.summary)}</div>${r.added.length?'<div class="mut">New problems</div>'+d(r.added):''}${r.removed.length?'<div class="mut">Cleared</div>'+d(r.removed):''}`);
+  openEdit(`<div class="pill ok">${esc(r.summary)}</div>${r.added.length?'<div class="mut">New problems</div>'+d(r.added):''}${r.removed.length?'<div class="mut">Cleared</div>'+d(r.removed):''}`,$('eN')&&$('eN').value);
 }
-async function openEdit(msg){
+async function openEdit(msg,node){
   const t=await post('/api/analyze',{yaml:ed.value,fail:[]});
   if(!t.nodes){alert('Fix the YAML first');return}
   const names=t.nodes.map(n=>n.name),opt=a=>a.map(x=>`<option>${esc(x)}</option>`).join(''),links=t.links.map(l=>l.id);
@@ -811,8 +811,9 @@ async function openEdit(msg){
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
   <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
   const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
+  if(node&&names.includes(node))for(const id of ['eA','eN','aN','iF','rN','eRn'])$(id).value=node;
   $('eN').onchange=ifs;ifs();
-  if(names.length>1)$('eB').selectedIndex=1;
+  if(names.length>1)$('eB').selectedIndex=$('eA').selectedIndex==1?0:1;
   $('eCon').onclick=()=>{const ep=(n,i)=>i.trim()?n+':'+i.trim():n;doEdit({op:'add_link',a:ep($('eA').value,$('eAi').value),b:ep($('eB').value,$('eBi').value)})};
   $('eSet').onclick=()=>{const s={};if($('eAd').value.trim())s.addresses=$('eAd').value.split(',').map(x=>x.trim()).filter(Boolean);if($('eV').value.trim())s.vlan=+$('eV').value;doEdit({op:'set_interface',node:$('eN').value,name:$('eI').value,set:s})};
   $('eDl').onclick=()=>{if($('eRl').value&&confirm('Remove cable '+$('eRl').value+'?'))doEdit({op:'remove_link',id:$('eRl').value})};
