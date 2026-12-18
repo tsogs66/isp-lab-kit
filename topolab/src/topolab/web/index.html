@@ -806,6 +806,8 @@ async function openEdit(msg,node){
   <div class="row"><select id="iR">${opt((t.intents||[]).map(i=>i.name))}</select><button id="iDel">Remove intent</button></div>
   <h3>Firewall rule (ACL)</h3><div class="row"><select id="aN">${opt(names)}</select><select id="aA"><option>deny</option><option>permit</option></select><input id="aS" placeholder="src (any)" size="14"><input id="aD" placeholder="dst (any)" size="14"><select id="aP"><option value="">any proto</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="aPt" placeholder="port" size="5"><button id="aAdd" class="on">Add rule</button></div>
   <div class="row"><input id="aI" placeholder="rule number (0 = first)" size="20"><button id="aDel">Remove rule</button><select id="aDf"><option>permit</option><option>deny</option></select><button id="aSet">Set default action</button> <span class="mut">for the device above</span></div>
+  <h3>Failure scenario</h3><div class="row"><input id="sN" placeholder="name" size="12"><input id="sF" placeholder="what fails: node:fw, link:fw-sw" size="30"><select id="sI">${opt((t.intents||[]).map(i=>i.name))}</select><select id="sX"><option>reachable</option><option>unreachable</option></select><button id="sAdd" class="on">Add scenario</button></div>
+  <div class="row"><select id="sR">${opt((t.scenarios||[]).map(i=>i.name))}</select><button id="sDel">Remove scenario</button> <span class="mut">pick the intent and whether it should be reachable while this fails; without one the scenario tests nothing</span></div>
   <h3>VLAN</h3><div class="row"><input id="vI" placeholder="id" size="5"><input id="vN" placeholder="name" size="12"><input id="vS" placeholder="subnet (optional)" size="18"><button id="vAdd" class="on">Add VLAN</button><button id="vDel">Remove VLAN (by id)</button></div>
   <h3>Rename a device / set cable speed</h3><div class="row"><select id="rN">${opt(names)}</select> → <input id="rT" placeholder="new name" size="14"><button id="rGo" class="on">Rename</button> <select id="lK">${opt(links)}</select><input id="lB" placeholder="Mbit/s" size="7"><input id="lL" placeholder="latency ms" size="9"><button id="lSet">Set cable</button></div>
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
@@ -824,6 +826,9 @@ async function openEdit(msg,node){
   $('aAdd').onclick=()=>doEdit(nz({op:'add_acl',node:$('aN').value,action:$('aA').value,src:$('aS').value.trim(),dst:$('aD').value.trim(),proto:$('aP').value,port:$('aPt').value?+$('aPt').value:''}));
   $('aDel').onclick=()=>doEdit({op:'remove_acl',node:$('aN').value,index:$('aI').value.trim()===''?-1:+$('aI').value});
   $('aSet').onclick=()=>doEdit({op:'set_acl_default',node:$('aN').value,default:$('aDf').value});
+  $('sAdd').onclick=()=>{const f=$('sF').value.split(',').map(x=>x.trim()).filter(Boolean),i=$('sI').value;
+    doEdit({op:'add_scenario',name:$('sN').value.trim(),fail:f,expect:i?[{intent:i,reachable:$('sX').value=='reachable'?undefined:false}].map(x=>{if(x.reachable===undefined)delete x.reachable;return x}):[]})};
+  $('sDel').onclick=()=>{if($('sR').value)doEdit({op:'remove_scenario',name:$('sR').value})};
   $('vAdd').onclick=()=>doEdit(nz({op:'add_vlan',id:$('vI').value.trim(),name:$('vN').value.trim(),subnet:$('vS').value.trim()}));
   $('vDel').onclick=()=>doEdit({op:'remove_vlan',id:$('vI').value.trim()});
   $('rGo').onclick=()=>{if($('rT').value.trim())doEdit({op:'rename_node',node:$('rN').value,to:$('rT').value.trim()})};
