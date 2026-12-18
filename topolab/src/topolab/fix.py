@@ -5,12 +5,13 @@ A fix is only offered when applying it really clears a problem of the code it ta
 """
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass, field
 
 import yaml
 
-from .checks import validate
+from .checks import _ifnames, validate
 from .edit import EditError, apply_edit
 from .loader import TopologyError, from_dict
 from .net import Net
@@ -83,6 +84,33 @@ def _candidates(text: str, topo, diags) -> list:
             m = re.match(r"intents (.+?) and (.+?) test the same thing", d.message)
             if m:
                 out.append(("INT-DUP-PAIR", f"remove intent {m[2]} (it repeats {m[1]})", {"op": "remove_intent", "name": m[2]}))
+    for d in diags:
+        if d.code == "VLAN-UNUSED":
+            m = re.match(r"VLAN (\d+) \((.*)\) is defined but", d.message)
+            if m:
+                out.append(("VLAN-UNUSED", f"remove VLAN {m[1]} ({m[2]}), which nothing uses", {"op": "remove_vlan", "id": int(m[1])}))
+        elif d.code == "INT-NODE":
+            m = re.match(r"intent (.+?): unknown node", d.message)
+            if m and not any(c[0] == "INT-NODE" and c[2]["name"] == m[1] for c in out):
+                out.append(("INT-NODE", f"remove intent {m[1]}, which names a device that does not exist", {"op": "remove_intent", "name": m[1]}))
+    if "INT-PORT-PROTO" in codes:
+        for it in topo.intents:
+            if it.port is not None and it.proto not in ("tcp", "udp"):
+                spec = {k: v for k, v in (("name", it.name), ("from", it.from_), ("to", it.to), ("expect", it.expect), ("port", it.port),
+                                         ("max_rtt_ms", it.max_rtt_ms), ("min_bandwidth_mbps", it.min_bandwidth_mbps)) if v is not None}
+                out.append(("INT-PORT-PROTO", f"intent {it.name}: has port {it.port} but no tcp/udp protocol: make it tcp (the intent moves to the end of the list)",
+                            {"op": "batch", "ops": [{"op": "remove_intent", "name": it.name}, {"op": "add_intent", **spec, "proto": "tcp"}]}))
+    dead = []
+    if "ACL-IF-MISSING" in codes or "ACL-FAMILY-MIX" in codes:
+        for n in topo.nodes:
+            names = _ifnames(n)
+            for i, r in enumerate(n.acl):
+                if any(v is not None and v not in names for v in (r.in_if, r.out_if)):
+                    dead.append((n.name, i, "names an interface the device does not have", "ACL-IF-MISSING"))
+                elif len({ipaddress.ip_network(v, strict=False).version for v in (r.src, r.dst) if v != "any"}) > 1:
+                    dead.append((n.name, i, "mixes IPv4 and IPv6 addresses", "ACL-FAMILY-MIX"))
+    for node, idx, why, code in sorted(dead, key=lambda t: (t[0], -t[1])):
+        out.append((code, f"{node}: remove ACL rule #{idx + 1}, which {why} and so can never match", {"op": "remove_acl", "node": node, "index": idx}))
     shadow = []
     for d in diags:
         m = re.match(r"(\S+): rule #(\d+) .*already matches everything it would", d.message) if d.code == "ACL-SHADOWED" else None
