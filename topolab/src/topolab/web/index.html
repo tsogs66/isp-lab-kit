@@ -38,7 +38,7 @@ svg text{font:11px system-ui;fill:var(--fg);pointer-events:none}svg .n{cursor:po
 #ar h3{margin:12px 0 4px;font-size:13px}#ar ol{padding-left:18px}.sec{color:var(--warn);font-weight:600}
 </style></head><body>
 <header><h1>topolab</h1>
-<button id="bEx">Example</button><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
+<button id="bEx">Example</button><select id="bNew" title="start a new topology from a template"><option value="">New…</option></select><button id="bOpen">Open…</button><button id="bSave">Save YAML</button>
 <button id="bM" style="display:none" title="group the desks into team rooms">Floor plan</button><a href="/labs" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Pick lab types and get the Proxmox containers, VMs and plan">Labs</a><a href="/academy" target="_blank" class="btn" style="text-decoration:none;padding:4px 10px" title="Learn networking from zero">Academy</a><button id="bC" title="isometric city: buildings, roads and vehicles">City view</button><button id="bV" title="switch between the plain diagram and the pixel-art office">Office view</button><button id="bAdd" class="on">+ Add device</button><button id="bUndo" title="undo the last edit made with Edit… or shift-drag" disabled>↶</button><button id="bRedo" title="redo" disabled>↷</button><button id="bEdit" title="connect devices, remove a device or cable, set an interface address">Edit…</button><button id="bClab">Export Containerlab</button><button id="bMer">Export Mermaid</button><button id="bRep" title="a Markdown design report of this topology">Report</button>
 <span class="sp"></span><span class="mut" id="hint">click a node or cable to fail it; shift-drag between two devices to cable them</span><button id="bClear">Clear failures</button><span id="status">…</span>
 <input type="file" id="file" accept=".yaml,.yml,.json" hidden></header>
@@ -765,6 +765,14 @@ async function preview(){
 }
 function applyPlan(){if(!PLAN||!PLAN.ok)return;ed.value=PLAN.new_yaml;fail.clear();$('add').style.display='none';analyze()}
 $('bAdd').onclick=openAdd;
+// start a topology from a template: asks for the size, and confirms before it replaces what is in the editor
+post('/api/new',{}).then(r=>{if(!r.ok)return;const s=$('bNew');window.TPL=r.templates;
+  r.templates.forEach(t=>{const o=document.createElement('option');o.value=t.name;o.textContent=t.name+' - '+t.summary;s.appendChild(o)})});
+$('bNew').onchange=async()=>{const s=$('bNew'),t=(window.TPL||[]).find(x=>x.name==s.value);s.value='';if(!t)return;
+  const ans=prompt(`${t.name}: how many ${t.size_label}? (${t.size_min} to ${t.size_max})`,t.size_default);if(ans===null)return;
+  if(ed.value.trim()&&!confirm('Replace the topology in the editor?'))return;
+  const r=await post('/api/new',{template:t.name,size:+ans});if(!r.ok){alert(r.error);return}
+  HIST.push(ed.value);REDO=[];ed.value=r.yaml;fail.clear();analyze();updHist()};
 // ---- edit: validated one-step edits through /api/edit (comments in the YAML are kept; an invalid edit is refused with the reason)
 let HIST=[],REDO=[];
 function updHist(){$('bUndo').disabled=!HIST.length;$('bRedo').disabled=!REDO.length}
