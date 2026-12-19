@@ -14,7 +14,9 @@ use the kit's scripts.
 ## Install (standalone: needs only Python 3.10+, nothing from the rest of this repo)
 
 ```
-pipx install "git+https://github.com/tsogs66/isp-lab-kit@topolab-hybrid#subdirectory=topolab"   # or: pip install ./topolab
+pipx install "git+https://github.com/tsogs66/isp-lab-kit@main#subdirectory=topolab"   # or: pip install ./topolab
+# update a Proxmox host (kit scripts, Network Builder if installed, topolab) straight from GitHub, as root:
+#   bash <(curl -fsSL https://raw.githubusercontent.com/tsogs66/isp-lab-kit/main/scripts/update-proxmox.sh)
 # or without Python: docker build -t topolab topolab/ && docker run --rm -p 127.0.0.1:8080:8080 topolab
 ```
 
