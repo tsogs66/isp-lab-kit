@@ -31,6 +31,45 @@ class EditError(ValueError):
     pass
 
 
+def _tidy(doc, node: str | None, link_ids: list) -> list:
+    """Remove what still points at a removed device or cable: intents and scenario expectations that name it, `node:`/`link:` entries of
+    scenarios, and its place in HA groups. Returns short descriptions of what went."""
+    gone = []
+    ints = doc.get("intents") or []
+    dead = [i for i in ints if node and node in (i.get("from"), i.get("to"))]
+    for i in dead:
+        ints.remove(i)
+    if dead:
+        gone.append(f"{len(dead)} intent(s)")
+        if not ints:
+            doc.pop("intents", None)
+    names = {i.get("name") for i in dead}
+    refs = ([f"node:{node}"] if node else []) + [f"link:{x}" for x in link_ids if x]
+    nf = ne = 0
+    for sc in doc.get("scenarios") or []:
+        fail = sc.get("fail") or []
+        for x in [x for x in fail if x in refs]:
+            fail.remove(x)
+            nf += 1
+        exp = sc.get("expect") or []
+        for e in [e for e in exp if e.get("intent") in names or (node and node in (e.get("from"), e.get("to")))]:
+            exp.remove(e)
+            ne += 1
+    if nf:
+        gone.append(f"{nf} failure entr{'y' if nf == 1 else 'ies'} in scenarios")
+    if ne:
+        gone.append(f"{ne} scenario expectation(s)")
+    ng = 0
+    for g in (doc.get("ha_groups") or []) if node else []:
+        mem = g.get("members") or []
+        if node in mem:
+            mem.remove(node)
+            ng += 1
+    if ng:
+        gone.append(f"{ng} HA group membership(s)")
+    return gone
+
+
 @dataclass
 class EditResult:
     new_yaml: str
@@ -192,6 +231,9 @@ def apply_edit(text: str, op: dict) -> EditResult:
         for l in gone:
             links.remove(l)
         summary = f"removed {op['node']} and {len(gone)} cable(s)"
+        if op.get("tidy"):
+            t = _tidy(doc, op["node"], [l.get("id") for l in gone])
+            summary += " (also removed " + ", ".join(t) + ")" if t else " (nothing else referred to it)"
     elif kind == "add_link":
         _need(op, "a", "b")
         a, ai, ca = _endpoint(doc, op["a"], op.get("vlan"))
@@ -221,6 +263,9 @@ def apply_edit(text: str, op: dict) -> EditResult:
         for l in hit:
             links.remove(l)
         summary = f"removed cable {hit[0].get('id') or str(hit[0]['a']) + ' - ' + str(hit[0]['b'])}"
+        if op.get("tidy"):
+            t = _tidy(doc, None, [l.get("id") for l in hit])
+            summary += " (also removed " + ", ".join(t) + ")" if t else " (nothing else referred to it)"
     elif kind == "set_interface":
         _need(op, "node", "name")
         n = _node(doc, op["node"])

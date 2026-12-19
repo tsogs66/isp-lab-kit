@@ -226,13 +226,16 @@ let MOVED=false;
 function startMove(e,g){
   if(e.button)return;
   const name=g.dataset.n,p0=layout().pos[name],x0=e.clientX,y0=e.clientY;let moved=false;
-  const mv=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;if(!moved&&Math.hypot(dx,dy)<6)return;moved=true;g.setAttribute('transform',`translate(${dx},${dy})`)};
+  const dn=data.nodes.find(n=>n.name==name);let raf=0;
+  const mv=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;if(!moved&&Math.hypot(dx,dy)<6)return;moved=true;
+    dn.position=[Math.max(0,Math.round(p0.x+dx)),Math.max(0,Math.round(p0.y+dy))];       // the cables follow while you drag
+    if(!raf)raf=requestAnimationFrame(()=>{raf=0;drawDiagram()})};
   const up=ev=>{
     window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);
     if(!moved)return;
     MOVED=true;setTimeout(()=>{MOVED=false},0);
     const snap=v=>Math.max(0,Math.round(v/10)*10);
-    quickEdit({op:'set_node',node:name,set:{position:[snap(p0.x+ev.clientX-x0),snap(p0.y+ev.clientY-y0)]}});
+    quickEdit({op:'set_node',node:name,set:{position:[snap(p0.x+ev.clientX-x0),snap(p0.y+ev.clientY-y0)]}}).then(ok=>{if(!ok)analyze()});
   };
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);
 }
@@ -799,10 +802,11 @@ $('bUndo').onclick=()=>restore(HIST,REDO);$('bRedo').onclick=()=>restore(REDO,HI
 // one edit without the dialog (used by shift-drag); the result is shown in the hint line
 async function quickEdit(op){
   const r=await post('/api/edit',{yaml:ed.value,op});
-  if(!r.ok){$('hint').textContent=r.error;return}
+  if(!r.ok){$('hint').textContent=r.error;return false}
   pushHist();ed.value=r.yaml;fail.clear();analyze();
   const bad=r.added.filter(x=>x[0]=='error').length;
   $('hint').textContent=r.summary+(r.added.length?` — ${r.added.length} new problem(s)${bad?' ('+bad+' error)':''}, see Problems`:'');
+  return true;
 }
 async function doEdit(op){
   const r=await post('/api/edit',{yaml:ed.value,op});
@@ -829,6 +833,7 @@ async function openEdit(msg,node){
   <h3>Rename a device / set cable speed</h3><div class="row"><select id="rN">${opt(names)}</select> → <input id="rT" placeholder="new name" size="14"><button id="rGo" class="on">Rename</button> <select id="lK">${opt(links)}</select><input id="lB" placeholder="Mbit/s" size="7"><input id="lL" placeholder="latency ms" size="9"><button id="lSet">Set cable</button></div>
   <h3>Diagram layout</h3><div class="row"><button id="lReset">Reset dragged devices to the automatic layout</button> <span class="mut">${t.nodes.filter(n=>n.position).length} device(s) have a dragged position; drag a device on the diagram to move it</span></div>
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
+  <div class="row"><label><input type="checkbox" id="eTidy" checked> also remove the intents, scenario entries and HA group places that refer to what you remove</label></div>
   <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
   const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
   if(node&&names.includes(node))for(const id of ['eA','eN','aN','iF','rN','eRn'])$(id).value=node;
@@ -836,8 +841,8 @@ async function openEdit(msg,node){
   if(names.length>1)$('eB').selectedIndex=$('eA').selectedIndex==1?0:1;
   $('eCon').onclick=()=>{const ep=(n,i)=>i.trim()?n+':'+i.trim():n;doEdit({op:'add_link',a:ep($('eA').value,$('eAi').value),b:ep($('eB').value,$('eBi').value)})};
   $('eSet').onclick=()=>{const s={};if($('eAd').value.trim())s.addresses=$('eAd').value.split(',').map(x=>x.trim()).filter(Boolean);if($('eV').value.trim())s.vlan=+$('eV').value;doEdit({op:'set_interface',node:$('eN').value,name:$('eI').value,set:s})};
-  $('eDl').onclick=()=>{if($('eRl').value&&confirm('Remove cable '+$('eRl').value+'?'))doEdit({op:'remove_link',id:$('eRl').value})};
-  $('eDn').onclick=()=>{if(confirm('Remove '+$('eRn').value+' and its cables?'))doEdit({op:'remove_node',node:$('eRn').value})};
+  $('eDl').onclick=()=>{if($('eRl').value&&confirm('Remove cable '+$('eRl').value+'?'))doEdit({op:'remove_link',id:$('eRl').value,tidy:$('eTidy').checked})};
+  $('eDn').onclick=()=>{if(confirm('Remove '+$('eRn').value+' and its cables?'))doEdit({op:'remove_node',node:$('eRn').value,tidy:$('eTidy').checked})};
   const nz=o=>{for(const k in o)if(o[k]===''||o[k]===undefined)delete o[k];return o};
   $('iAdd').onclick=()=>doEdit(nz({op:'add_intent',name:$('iN').value.trim(),from:$('iF').value,to:$('iT').value,expect:$('iX').value,proto:$('iP').value,port:$('iPt').value?+$('iPt').value:''}));
   $('iDel').onclick=()=>{if($('iR').value)doEdit({op:'remove_intent',name:$('iR').value})};
