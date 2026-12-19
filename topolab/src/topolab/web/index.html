@@ -181,7 +181,9 @@ function layout(){
   for(let it=0;it<6;it++)keys.forEach(k=>{
     const L=layers[k];L.forEach(n=>{const a=adj[n.name]||[];n._b=a.length?a.reduce((s,m)=>s+pos[m].x,0)/a.length:pos[n.name].x});
     L.sort((p,q)=>p._b-q._b);L.forEach((n,i)=>pos[n.name].x=(i+.5)*W/L.length)});
-  return {pos,W,H:50+keys.length*115};
+  let W2=W,H2=50+keys.length*115;
+  N.forEach(n=>{if(n.position&&n.position.length==2){pos[n.name]={x:n.position[0],y:n.position[1]};W2=Math.max(W2,n.position[0]+70);H2=Math.max(H2,n.position[1]+40)}});   // a dragged device keeps the place it was put
+  return {pos,W:W2,H:H2};
 }
 function drawDiagram(){
   const {pos,W,H}=layout(),pair={};let s=`<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
@@ -199,7 +201,7 @@ function drawDiagram(){
       `<rect x="${p.x-52}" y="${p.y-17}" width="104" height="34" rx="${n.role=='switch'||n.role=='olt'?4:15}" fill="${down?'#3a1620':'#16212d'}" stroke="${stroke}" stroke-width="${down||n.severity?2.5:1.5}" ${down?'stroke-dasharray="5 3"':''}/>`+
       `<text x="${p.x}" y="${p.y-2}" text-anchor="middle" style="font-weight:600">${esc(n.name)}</text><text x="${p.x}" y="${p.y+11}" text-anchor="middle" style="font-size:9px;fill:#8aa0b5">${esc(n.role)}${n.stp?' · stp':''}</text></g>`});
   $('dia').innerHTML=s+'</svg>';
-  $('dia').querySelectorAll('.n').forEach(g=>{g.onclick=e=>{if(!e.shiftKey)toggle('node:'+g.dataset.n)};g.onpointerdown=e=>startCable(e,g);g.ondblclick=e=>{e.preventDefault();openEdit('',g.dataset.n)}});
+  $('dia').querySelectorAll('.n').forEach(g=>{g.onclick=e=>{if(!e.shiftKey&&!MOVED)toggle('node:'+g.dataset.n)};g.onpointerdown=e=>e.shiftKey?startCable(e,g):startMove(e,g);g.ondblclick=e=>{e.preventDefault();openEdit('',g.dataset.n)}});
   $('dia').querySelectorAll('.l').forEach(g=>g.onclick=()=>toggle('link:'+g.dataset.id));
 }
 // shift-drag from one device to another cables them (an edit through /api/edit; Undo reverts it)
@@ -216,6 +218,21 @@ function startCable(e,g){
     const el=document.elementFromPoint(ev.clientX,ev.clientY),to=el&&el.closest&&el.closest('.n');
     if(to&&to.dataset.n!==from)quickEdit({op:'add_link',a:from,b:to.dataset.n});
     else $('hint').textContent='shift-drag from one device onto another to cable them';
+  };
+  window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);
+}
+// dragging a device moves it and keeps the place (node.position in the YAML, an edit like any other: Undo reverts it)
+let MOVED=false;
+function startMove(e,g){
+  if(e.button)return;
+  const name=g.dataset.n,p0=layout().pos[name],x0=e.clientX,y0=e.clientY;let moved=false;
+  const mv=ev=>{const dx=ev.clientX-x0,dy=ev.clientY-y0;if(!moved&&Math.hypot(dx,dy)<6)return;moved=true;g.setAttribute('transform',`translate(${dx},${dy})`)};
+  const up=ev=>{
+    window.removeEventListener('pointermove',mv);window.removeEventListener('pointerup',up);
+    if(!moved)return;
+    MOVED=true;setTimeout(()=>{MOVED=false},0);
+    const snap=v=>Math.max(0,Math.round(v/10)*10);
+    quickEdit({op:'set_node',node:name,set:{position:[snap(p0.x+ev.clientX-x0),snap(p0.y+ev.clientY-y0)]}});
   };
   window.addEventListener('pointermove',mv);window.addEventListener('pointerup',up);
 }
@@ -810,6 +827,7 @@ async function openEdit(msg,node){
   <div class="row"><select id="sR">${opt((t.scenarios||[]).map(i=>i.name))}</select><button id="sDel">Remove scenario</button> <span class="mut">pick the intent and whether it should be reachable while this fails; without one the scenario tests nothing</span></div>
   <h3>VLAN</h3><div class="row"><input id="vI" placeholder="id" size="5"><input id="vN" placeholder="name" size="12"><input id="vS" placeholder="subnet (optional)" size="18"><button id="vAdd" class="on">Add VLAN</button><button id="vDel">Remove VLAN (by id)</button></div>
   <h3>Rename a device / set cable speed</h3><div class="row"><select id="rN">${opt(names)}</select> → <input id="rT" placeholder="new name" size="14"><button id="rGo" class="on">Rename</button> <select id="lK">${opt(links)}</select><input id="lB" placeholder="Mbit/s" size="7"><input id="lL" placeholder="latency ms" size="9"><button id="lSet">Set cable</button></div>
+  <h3>Diagram layout</h3><div class="row"><button id="lReset">Reset dragged devices to the automatic layout</button> <span class="mut">${t.nodes.filter(n=>n.position).length} device(s) have a dragged position; drag a device on the diagram to move it</span></div>
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
   <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
   const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
@@ -829,6 +847,7 @@ async function openEdit(msg,node){
   $('sAdd').onclick=()=>{const f=$('sF').value.split(',').map(x=>x.trim()).filter(Boolean),i=$('sI').value;
     doEdit({op:'add_scenario',name:$('sN').value.trim(),fail:f,expect:i?[{intent:i,reachable:$('sX').value=='reachable'?undefined:false}].map(x=>{if(x.reachable===undefined)delete x.reachable;return x}):[]})};
   $('sDel').onclick=()=>{if($('sR').value)doEdit({op:'remove_scenario',name:$('sR').value})};
+  $('lReset').onclick=()=>{const m=t.nodes.filter(n=>n.position).map(n=>({op:'set_node',node:n.name,unset:['position']}));if(m.length)doEdit({op:'batch',ops:m})};
   $('vAdd').onclick=()=>doEdit(nz({op:'add_vlan',id:$('vI').value.trim(),name:$('vN').value.trim(),subnet:$('vS').value.trim()}));
   $('vDel').onclick=()=>doEdit({op:'remove_vlan',id:$('vI').value.trim()});
   $('rGo').onclick=()=>{if($('rT').value.trim())doEdit({op:'rename_node',node:$('rN').value,to:$('rT').value.trim()})};
