@@ -822,7 +822,8 @@ async function openEdit(msg,node){
   $('ef').innerHTML=`<b>Edit the topology</b> <span class="mut">one step at a time; comments in the YAML are kept</span><div id="eMsg" style="margin:8px 0">${msg||''}</div>
   <div id="eFix"></div>
   <h3>Connect two devices</h3><div class="row"><select id="eA">${opt(names)}</select><input id="eAi" placeholder="interface (auto)" size="12"> ↔ <select id="eB">${opt(names)}</select><input id="eBi" placeholder="interface (auto)" size="12"><button id="eCon" class="on">Connect</button></div>
-  <h3>Set an interface</h3><div class="row"><select id="eN">${opt(names)}</select><select id="eI"></select><input id="eAd" placeholder="addresses, comma separated" size="28"><input id="eV" placeholder="VLAN" size="5"><button id="eSet" class="on">Apply</button></div>
+  <h3>Set an interface</h3><div class="row"><select id="eN">${opt(names)}</select><select id="eI"></select><input id="eAd" placeholder="addresses, comma separated" size="28"><select id="eMo"><option value="">mode</option><option>routed</option><option>access</option><option>trunk</option></select><input id="eV" placeholder="VLAN" size="5"><input id="eMt" placeholder="MTU" size="5"><input id="eOc" placeholder="OSPF cost" size="6"><input id="eDs" placeholder="description" size="16"><label><input type="checkbox" id="eSd"> shut down</label><button id="eSet" class="on">Apply</button></div>
+  <div class="mut" id="eIfNote"></div>
   <h3>Intent (a connectivity requirement)</h3><div class="row"><input id="iN" placeholder="name" size="12"><select id="iF">${opt(names)}</select> → <select id="iT">${opt(names)}</select><select id="iX"><option>reachable</option><option>unreachable</option></select><select id="iP"><option value="">any</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="iPt" placeholder="port" size="5"><button id="iAdd" class="on">Add intent</button></div>
   <div class="row"><select id="iR">${opt((t.intents||[]).map(i=>i.name))}</select><button id="iDel">Remove intent</button></div>
   <h3>Firewall rule (ACL)</h3><div class="row"><select id="aN">${opt(names)}</select><select id="aA"><option>deny</option><option>permit</option></select><input id="aS" placeholder="src (any)" size="14"><input id="aD" placeholder="dst (any)" size="14"><select id="aP"><option value="">any proto</option><option>tcp</option><option>udp</option><option>icmp</option></select><input id="aPt" placeholder="port" size="5"><button id="aAdd" class="on">Add rule</button></div>
@@ -835,12 +836,27 @@ async function openEdit(msg,node){
   <h3>Remove</h3><div class="row"><select id="eRl">${opt(links)}</select><button id="eDl">Remove cable</button><select id="eRn">${opt(names)}</select><button id="eDn">Remove device</button></div>
   <div class="row"><label><input type="checkbox" id="eTidy" checked> also remove the intents, scenario entries and HA group places that refer to what you remove</label></div>
   <div class="row" style="margin-top:12px"><button id="eClose">Close</button></div>`;
-  const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name))};
+  const cur=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);return n&&n.interfaces.find(i=>i.name==$('eI').value)};
+  const fill=()=>{const c=cur()||{addresses:[],mode:'',vlan:null,mtu:'',ospf_cost:'',description:'',shutdown:false};
+    $('eAd').value=c.addresses.join(', ');$('eMo').value=c.mode;$('eV').value=c.vlan==null?'':c.vlan;$('eMt').value=c.mtu;$('eOc').value=c.ospf_cost;$('eDs').value=c.description;$('eSd').checked=c.shutdown;
+    $('eIfNote').textContent=cur()?'the boxes show the interface as it is now; change what you want and press Apply (an emptied address or VLAN box clears it)':''};
+  const ifs=()=>{const n=t.nodes.find(x=>x.name==$('eN').value);$('eI').innerHTML=opt((n&&n.interfaces||[]).map(i=>i.name));fill()};
+  $('eI').onchange=fill;
   if(node&&names.includes(node))for(const id of ['eA','eN','aN','iF','rN','eRn'])$(id).value=node;
   $('eN').onchange=ifs;ifs();
   if(names.length>1)$('eB').selectedIndex=$('eA').selectedIndex==1?0:1;
   $('eCon').onclick=()=>{const ep=(n,i)=>i.trim()?n+':'+i.trim():n;doEdit({op:'add_link',a:ep($('eA').value,$('eAi').value),b:ep($('eB').value,$('eBi').value)})};
-  $('eSet').onclick=()=>{const s={};if($('eAd').value.trim())s.addresses=$('eAd').value.split(',').map(x=>x.trim()).filter(Boolean);if($('eV').value.trim())s.vlan=+$('eV').value;doEdit({op:'set_interface',node:$('eN').value,name:$('eI').value,set:s})};
+  $('eSet').onclick=()=>{const c=cur();if(!c){$('eIfNote').textContent='this device has no interface to change';return}
+    const s={},un=[],v=x=>$(x).value.trim(),ad=v('eAd').split(',').map(x=>x.trim()).filter(Boolean);
+    if(ad.join()!=c.addresses.join())s.addresses=ad;
+    if($('eMo').value&&$('eMo').value!=c.mode)s.mode=$('eMo').value;
+    if(v('eV')!==''){if(+v('eV')!==c.vlan)s.vlan=+v('eV')}else if(c.vlan!=null)un.push('vlan');
+    if(v('eMt')!==''&&+v('eMt')!==c.mtu)s.mtu=+v('eMt');
+    if(v('eOc')!==''&&+v('eOc')!==c.ospf_cost)s.ospf_cost=+v('eOc');
+    if(v('eDs')!==c.description){if(v('eDs')==='')un.push('description');else s.description=v('eDs')}
+    if($('eSd').checked!==c.shutdown)s.shutdown=$('eSd').checked;
+    if(!Object.keys(s).length&&!un.length){$('eIfNote').textContent='nothing changed';return}
+    doEdit({op:'set_interface',node:$('eN').value,name:$('eI').value,set:s,unset:un})};
   $('eDl').onclick=()=>{if($('eRl').value&&confirm('Remove cable '+$('eRl').value+'?'))doEdit({op:'remove_link',id:$('eRl').value,tidy:$('eTidy').checked})};
   $('eDn').onclick=()=>{if(confirm('Remove '+$('eRn').value+' and its cables?'))doEdit({op:'remove_node',node:$('eRn').value,tidy:$('eTidy').checked})};
   const nz=o=>{for(const k in o)if(o[k]===''||o[k]===undefined)delete o[k];return o};

@@ -112,7 +112,7 @@ def test_edit_in_webapi_cli_and_server(tmp_path, capsys):
     bad = webapi.edit(base, {"op": "add_link", "a": "pc:eth0", "b": "ghost"})
     assert not bad["ok"] and bad["error"]
     a = webapi.analyze(r["yaml"], [])
-    assert {"name": "eth0"} in next(n for n in a["nodes"] if n["name"] == "pc")["interfaces"]
+    assert "eth0" in [i["name"] for i in next(n for n in a["nodes"] if n["name"] == "pc")["interfaces"]]
     f = tmp_path / "t.yaml"
     f.write_text(base)
     op = json.dumps({"op": "set_interface", "node": "fw", "name": "lan", "set": {"addresses": ["10.1.0.9/24"]}})
