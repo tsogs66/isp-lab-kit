@@ -34,13 +34,17 @@ for s in $SERVICES; do
   case "$s" in
     genieacs)  c=2; m=2048; d=8;  f="nesting=1" ;;
     kuma)      c=1; m=1024; d=8;  f="nesting=1,keyctl=1" ;;   # runs Docker
-    librenms)  c=2; m=2048; d=16; f="nesting=1,keyctl=1" ;;   # runs Docker
+    librenms)  c=2; m=2048; d=16; f="nesting=1,keyctl=1" ;;   # Docker; scenario monitoring-librenms
     smokeping) c=1; m=512;  d=4;  f="nesting=1" ;;
     *)         c=1; m=512;  d=4;  f="nesting=1" ;;
   esac
   name="lab-$s"; [ "$s" = panel ] && name="lab-isp-panel"
-  create_ct "$id" "$name" "$c" "$m" "$d" "$f" "$SVC_GW" \
-    --net0 "name=eth0,bridge=$BR_SVC,tag=60,ip=$ip/24,gw=$SVC_GW,hwaddr=$(ctmac "$id" 0),firewall=0"
+  nets=(--net0 "name=eth0,bridge=$BR_SVC,tag=60,ip=$ip/24,gw=$SVC_GW,hwaddr=$(ctmac "$id" 0),firewall=0")
+  # LibreNMS also sits on labjump so it can poll the Proxmox host (scenario monitoring-librenms).
+  if [ "$s" = librenms ]; then
+    nets+=(--net1 "name=eth1,bridge=$BR_JUMP,ip=${IP_LIBRENMS_SETUP}/24,hwaddr=$(ctmac "$id" 1),firewall=0")
+  fi
+  create_ct "$id" "$name" "$c" "$m" "$d" "$f" "$SVC_GW" "${nets[@]}"
 done
 
 create_ct "$CT_HOMEPC" lab-home-pc 1 256 2 nesting=1 10.40.0.1 --net0 "name=eth0,bridge=$BR_HOME,tag=40,ip=dhcp,hwaddr=$(ctmac "$CT_HOMEPC" 0),firewall=0"

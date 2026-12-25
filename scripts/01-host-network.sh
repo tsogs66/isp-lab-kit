@@ -12,7 +12,7 @@
 . "$(dirname "$0")/lib/common.sh"
 need_root
 
-LINUX_BRIDGES=("$BR_INET" "$BR_JUMP" "$BR_SYNC1" "$BR_SYNC2" "$BR_PON" "$BR_OLT" "$BR_HOME" "$BR_CCTV" "$BR_LABLAN")
+LINUX_BRIDGES=("$BR_INET" "$BR_JUMP" "$BR_SYNC1" "$BR_SYNC2" "$BR_PON" "$BR_OLT" "$BR_HOME" "$BR_CCTV" "$BR_LABLAN" "$BR_QOS")
 for n in 1 2 3 4 5; do LINUX_BRIDGES+=("$(isp_br "$n")"); done
 VLAN_AWARE=("$BR_HOME")           # tagged client CTs need a VLAN-aware bridge
 OVS_BRIDGES=("$BR_SWA" "$BR_SWB" "$BR_SVC")
